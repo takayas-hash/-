@@ -770,12 +770,12 @@ function analyzeStore(cur, prev, monthDays, prevAll) {
     loss, pLoss, lossRate: sales && act.some(d => d.loss) ? loss / (sales + disc) : null, pLossRate: pSales && prev.some(d => d.loss) ? pLoss / (pSales + pDisc) : null, lossSpikes, lossByWd, avgLoss,
     cost, pCost, costRate: cost && sales ? cost / (sales + disc) : null, pCostRate: pCost && pSales ? pCost / (pSales + pDisc) : null,
     groups: sum(act, d => d.groups), pGroups: sum(prev, d => d.groups),
-    disc, pDisc, pDiscRate: (pSales + pDisc) ? pDisc / (pSales + pDisc) : null,
+    disc, pDisc, pDiscRate: pSales ? pDisc / pSales : null, // 値引率＝値引額÷値引後売上（損益と同じ）
     code: cur[0].code, name: cur[0].name, area: cur[0].area || '', fcKind: cur[0].fc || '',
     days: act.length, monthDays, sales, budget, diff: sales - budget, rate: budget ? sales / budget : null,
     cust, custBudget, custRate: custBudget ? cust / custBudget : null, up, bUp, pUp,
     custEff, upEff, pSales, pCust, yoy: pSales ? sales / pSales : null, custYoy: pCust ? cust / pCust : null,
-    discRate: (sales + disc) ? disc / (sales + disc) : 0,
+    discRate: sales ? disc / sales : 0,
     byType, byWd, byBand, grid, weather, daily, worst, best, closed,
     hasPrev: prev.length > 0,
   };
