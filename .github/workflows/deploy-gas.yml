@@ -1,0 +1,78 @@
+# 予算差異アナライザー：gas/ の Code.gs・index.html が更新されたら、Apps Script に反映して
+# 今のデプロイ（ウェブアプリのURLはそのまま）を新しいバージョンにする。
+# 必要な設定（GitHub の Settings → Secrets and variables → Actions）：
+#   Secret   CLASPRC_JSON   … パソコンで `clasp login` したときにできる .clasprc.json の中身（鍵と同じ扱い）
+#   Variable SCRIPT_ID      … Apps Script の「プロジェクトの設定」のスクリプト ID
+#   Variable DEPLOYMENT_ID  … 「デプロイを管理」のデプロイ ID（AKfycb… で始まる）
+# 手順は sales-budget-analyzer/gas/CLASP.md
+name: Apps Script に反映
+
+on:
+  push:
+    branches: [claude/magical-hawking-8ubguu, main]
+    paths: ['sales-budget-analyzer/gas/Code.gs', 'sales-budget-analyzer/gas/index.html']
+  workflow_dispatch:
+
+concurrency: deploy-gas
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 設定の確認
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          SCRIPT_ID: ${{ vars.SCRIPT_ID }}
+          DEPLOYMENT_ID: ${{ vars.DEPLOYMENT_ID }}
+        run: |
+          [ -n "$CLASPRC_JSON" ] || { echo "::error::Secret CLASPRC_JSON がありません（CLASP.md の手順4）"; exit 1; }
+          [ -n "$SCRIPT_ID" ] || { echo "::error::Variable SCRIPT_ID がありません（CLASP.md の手順5）"; exit 1; }
+          [ -n "$DEPLOYMENT_ID" ] || { echo "::error::Variable DEPLOYMENT_ID がありません（CLASP.md の手順5）"; exit 1; }
+
+      - name: clasp を準備
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          npm install -g @google/clasp@2.4.2
+          printf '%s' "$CLASPRC_JSON" > ~/.clasprc.json
+          chmod 600 ~/.clasprc.json
+
+      - name: 今のプロジェクトを取得（appsscript.json の設定はそのまま使う）
+        env:
+          SCRIPT_ID: ${{ vars.SCRIPT_ID }}
+        run: |
+          mkdir -p work && cd work
+          printf '{"scriptId":"%s","rootDir":"."}' "$SCRIPT_ID" > .clasp.json
+          clasp pull
+          ls -la
+
+      - name: Code.gs と index.html を差し替えて反映
+        run: |
+          cd work
+          # clasp は Code.gs を Code.js として取得する。名前はそのまま、中身だけ差し替える
+          code=$(ls Code.js Code.gs 2>/dev/null | head -1); [ -n "$code" ] || code=Code.js
+          cp ../sales-budget-analyzer/gas/Code.gs "$code"
+          cp ../sales-budget-analyzer/gas/index.html index.html
+          # 最後まで入っているか（途中で切れたファイルを反映しない）
+          tail -n 3 index.html | grep -q '</html>' || { echo "::error::index.html が最後まで入っていません"; exit 1; }
+          clasp push -f
+
+      - name: デプロイ（URLはそのまま、新しいバージョンに）
+        env:
+          DEPLOYMENT_ID: ${{ vars.DEPLOYMENT_ID }}
+        run: |
+          cd work
+          ver=$(grep -o "APP_VERSION = '[^']*'" ../sales-budget-analyzer/gas/Code.gs | cut -d"'" -f2)
+          clasp deploy -i "$DEPLOYMENT_ID" -d "版 $ver（GitHub から自動）"
+          echo "::notice::版 $ver をデプロイしました"
+
+      - name: 後片付け
+        if: always()
+        run: rm -f ~/.clasprc.json
