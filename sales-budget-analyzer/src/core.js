@@ -41,7 +41,7 @@ function extractRows(XLSX, ws) {
   const H = aoa[hr];
   const col = name => H.indexOf(name);
   const need = { code: '店舗コード', name: '店舗名', date: '営業日', wd: '曜日', dt: '区分', weather: '天気', sales: '純売上高(合計)', cust: '客数(合計)', groups: '組数(合計)', kubun: '店舗区分', budget: '売上月次予算', custBudget: '客数月次予算', disc: '税抜値引(合計)', fc: 'FC区分', area: '営業部', cost: '原価', loss: '廃棄額', buy: '仕入高',
-    salesFc: '売上日別予測', custFc: '客数日別予測', staffAct: '社員労働時間(分)', paAct: 'P/A労働時間(分)', staffPlan: '社員労働時間日別予測(分)', paPlan: 'P/A労働時間日別予測(分)' };
+    salesFc: '売上日別予測', custFc: '客数日別予測', pSalesPos: '売上前年', pCustPos: '客数前年', staffAct: '社員労働時間(分)', paAct: 'P/A労働時間(分)', staffPlan: '社員労働時間日別予測(分)', paPlan: 'P/A労働時間日別予測(分)' };
   const C = {};
   for (const [k, n] of Object.entries(need)) C[k] = col(n);
   for (const k of ['code', 'date', 'sales', 'budget']) if (C[k] < 0) throw new Error(`列「${need[k]}」が見つかりません`);
@@ -78,6 +78,8 @@ function extractRows(XLSX, ws) {
       buy: C.buy >= 0 ? num(r[C.buy]) : 0,
       // 店長の売上・客数予測（日別）と、労働時間の実績・計画（分。社員＋P/A）
       salesFc: C.salesFc >= 0 ? num(r[C.salesFc]) : 0, custFc: C.custFc >= 0 ? num(r[C.custFc]) : 0,
+      // POSが出す前年（会社の業績資料と同じ前年：祝日・曜日をそろえた日の前年）。列がなければ null
+      pSalesPos: C.pSalesPos >= 0 ? num(r[C.pSalesPos]) : null, pCustPos: C.pCustPos >= 0 ? num(r[C.pCustPos]) : null,
       staffAct: C.staffAct >= 0 ? num(r[C.staffAct]) : 0, minAct: (C.staffAct >= 0 ? num(r[C.staffAct]) : 0) + (C.paAct >= 0 ? num(r[C.paAct]) : 0),
       staffPlan: C.staffPlan >= 0 ? num(r[C.staffPlan]) : 0, minPlan: (C.staffPlan >= 0 ? num(r[C.staffPlan]) : 0) + (C.paPlan >= 0 ? num(r[C.paPlan]) : 0),
       hourS, hourC,
@@ -102,9 +104,15 @@ function perfReport(cur, prev, stores, day) {
   const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
   const H = v => v / 60;
   const base = s => {
-    const rs = cur.filter(r => r.code === s.code && r.date.getMonth() === m), ps = prev.filter(r => r.code === s.code);
-    const d = rs.find(r => +r.date === t) || null, pd = prev.find(r => r.code === s.code && +r.date === dPrev) || null;
-    const cum = rs.filter(r => +r.date <= t), pcum = ps.filter(r => r.date.getDate() <= day.getDate());
+    const rs = cur.filter(r => r.code === s.code && r.date.getMonth() === m);
+    const d = rs.find(r => +r.date === t) || null;
+    const cum = rs.filter(r => +r.date <= t);
+    // 前年：売上集計表に POS の「売上前年」「客数前年」列があればそれ（会社の業績資料と同じ）。なければ前年のファイル（日別は同じ曜日、累計は同じ日付）
+    const posOk = rs.length > 0 && rs.every(r => r.pSalesPos != null && r.pCustPos != null) && rs.some(r => r.pCustPos > 0);
+    const pp = r => ({ sales: r.pSalesPos, cust: r.pCustPos });
+    const ps = posOk ? rs.map(pp) : prev.filter(r => r.code === s.code);
+    const pd = posOk ? (d && (d.pSalesPos > 0 || d.pCustPos > 0) ? pp(d) : null) : prev.find(r => r.code === s.code && +r.date === dPrev) || null;
+    const pcum = posOk ? cum.map(pp) : ps.filter(r => r.date.getDate() <= day.getDate());
     const sd = s.std && s.std.days ? s.std.days[day.getDate() - 1] : null;
     const stdDays = s.std && s.std.days ? s.std.days.filter(x => x.date.getDate() <= day.getDate() && x.done && x.stdA) : [];
     const S = (a, k) => sum(a, r => r[k] || 0);
@@ -147,7 +155,7 @@ function perfStoreDays(cur, prev, s, day) {
   const y = day.getFullYear(), m = day.getMonth(), N = new Date(y, m + 1, 0).getDate(), out = [];
   for (let n = 1; n <= N; n++) {
     const dt = new Date(y, m, n), r = cur.find(x => x.code === s.code && +x.date === +dt) || null;
-    const pd = prev.find(x => x.code === s.code && +x.date === +new Date(y, m, n - 364)) || null;
+    const pd = r && r.pSalesPos != null && r.pCustPos != null ? (r.pSalesPos > 0 || r.pCustPos > 0 ? { sales: r.pSalesPos, cust: r.pCustPos } : null) : prev.find(x => x.code === s.code && +x.date === +new Date(y, m, n - 364)) || null;
     const sd = s.std && s.std.days ? s.std.days[n - 1] : null, done = n <= day.getDate() && r && r.sales > 0;
     out.push({ date: dt, wd: WEEKDAYS[(dt.getDay() + 6) % 7], dt: r ? r.dt : '', done, future: n > day.getDate(),
       budget: r ? r.budget : 0, salesFc: r ? r.salesFc : 0, sales: done ? r.sales : null, cust: done ? r.cust : null, custFc: r ? r.custFc : 0, groups: done ? r.groups : null, disc: done ? r.disc : null,
@@ -621,7 +629,7 @@ function discCompare(s) {
     const a = c.cats.find(x => x.cat === cat) || { amount: 0, count: 0 }, b = p.cats.find(x => x.cat === cat) || { amount: 0, count: 0 };
     return { cat, count: a.count, pCount: b.count, dCount: a.count - b.count, amount: a.amount, pAmount: b.amount, dAmount: a.amount - b.amount,
       // 客単価への影響（値引が増えるとマイナス）
-      upEff: -(a.amount * kC / s.cust - b.amount * kP / s.pCust) };
+      upEff: -(a.amount * kC / s.cust - b.amount * kP / (s.pCustF || s.pCust)) };
   });
   const gp = s.groups ? s.cust / s.groups : null; // 1組あたり人数
   // 従業員食事は来店につながらないため誘客の件数から除く
@@ -683,7 +691,10 @@ function analyzeStore(cur, prev, monthDays, prevAll) {
   const act = cur.filter(d => d.sales > 0 || d.budget > 0);
   const sales = sum(act, d => d.sales), budget = sum(act, d => d.budget);
   const cust = sum(act, d => d.cust), custBudget = sum(act, d => d.custBudget);
-  const pSales = sum(prev, d => d.sales), pCust = sum(prev, d => d.cust);
+  // 前年：売上集計表に POS の「売上前年」「客数前年」列があればそれを使う（会社の業績資料と同じ）。なければ前年のファイルの同じ日付
+  const pSalesF = sum(prev, d => d.sales), pCustF = sum(prev, d => d.cust);
+  const hasPos = act.length > 0 && act.every(d => d.pSalesPos != null && d.pCustPos != null) && act.some(d => d.pCustPos > 0);
+  const pSales = hasPos ? sum(act, d => d.pSalesPos) : pSalesF, pCust = hasPos ? sum(act, d => d.pCustPos) : pCustF;
   const up = cust ? sales / cust : 0;
   const bUp = custBudget ? budget / custBudget : 0;
   const pUp = pCust ? pSales / pCust : 0;
@@ -701,9 +712,9 @@ function analyzeStore(cur, prev, monthDays, prevAll) {
 
   // 区分別
   const byType = DAYTYPES.map(dt => {
-    const ds = act.filter(d => d.dt === dt), ps = prev.filter(d => d.dt === dt);
+    const ds = act.filter(d => d.dt === dt), ps = hasPos ? ds.filter(d => d.pCustPos > 0) : prev.filter(d => d.dt === dt);
     const s = sum(ds, d => d.sales), b = sum(ds, d => d.budget), c = sum(ds, d => d.cust), cb = sum(ds, d => d.custBudget);
-    const pss = sum(ps, d => d.sales), pc = sum(ps, d => d.cust);
+    const pss = hasPos ? sum(ps, d => d.pSalesPos) : sum(ps, d => d.sales), pc = hasPos ? sum(ps, d => d.pCustPos) : sum(ps, d => d.cust);
     const cAvg = ds.length ? c / ds.length : 0, pcAvg = ps.length ? pc / ps.length : 0;
     return { key: dt, days: ds.length, pDays: ps.length, sales: s, budget: b, diff: s - b, rate: b ? s / b : null,
       cust: c, custBudget: cb, avg: ds.length ? s / ds.length : 0, pAvg: ps.length ? pss / ps.length : 0, pSales: pss,
@@ -713,7 +724,7 @@ function analyzeStore(cur, prev, monthDays, prevAll) {
   // 曜日別
   const byWd = WEEKDAYS.map(w => {
     const ds = act.filter(d => d.wd === w);
-    const s = sum(ds, d => d.sales), b = sum(ds, d => d.budget), ps = prev.filter(d => d.wd === w), c = sum(ds, d => d.cust), pc = sum(ps, d => d.cust);
+    const s = sum(ds, d => d.sales), b = sum(ds, d => d.budget), ps = hasPos ? ds.filter(d => d.pCustPos > 0) : prev.filter(d => d.wd === w), c = sum(ds, d => d.cust), pc = sum(ps, d => hasPos ? d.pCustPos : d.cust);
     return { key: w, days: ds.length, sales: s, budget: b, diff: s - b, rate: b ? s / b : null, cust: c, pDays: ps.length, pCust: pc,
       custYoyDay: ds.length && ps.length && pc ? (c / ds.length) / (pc / ps.length) : null };
   });
@@ -746,7 +757,7 @@ function analyzeStore(cur, prev, monthDays, prevAll) {
   // 日別の前年（364日前）：月末は前年の翌日になるため、日付で絞る前の前年データ（同じ店の合計）を使う
   const pByDate = {}; (prevAll || prev).forEach(d => { const k = +d.date, x = pByDate[k] || (pByDate[k] = { sales: 0, cust: 0 }); x.sales += d.sales || 0; x.cust += d.cust || 0; });
   const p364 = d => pByDate[+new Date(d.date.getFullYear(), d.date.getMonth(), d.date.getDate() - 364)] || null;
-  const daily = act.filter(d => d.budget > 0).map(d => { const p = p364(d); return { date: d.date, wd: d.wd, dt: d.dt, weather: d.weather, sales: d.sales, budget: d.budget, diff: d.sales - d.budget, rate: d.sales / d.budget, cust: d.cust, custBudget: d.custBudget, loss: d.loss,
+  const daily = act.filter(d => d.budget > 0).map(d => { const p = hasPos ? (d.pCustPos > 0 || d.pSalesPos > 0 ? { sales: d.pSalesPos, cust: d.pCustPos } : null) : p364(d); return { date: d.date, wd: d.wd, dt: d.dt, weather: d.weather, sales: d.sales, budget: d.budget, diff: d.sales - d.budget, rate: d.sales / d.budget, cust: d.cust, custBudget: d.custBudget, loss: d.loss,
     // 前年は同じ曜日（364日前）
     pSales: p ? p.sales : null, pCust: p ? p.cust : null, yoy: p && p.sales ? d.sales / p.sales : null, custYoy: p && p.cust ? d.cust / p.cust : null }; })
     .sort((a, b) => a.date - b.date);
@@ -765,19 +776,20 @@ function analyzeStore(cur, prev, monthDays, prevAll) {
   const lossByWd = WEEKDAYS.map(w => ({ key: w, loss: sum(act.filter(d => d.wd === w), d => d.loss), days: act.filter(d => d.wd === w).length }));
   return {
     // 原価分析は社内の原価管理表に合わせて「値引前売上高（純売上高＋値引）」を基準にする
-    preSales: sales + disc, pPreSales: pSales + pDisc,
-    buy, pBuy, buyRate: buy && sales ? buy / (sales + disc) : null, pBuyRate: pBuy && pSales ? pBuy / (pSales + pDisc) : null,
-    loss, pLoss, lossRate: sales && act.some(d => d.loss) ? loss / (sales + disc) : null, pLossRate: pSales && prev.some(d => d.loss) ? pLoss / (pSales + pDisc) : null, lossSpikes, lossByWd, avgLoss,
-    cost, pCost, costRate: cost && sales ? cost / (sales + disc) : null, pCostRate: pCost && pSales ? pCost / (pSales + pDisc) : null,
+    // 原価・ロス・値引の前年は、前年のファイルの同じ日付（pSalesF）で
+    preSales: sales + disc, pPreSales: pSalesF + pDisc, pSalesF, pCustF, posPrev: hasPos,
+    buy, pBuy, buyRate: buy && sales ? buy / (sales + disc) : null, pBuyRate: pBuy && pSalesF ? pBuy / (pSalesF + pDisc) : null,
+    loss, pLoss, lossRate: sales && act.some(d => d.loss) ? loss / (sales + disc) : null, pLossRate: pSalesF && prev.some(d => d.loss) ? pLoss / (pSalesF + pDisc) : null, lossSpikes, lossByWd, avgLoss,
+    cost, pCost, costRate: cost && sales ? cost / (sales + disc) : null, pCostRate: pCost && pSalesF ? pCost / (pSalesF + pDisc) : null,
     groups: sum(act, d => d.groups), pGroups: sum(prev, d => d.groups),
-    disc, pDisc, pDiscRate: pSales ? pDisc / pSales : null, // 値引率＝値引額÷値引後売上（損益と同じ）
+    disc, pDisc, pDiscRate: pSalesF ? pDisc / pSalesF : null, // 値引率＝値引額÷値引後売上（損益と同じ）
     code: cur[0].code, name: cur[0].name, area: cur[0].area || '', fcKind: cur[0].fc || '',
     days: act.length, monthDays, sales, budget, diff: sales - budget, rate: budget ? sales / budget : null,
     cust, custBudget, custRate: custBudget ? cust / custBudget : null, up, bUp, pUp,
     custEff, upEff, pSales, pCust, yoy: pSales ? sales / pSales : null, custYoy: pCust ? cust / pCust : null,
     discRate: sales ? disc / sales : 0,
     byType, byWd, byBand, grid, weather, daily, worst, best, closed,
-    hasPrev: prev.length > 0,
+    hasPrev: prev.length > 0 || hasPos,
   };
 }
 
@@ -1900,8 +1912,8 @@ function costLines(s, ctx) {
     }
     // 前年差も同様に分解（売上集計表の前年の原価・客数から）
     if (s.pCostRate != null && s.pCust && s.cust && Math.abs(s.costRate - s.pCostRate) >= 0.003) {
-      const cpp = s.cost / s.cust, pCpp = s.pCost / s.pCust;
-      const up = s.preSales / s.cust, pUp = s.pPreSales / s.pCust;
+      const cpp = s.cost / s.cust, pCpp = s.pCost / s.pCustF;
+      const up = s.preSales / s.cust, pUp = s.pPreSales / s.pCustF;
       const effEat = (cpp - pCpp) / pUp, effUp = cpp / up - cpp / pUp;
       t += `。前年差は、1人あたり原価${syen(cpp - pCpp)}で${pt(effEat)}、値引前客単価${syen(up - pUp)}で${pt(effUp)}`;
     }
@@ -1952,12 +1964,12 @@ function costLines(s, ctx) {
 /** 客単価の前年差を「値引前単価」と「値引」に分解し、値引内訳を添える */
 function unitPriceLines(s) {
   const out = [];
-  if (s.hasPrev && s.pCust && s.cust) {
-    const preUp = (s.sales + s.disc) / s.cust, pPreUp = (s.pSales + s.pDisc) / s.pCust;
-    const dpc = s.disc / s.cust, pDpc = s.pDisc / s.pCust;
+  if (s.hasPrev && s.pCustF && s.cust) {
+    const preUp = (s.sales + s.disc) / s.cust, pPreUp = (s.pSalesF + s.pDisc) / s.pCustF;
+    const dpc = s.disc / s.cust, pDpc = s.pDisc / s.pCustF;
     const discEff = -(dpc - pDpc), preEff = preUp - pPreUp;
     if (Math.abs(discEff) >= 15 || Math.abs(preEff) >= 30)
-      out.push(`　客単価は前年比${syen(s.up - s.pUp)}：値引前単価${syen(preEff)}、値引${discEff < 0 ? '増加' : '減少'}で${syen(discEff)}（値引率${pct(s.pDiscRate)}→${pct(s.discRate)}）。`);
+      out.push(`　客単価は前年比${syen(s.up - s.pSalesF / s.pCustF)}：値引前単価${syen(preEff)}、値引${discEff < 0 ? '増加' : '減少'}で${syen(discEff)}（値引率${pct(s.pDiscRate)}→${pct(s.discRate)}）。`);
   }
   const dd = s.discDetail;
   if (dd && dd.total > 0) {
@@ -2199,7 +2211,7 @@ function areaCostComment(a, stores, ctx) {
   }
   if (a.menu) {
     const m = a.menu, P = a.pMenuAgg;
-    const yoyTxt = a.pCostRate != null && a.pCust ? `（前年${pct(a.pCostRate)}・${pt(a.costRate - a.pCostRate)}。1人あたり原価${syen(a.cost / a.cust - a.pCost / a.pCust)}、値引前客単価${syen(a.preSales / a.cust - a.pPreSales / a.pCust)}）` : '';
+    const yoyTxt = a.pCostRate != null && a.pCustF ? `（前年${pct(a.pCostRate)}・${pt(a.costRate - a.pCostRate)}。1人あたり原価${syen(a.cost / a.cust - a.pCost / a.pCustF)}、値引前客単価${syen(a.preSales / a.cust - a.pPreSales / a.pCustF)}）` : '';
     L.push(`・原価：理論原価率${pct(a.costRate)}${yoyTxt}。1人あたり食べ放題フード${m.foodQty.toFixed(1)}皿・${Math.round(m.foodG).toLocaleString('ja-JP')}g${P ? `（前年${P.foodQty.toFixed(1)}皿・${Math.round(P.foodG).toLocaleString('ja-JP')}g）` : ''}、精肉${m.meatQty.toFixed(2)}皿、原価${yen(m.costPP)}。`);
     const hi = stores.filter(x => x.costRate != null).sort((x, y) => y.costRate - x.costRate).slice(0, 3);
     if (stores.length > 1) L.push(`　理論原価率の高い店：${hi.map(x => `${x.name}${pct(x.costRate)}${x.menu ? `（${x.menu.foodQty.toFixed(1)}皿/人）` : ''}`).join('、')}。`);
