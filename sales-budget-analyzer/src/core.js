@@ -1590,6 +1590,9 @@ function analyze(curRows, prevRows, extra) {
   // 損益の予算（直営のみ）：値引後原価率・原価予算差（確定月は実績、月の途中は見込み）
   const plRows = extra.pl || [];
   if (plRows.length) {
+    // 値引率の予算（損益の値引額÷値引後売上の予算）
+    stores.forEach(s => { const p = plRows.find(r => r.code === s.code), mo = p && p.months[plYm(lastDate)], B = mo && mo.budget; s.discBudget = B && B.sales && B.disc ? B.disc / B.sales : null; s.discBudgetAmt = B ? B.disc : null; s.discBudgetSales = B ? B.sales : null; });
+    { const xs = stores.filter(s => s.discBudget != null); if (xs.length) { area.discBudget = sum(xs, s => s.discBudgetAmt) / sum(xs, s => s.discBudgetSales); area.discBudgetN = xs.length; area.discActN = sum(xs, s => s.disc) / sum(xs, s => s.sales); } }
     stores.forEach(s => { s.lastDate = lastDate; const p = plRows.find(r => r.code === s.code); s.plc = p ? plCost(s, p, prevInv.find(r => r.code === s.code), isFullMonth) : null; delete s.lastDate; });
     const wp = stores.filter(s => s.plc && s.plc.mode !== 'none' && s.plc.sales);
     if (wp.length) area.plc = plSum(wp.map(s => s.plc));
@@ -1770,6 +1773,7 @@ function storeComment(s, ctx) {
     L.push(`　※予算の想定客単価${yen(s.bUp)}は前年実績${yen(s.pUp)}と${syen(s.bUp - s.pUp)}乖離しており、客数予算・売上予算の前提確認が必要。`);
   const upMatters = s.upEff < 0 || main === 'up';
   for (const t of unitPriceLines(s)) typeof t === 'object' ? L.push(t) : upMatters ? L.push(t) : L.d(t);
+  for (const x of discRateLines(s, false)) x.d ? L.d(x.t) : L.push(x.t);
 
   // 2) 曜日区分
   const types = s.byType.filter(t => t.days > 0 && t.budget > 0);
@@ -1964,6 +1968,36 @@ function unitPriceLines(s) {
   return out.concat(discYoyLines(s));
 }
 
+/**
+ * 値引率（値引額÷値引後売上）：前年・損益の予算と比べる。前年より上がった（または予算を超えた）ときは、
+ * 値引詳細（受取内訳）から増えた値引の分類・種類を出す
+ */
+function discRateLines(s, isArea) {
+  if (!s.sales) return [];
+  const out = [], r = s.discRate, pr = s.hasPrev && s.pDiscRate != null ? s.pDiscRate : null;
+  const b = isArea ? s.discBudget : s.discBudget, rb = isArea && s.discActN != null ? s.discActN : r;
+  if (pr == null && b == null) return [];
+  let t = `・値引率：${pct2(r)}`;
+  const parts = [];
+  if (pr != null) parts.push(`前年${pct2(pr)}・${pt2(r - pr)}`);
+  if (b != null) parts.push(`予算${pct2(b)}・${cpt(rb - b)}${isArea && s.discBudgetN ? `（損益のある直営${s.discBudgetN}店）` : ''}`);
+  t += `（${parts.join('／')}）`;
+  const up = (pr != null && r - pr >= 0.001) || (b != null && rb - b >= 0.001);
+  const d = s.discCmp;
+  if (up && d) {
+    const cats = d.cats.filter(c => c.dAmount > 0).sort((x, y) => y.dAmount - x.dAmount).slice(0, 3);
+    if (cats.length) t += `。前年より増えた値引：${cats.map(c => `${c.cat}${sman(c.dAmount)}（${c.dCount >= 0 ? '+' : '▲'}${Math.abs(c.dCount).toLocaleString('ja-JP')}件）`).join('、')}`;
+    const pi = s.pDiscDetail ? Object.fromEntries(s.pDiscDetail.items.map(x => [x.name, x])) : {};
+    const items = s.discDetail.items.map(x => ({ ...x, d: x.amount - ((pi[x.name] || {}).amount || 0), pc: (pi[x.name] || {}).count || 0 })).filter(x => x.d > 0).sort((x, y) => y.d - x.d).slice(0, 3);
+    if (items.length) t += `。種類では「${items.map(x => `${x.name}」${sman(x.d)}（${x.pc ? `${x.pc.toLocaleString('ja-JP')}→` : '新規・'}${x.count.toLocaleString('ja-JP')}件）`).join('、「')}`;
+  } else if (up && s.discDetail) {
+    const cats = s.discDetail.cats.slice(0, 3);
+    t += `。値引の内訳（税込）：${cats.map(c => `${c.cat}${Math.round(c.amount / s.discDetail.total * 100)}%`).join('、')}（前年の値引詳細を入れると増えた値引が出ます）`;
+  }
+  out.push({ t: t + '。', d: !up });
+  if (up && !s.discDetail) out.push({ t: '　※値引詳細（受取内訳）を入れると、どの値引が増えたか（クーポン・アプリなど）が出ます。', d: true });
+  return out;
+}
 /** 値引の前年差（誘客の差と客単価への影響） */
 function discYoyLines(s) {
   const d = s.discCmp; if (!d) return [];
@@ -2016,6 +2050,11 @@ function areaComment(a, stores, ctx) {
     const b = a.byBand.filter(x => x.budget > a.budget * 0.02).sort((x, y) => x.diff - y.diff);
     if (b.length) L.push(`・時間帯：${b.map(x => `${x.name}${pct(x.rate)}（${sman(x.diff)}）`).join('、')}。`);
   }
+  for (const x of discRateLines(a, true)) L.push(x.t);
+  { const xs = stores.filter(x => x.discBudget != null && x.sales).map(x => ({ x, d: x.discRate - x.discBudget })).sort((p, q) => q.d - p.d);
+    const xp = stores.filter(x => x.hasPrev && x.pDiscRate != null).map(x => ({ x, d: x.discRate - x.pDiscRate })).sort((p, q) => q.d - p.d);
+    const over = xs.filter(o => o.d >= 0.001), upP = xp.filter(o => o.d >= 0.001);
+    if (stores.length > 1 && (over.length || upP.length)) L.push(`　${over.length ? `値引率が予算を上回る店：${over.slice(0, 3).map(o => `${o.x.name}${pct2(o.x.discRate)}（予算${pct2(o.x.discBudget)}・${cpt(o.d)}）`).join('、')}` : ''}${over.length && upP.length ? '。' : ''}${upP.length ? `前年より上がった店：${upP.slice(0, 3).map(o => `${o.x.name}${pt2(o.d)}`).join('、')}` : ''}。`); }
   if (a.discDetail) {
     const dd = a.discDetail;
     L.push(`・値引：税込${man(dd.total)}（値引率${pct(a.discRate)}${a.pDiscRate != null ? `、前年${pct(a.pDiscRate)}` : ''}）。内訳は${dd.cats.slice(0, 4).map(c => `${c.cat}${Math.round(c.amount / dd.total * 100)}%`).join('、')}。`);
