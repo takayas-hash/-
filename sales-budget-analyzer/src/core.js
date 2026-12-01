@@ -282,6 +282,16 @@ const MT_SHEET = /^【(\d+)期(\d+)月】時間帯(月平均|週別)$/;
 function isMantakuBook(wb) { return wb.SheetNames.some(n => MT_SHEET.test(String(n).trim())); }
 /** 期と月 → 'YYYY-MM'（期は7月始まり。58期＝2026年7月〜2027年6月） */
 const mtYm = (ki, mo) => { const y = mo >= 7 ? 1968 + ki : 1969 + ki; return `${y}-${String(mo).padStart(2, '0')}`; };
+/** 週の日付セル → 「10/31」「11/3・8」。日付型（Date・Excelの通し番号）でも文字でも */
+function mtDateTxt(v) {
+  if (v == null || v === '') return '';
+  const md = d => `${d.getMonth() + 1}/${d.getDate()}`;
+  if (v instanceof Date && !isNaN(v)) return md(new Date(v.getTime() + 12 * 36e5)); // 時差で前日にならないよう半日ずらす
+  if (typeof v === 'number' && v > 20000) { const d = new Date(Math.round((v - 25569) * 864e5)); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`; }
+  const t = String(v).trim(), d = new Date(t);
+  if (t.length > 12 && !isNaN(d)) return md(d); // 「Sun Nov 01 2026 00:00:00 GMT+0900」のような文字
+  return t;
+}
 function extractMantaku(XLSX, wb) {
   const out = { months: {} };
   const val = v => { if (v == null || v === '') return null; if (typeof v === 'number') return v > 1.5 ? v / 100 : v; const t = String(v).trim().replace(/,/g, ''); if (!t || /^[-－]$/.test(t)) return null; const x = parseFloat(t); return isNaN(x) ? null : /%$/.test(t) || x > 1.5 ? x / 100 : x; };
@@ -298,7 +308,7 @@ function extractMantaku(XLSX, wb) {
     const cCode = H.indexOf('店舗コード'), cName = H.indexOf('店舗名'), cFc = H.indexOf('FC'), cAm = H.indexOf('AM');
     // 見出しの上の行のラベル（「土日祝平均」「土」「日祝」「1W【土】」など）から、17時〜平均の5列のまとまりを探す
     const blocks = [];
-    top.forEach((v, j) => { const t = String(v == null ? '' : v).trim(); if (!t || H[j] !== '17時') return; blocks.push({ label: t, col: j, date: String(top[j + 4] == null ? '' : top[j + 4]).trim() }); });
+    top.forEach((v, j) => { const t = String(v == null ? '' : v).trim(); if (!t || H[j] !== '17時') return; blocks.push({ label: t, col: j, date: mtDateTxt(top[j + 4]) }); });
     const five = (r, c) => [0, 1, 2, 3, 4].map(k => val(r[c + k]));
     const rows = aoa.slice(hr + 1).filter(r => r && r.some(v => v != null && v !== ''));
     if (m[3] === '月平均') {
@@ -2438,4 +2448,4 @@ function companyLines(c, isFullMonth) {
 }
 function commentText(lines, detail) { return lines.filter(l => detail || !l.d).map(l => l.t).join('\n'); }
 
-if (typeof module !== 'undefined') module.exports = { mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };

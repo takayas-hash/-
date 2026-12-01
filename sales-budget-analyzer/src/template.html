@@ -771,7 +771,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   }
   let S = null; // 表示中の月のデータ {cur, prev, pays, hourly, savedAt}
   // 読み取り処理を変えたら数字を上げる。保存してある元ファイルから自動で読み直す
-  const DATA_VERSION = 6;
+  const DATA_VERSION = 7;
   async function reparse(v) {
     const slots = ['cur', 'prev', 'pays', 'pPays', 'menu', 'pMenu', 'hourly', 'tc', 'ws', 'wage', 'master', 'pl'];
     const all = [...slots.map(k => v[k]).filter(Boolean), ...(v.invFiles || []), ...(v.stdBook ? [v.stdBook] : []), ...(v.stdLane ? [v.stdLane] : []), ...(v.nps ? [v.nps] : []), ...(v.mantaku ? [v.mantaku] : [])];
