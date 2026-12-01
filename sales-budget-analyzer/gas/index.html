@@ -357,6 +357,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     <button type="button" role="tab" id="tabSales" aria-selected="true">売上分析</button>
     <button type="button" role="tab" id="tabCost" aria-selected="false">原価分析</button>
     <button type="button" role="tab" id="tabLabor" aria-selected="false">人（労働時間・雑給）</button>
+    <button type="button" role="tab" id="tabGuest" aria-selected="false">NPS・満卓率</button>
     <button type="button" role="tab" id="tabTenure" aria-selected="false">採用・定着</button>
     <button type="button" role="tab" id="tabCompany" aria-selected="false">FC企業別</button>
     <button type="button" role="tab" id="tabPerf" aria-selected="false" hidden>業績速報</button>
@@ -424,16 +425,6 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       <textarea class="comment" id="storeComment" aria-label="店舗コメント" spellcheck="false" hidden></textarea>
     </div>
     <div class="stack" data-tab="sales">
-    <div id="npsBox" hidden>
-      <h3>NPS・QSC（お客様アンケート）<span class="small muted" id="npsPeriod" style="font-weight:400;margin-left:8px"></span></h3>
-      <div class="np-scr"><div class="np-card"><div class="label">NPS（お客様の推奨度）</div><div id="npsMain"></div></div><div class="np-card"><div class="label">QSCの評価（100点満点・オレンジの線＝業態平均）</div><div id="npsQsc"></div></div>
-      <div class="np-card" id="npsTrendCard"><div class="label">NPS・QSCの推移（青＝当店・点線＝業態平均。毎月NPSのファイルを入れると積み上がります）</div><div id="npsTrend"></div></div></div>
-    </div>
-    <div id="mtBox" hidden>
-      <h3>満卓率（土日祝のピーク17〜20時）<span class="small muted" id="mtPeriod" style="font-weight:400;margin-left:8px"></span></h3>
-      <p class="small muted" style="margin:2px 0 8px">ピークの時間に席がどれだけ埋まっているか。高い（95%前後）＝満席に近く、待ち・回転の速さが売上を左右する。低い＝空席があり、集客・案内の余地。色が濃いほど高い。</p>
-      <div class="grid2"><div class="tbl"><table id="mtTbl"></table></div><div class="tbl"><table id="mtWeekTbl"></table></div></div>
-    </div>
     <div id="fuBox" hidden>
       <h3 id="fuTitle">前月の課題のその後</h3>
       <p class="small muted" style="margin:2px 0 8px">前の月に予算未達だった曜日区分・時間帯などが、次の月にどうなっているか。改善中＝+2pt以上、悪化＝▲2pt以上（ロス率は下がると改善）。</p>
@@ -470,6 +461,18 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     <div><h3>曜日別</h3><div class="tbl"><table id="wdTbl"></table></div></div>
     <div id="discCatBox" hidden><h3>値引の前年比較（分類別）</h3><p class="small muted" style="margin:2px 0 8px">利用件数＝値引が使われた会計の数。客単価への影響＝1人あたり値引（税抜換算）の前年差で、値引が増えるとマイナス。</p><div class="tbl"><table id="discCatTbl"></table></div></div>
     <div id="discBox" hidden><h3>値引の内訳（上位10）</h3><div class="tbl"><table id="discTbl"></table></div></div>
+    </div>
+    <div class="stack" data-tab="guest" hidden>
+    <div id="npsBox" hidden>
+      <h3>NPS・QSC（お客様アンケート）<span class="small muted" id="npsPeriod" style="font-weight:400;margin-left:8px"></span></h3>
+      <div class="np-scr"><div class="np-card"><div class="label">NPS（お客様の推奨度）</div><div id="npsMain"></div></div><div class="np-card"><div class="label">QSCの評価（100点満点・オレンジの線＝業態平均）</div><div id="npsQsc"></div></div>
+      <div class="np-card" id="npsTrendCard"><div class="label">NPS・QSCの推移（青＝当店・点線＝業態平均。毎月NPSのファイルを入れると積み上がります）</div><div id="npsTrend"></div></div></div>
+    </div>
+    <div id="mtBox" hidden>
+      <h3>満卓率（土日祝のピーク17〜20時）<span class="small muted" id="mtPeriod" style="font-weight:400;margin-left:8px"></span></h3>
+      <p class="small muted" style="margin:2px 0 8px">ピークの時間に席がどれだけ埋まっているか。高い（95%前後）＝満席に近く、待ち・回転の速さが売上を左右する。低い＝空席があり、集客・案内の余地。色が濃いほど高い。</p>
+      <div class="grid2"><div class="tbl"><table id="mtTbl"></table></div><div class="tbl"><table id="mtWeekTbl"></table></div></div>
+    </div>
     </div>
     <div class="stack" data-tab="tenure" hidden>
       <div class="grid2">
@@ -3413,10 +3416,14 @@ if (typeof module !== 'undefined') module.exports = { isMantakuBook, extractMant
     RC = null; PR = null; lastEff = eff;
     R.plan = PLAN;
     // NPS・QSCsのコメント（共通に置いたNPSのファイルから）
-    if (S && S.nps && !PLAN) R.stores.forEach(st => { const n = S.nps.data.stores[st.code]; if (n) st.lines = st.lines.concat(qscLines(n, S.nps.data.brands[n.brand])); });
+    // NPS・満卓率は「NPS・満卓率」タブのコメントに
+    R.stores.forEach(st => { st.guestLines = []; }); R.area.guestLines = [];
+    if (S && S.nps && !PLAN) R.stores.forEach(st => { const n = S.nps.data.stores[st.code]; if (n) st.guestLines = st.guestLines.concat(qscLines(n, S.nps.data.brands[n.brand])); });
     // 満卓率（土日祝のピーク）：分析している月のシート
     R.mtYm = plYm(R.lastDate);
-    if (S && S.mantaku && !PLAN) { const D = S.mantaku.data; R.stores.forEach(st => { st.lines = st.lines.concat(mantakuLines(D, st.code, R.mtYm)); }); R.area.lines = R.area.lines.concat(mantakuLines(D, null, R.mtYm, R.stores)); }
+    if (S && S.mantaku && !PLAN) { const D = S.mantaku.data; R.stores.forEach(st => { st.guestLines = st.guestLines.concat(mantakuLines(D, st.code, R.mtYm)); }); R.area.guestLines = R.area.guestLines.concat(mantakuLines(D, null, R.mtYm, R.stores)); }
+    if (S && S.nps && !PLAN) { const NP = S.nps.data, ns = R.stores.map(st => ({ st, n: NP.stores[st.code] })).filter(o => o.n); if (ns.length) { const b = NP.brands[ns[0].n.brand]; ns.sort((x, y) => x.n.nps - y.n.nps);
+      R.area.guestLines.unshift({ t: `・NPS（${NP.period.replace(/（.）/g, '')}・${ns.length}店）：${ns.map(o => `${o.st.name}${o.n.nps.toFixed(1)}`).join('、')}${b ? `（業態平均${b.nps.toFixed(1)}）` : ''}。`, d: false }); } }
     if (PLAN) planComments();
     else try { attachFollowUp(eff); } catch (e) { console.warn('前月の課題の比較に失敗', e); }
     const worst = [...R.stores].sort((a, b) => a.diff - b.diff)[0];
@@ -3492,7 +3499,7 @@ if (typeof module !== 'undefined') module.exports = { isMantakuBook, extractMant
 
   function render() {
     const a = R.area;
-    $('tabSales').setAttribute('aria-selected', tab === 'sales'); $('tabCost').setAttribute('aria-selected', tab === 'cost'); $('tabLabor').setAttribute('aria-selected', tab === 'labor'); $('tabTenure').setAttribute('aria-selected', tab === 'tenure'); $('tabCompany').setAttribute('aria-selected', tab === 'company'); $('tabPerf').setAttribute('aria-selected', tab === 'perf');
+    $('tabSales').setAttribute('aria-selected', tab === 'sales'); $('tabCost').setAttribute('aria-selected', tab === 'cost'); $('tabLabor').setAttribute('aria-selected', tab === 'labor'); $('tabTenure').setAttribute('aria-selected', tab === 'tenure'); $('tabGuest').setAttribute('aria-selected', tab === 'guest'); $('tabCompany').setAttribute('aria-selected', tab === 'company'); $('tabPerf').setAttribute('aria-selected', tab === 'perf');
     $('tabPerf').hidden = !perfOn();
     if (tab === 'perf' && !perfOn()) { tab = 'sales'; document.querySelectorAll('[data-tab]').forEach(el => { el.hidden = el.dataset.tab !== tab; }); $('tabSales').setAttribute('aria-selected', true); $('tabPerf').setAttribute('aria-selected', false); }
     $('storeCard').hidden = tab === 'company' || tab === 'perf'; $('storeSelWrap').hidden = $('storeCard').hidden;
@@ -3518,6 +3525,7 @@ if (typeof module !== 'undefined') module.exports = { isMantakuBook, extractMant
     if (tab === 'cost') { renderCost(); return; }
     if (tab === 'labor') { renderLabor(); return; }
     if (tab === 'tenure') { renderTenure(); return; }
+    if (tab === 'guest') { renderGuest(); return; }
     if (tab === 'company') { renderCompany(); return; }
     if (tab === 'perf') { renderPerf(); return; }
     $('storeTblTitle').textContent = R.plan ? '店舗別 売上見込み（予測）' : '店舗別 予算差と要因';
@@ -3526,20 +3534,17 @@ if (typeof module !== 'undefined') module.exports = { isMantakuBook, extractMant
     $('kpis').innerHTML = kpi('売上', man(a.sales), `予算 ${man(a.budget)}`) + kpi('予算比', pct(a.rate), `差額 ${sman(a.diff)}`, cls(a.diff))
       + kpi('客数要因', sman(a.custEff), `客数予算比 ${pct(a.custRate)}`, cls(a.custEff)) + kpi('単価要因', sman(a.upEff), `客単価 ${yen(a.up)}`, cls(a.upEff))
       + kpi('達成店舗', `${okN}／${R.stores.length}店`, a.yoy ? `売上前年比 ${pct(a.yoy)}` : '')
-      + (() => { if (R.plan || !S || !S.mantaku) return ''; const xs = R.stores.map(s => mtOf(s.code, R.mtYm)).filter(m => m && m.all && m.all[4] != null); if (!xs.length) return ''; const v = xs.reduce((t, m) => t + m.all[4], 0) / xs.length, M = S.mantaku.data.months[R.mtYm], av = M.avg && M.avg.all ? M.avg.all[4] : null;
-          return kpi('満卓率（土日祝ピーク）', pct(v), `${xs.length}店の平均${av != null ? `・事業部 ${pct(av)}（${pt2(v - av)}）` : ''}`, av != null && v < av ? 'neg' : 'pos'); })()
       + (a.custYoy ? kpi('客数前年比', pct(a.custYoy), `前年差 ${sppl(a.cust - a.pCust)}・売上前年比 ${pct(a.yoy)}`, a.custYoy >= 1 ? 'pos' : 'neg') : '')
       + fcKpis(a.fc, `達成見込み ${R.stores.filter(s => s.fc && s.fc.landDiff >= 0).length}／${R.stores.filter(s => s.fc).length}店`);
     setCmt('areaComment', commentText(a.lines, detail));
 
     const maxAbs = Math.max(1, ...R.stores.map(s => Math.abs(s.diff))), hasPD = R.stores.some(s => s.hasPrev && s.pDiscRate != null), hasDB = R.stores.some(s => s.discBudget != null);
-    const hasMt = !R.plan && R.stores.some(s => mtOf(s.code, R.mtYm)), mtM = hasMt ? S.mantaku.data.months[R.mtYm] : null, mtAvg = mtM && mtM.avg && mtM.avg.all ? mtM.avg.all[4] : null;
     const rows = [...R.stores].sort((x, y) => x.rate - y.rate);
-    $('storeTbl').innerHTML = `<thead><tr><th>店舗</th>${R.multiArea ? '<th>営業部</th>' : ''}<th>判定</th><th class="n">売上</th><th class="n">予算比</th><th class="n">予算差</th><th style="min-width:120px"></th>${a.fc ? '<th class="n">着地見込み</th><th class="n">着地予算比</th><th class="n">必要日販</th><th class="n">残り期間の必要予算比</th>' : ''}<th class="n">客数要因</th><th class="n">単価要因</th><th class="n">客数予算比</th><th class="n">客単価</th><th class="n">値引率</th>${hasPD ? '<th class="n">値引率<br>前年差</th>' : ''}${hasDB ? '<th class="n">値引率<br>予算</th><th class="n">値引率<br>予算差</th>' : ''}<th class="n">客数前年比</th><th class="n">売上前年比</th>${hasMt ? '<th class="n">満卓率<br><small>土日祝ピーク</small></th><th class="n">満卓率<br>事業部差</th>' : ''}</tr></thead><tbody>`
+    $('storeTbl').innerHTML = `<thead><tr><th>店舗</th>${R.multiArea ? '<th>営業部</th>' : ''}<th>判定</th><th class="n">売上</th><th class="n">予算比</th><th class="n">予算差</th><th style="min-width:120px"></th>${a.fc ? '<th class="n">着地見込み</th><th class="n">着地予算比</th><th class="n">必要日販</th><th class="n">残り期間の必要予算比</th>' : ''}<th class="n">客数要因</th><th class="n">単価要因</th><th class="n">客数予算比</th><th class="n">客単価</th><th class="n">値引率</th>${hasPD ? '<th class="n">値引率<br>前年差</th>' : ''}${hasDB ? '<th class="n">値引率<br>予算</th><th class="n">値引率<br>予算差</th>' : ''}<th class="n">客数前年比</th><th class="n">売上前年比</th></tr></thead><tbody>`
       + rows.map(s => `<tr class="pick" tabindex="0" data-code="${esc(s.code)}" aria-selected="${s.code === cur}"><td>${esc(s.name)}</td>${R.multiArea ? `<td class="muted">${esc(s.area)}</td>` : ''}<td><span class="pill ${s.diff >= 0 ? 'ok' : 'ng'}">${s.diff >= 0 ? '達成' : '未達'}</span></td>
         <td class="n">${man(s.sales)}</td><td class="n ${cls(s.diff)}">${pct(s.rate)}</td><td class="n ${cls(s.diff)}">${sman(s.diff)}</td>
         <td><span class="bar" style="width:${Math.round(Math.abs(s.diff) / maxAbs * 110)}px;background:var(${s.diff < 0 ? '--neg' : '--pos'})"></span></td>${a.fc ? fcCells(s.fc) : ''}
-        <td class="n ${cls(s.custEff)}">${sman(s.custEff)}</td><td class="n ${cls(s.upEff)}">${sman(s.upEff)}</td><td class="n">${pct(s.custRate)}</td><td class="n">${yen(s.up)}</td><td class="n">${p2(s.discRate)}</td>${hasPD ? `<td class="n">${s.hasPrev && s.pDiscRate != null ? pt2(s.discRate - s.pDiscRate) : '－'}</td>` : ''}${hasDB ? (s.discBudget != null ? `<td class="n muted">${p2(s.discBudget)}</td><td class="n ${s.discRate > s.discBudget ? 'neg' : 'pos'}"><b>${cpt(s.discRate - s.discBudget)}</b></td>` : '<td class="n muted" colspan="2">損益なし</td>') : ''}<td class="n ${s.custYoy == null ? '' : s.custYoy >= 1 ? 'pos' : 'neg'}"><b>${pct(s.custYoy)}</b></td><td class="n">${pct(s.yoy)}</td>${hasMt ? (m => m && m.all ? `<td class="n"><b>${pct(m.all[4])}</b></td><td class="n ${mtAvg != null && m.all[4] < mtAvg ? 'neg' : 'pos'}">${mtAvg != null ? pt2(m.all[4] - mtAvg) : '－'}</td>` : '<td class="n muted" colspan="2">－</td>')(mtOf(s.code, R.mtYm)) : ''}</tr>`).join('') + '</tbody>';
+        <td class="n ${cls(s.custEff)}">${sman(s.custEff)}</td><td class="n ${cls(s.upEff)}">${sman(s.upEff)}</td><td class="n">${pct(s.custRate)}</td><td class="n">${yen(s.up)}</td><td class="n">${p2(s.discRate)}</td>${hasPD ? `<td class="n">${s.hasPrev && s.pDiscRate != null ? pt2(s.discRate - s.pDiscRate) : '－'}</td>` : ''}${hasDB ? (s.discBudget != null ? `<td class="n muted">${p2(s.discBudget)}</td><td class="n ${s.discRate > s.discBudget ? 'neg' : 'pos'}"><b>${cpt(s.discRate - s.discBudget)}</b></td>` : '<td class="n muted" colspan="2">損益なし</td>') : ''}<td class="n ${s.custYoy == null ? '' : s.custYoy >= 1 ? 'pos' : 'neg'}"><b>${pct(s.custYoy)}</b></td><td class="n">${pct(s.yoy)}</td></tr>`).join('') + '</tbody>';
     $('storeTbl').querySelectorAll('tr.pick').forEach(tr => {
       const go = () => { cur = tr.dataset.code; render(); $('storeCard').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); };
       tr.addEventListener('click', go); tr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
@@ -3554,6 +3559,7 @@ if (typeof module !== 'undefined') module.exports = { isMantakuBook, extractMant
     if (tab === 'cost') { renderStoreCost(s); return; }
     if (tab === 'labor') { renderStoreLabor(s); return; }
     if (tab === 'tenure') { renderStoreTenure(s); return; }
+    if (tab === 'guest') { renderStoreGuest(s); return; }
     $('storeName').innerHTML = `${esc(s.name)} <span class="pill ${s.diff >= 0 ? 'ok' : 'ng'}">${s.diff >= 0 ? '予算達成' : '予算未達'}</span>`;
     $('sKpis').innerHTML = kpi('売上', man(s.sales), `予算 ${man(s.budget)}`) + kpi('予算比', pct(s.rate), `差額 ${sman(s.diff)}`, cls(s.diff))
       + kpi('客数要因', sman(s.custEff), `客数 ${s.cust.toLocaleString('ja-JP')}人（予算比${pct(s.custRate)}）`, cls(s.custEff))
@@ -3562,15 +3568,6 @@ if (typeof module !== 'undefined') module.exports = { isMantakuBook, extractMant
       + kpi('売上前年比', pct(s.yoy), s.hasPrev ? `客単価前年比 ${s.pUp ? pct(s.up / s.pUp) : '－'}` : '前年データなし')
       + fcKpis(s.fc);
     setCmt('storeComment', commentText(s.lines, detail));
-    // NPS（共通に置いたNPSのファイルから。資料と同じ図）
-    const NPd = S && S.nps ? S.nps.data : null, npS = NPd && NPd.stores[s.code];
-    $('npsBox').hidden = !npS;
-    if (npS) { const av = NPd.brands[npS.brand]; $('npsPeriod').textContent = `${NPd.period}・回答${npS.n}件・${npS.brand}`; $('npsMain').innerHTML = rpNps(npS, av); $('npsQsc').innerHTML = rpQsc(npS, av);
-      const ser = npsSeries(HIST, s.code, 6);
-      $('npsTrend').innerHTML = ser.length >= 2 ? rpNpsTrend(ser, false) + `<div class="tbl"><table class="np-t"><thead><tr><th></th>${ser.map(x => `<th>${+x.ym.slice(5)}月</th>`).join('')}</tr></thead><tbody>`
-        + [['NPS', x => x.nps], ...NPS_QSC.map(([k, l, m]) => [`${l}（${m}）`, x => x.q && (x.q[k] != null ? x.q[k] : k === 'S' && x.q.S1 != null && x.q.S2 != null ? (x.q.S1 + x.q.S2) / 2 : k === 's' ? x.q.sp : null)])].map(([l, f]) => `<tr><th>${l}</th>${ser.map(x => { const v = f(x); return `<td>${v == null ? '－' : v.toFixed(1)}</td>`; }).join('')}</tr>`).join('') + '</tbody></table></div>'
-        : `<p class="small" style="color:#5d6068">まだ${ser.length ? '1か月分' : ''}しかありません。来月のNPSのファイルを入れると、ここに推移が出ます。</p>`; }
-    renderMantaku(s);
     const fu = R.follow && R.follow.stores[s.code];
     $('fuBox').hidden = !(fu && fu.length);
     if (fu && fu.length) {
@@ -3824,6 +3821,18 @@ if (typeof module !== 'undefined') module.exports = { isMantakuBook, extractMant
     DAYTYPES.forEach((dt, ti) => { h += `<tr><th>${dt}</th>${BANDS.map((b, bi) => { const c = s.grid[ti][bi], v = byCust ? c.custYoyDay : c.yoyDay; const dark = v != null && Math.abs(v - 1) > 0.12; return `<td style="background:${col(v)};color:${dark ? '#fff' : RPC.ink}">${v == null ? '－' : Math.round(v * 100) + '%'}</td>`; }).join('')}</tr>`; });
     return h + '</tbody></table>';
   }
+  /** 訪問資料：満卓率の小さな表（土・日祝・土日祝平均 × 17〜20時・平均）。下に事業部平均・前月 */
+  function rpMantaku(s) {
+    const M = S && S.mantaku ? S.mantaku.data.months[R.mtYm] : null, st = M && M.stores[s.code]; if (!st || !st.all) return null;
+    const A = M.avg || {}, P = mtOf(s.code, ymShift(R.mtYm, -1)), Y = mtOf(s.code, ymShift(R.mtYm, -12));
+    const col = v => { if (v == null) return '#f0efec'; const t = Math.max(0, Math.min(1, (v - 0.6) / 0.4)); return `rgba(42,120,214,${(0.1 + t * 0.75).toFixed(2)})`; };
+    const td = (v, me) => `<td style="background:${me ? col(v) : '#fff'};color:${me && v != null && v >= 0.88 ? '#fff' : RPC.ink}">${v == null ? '－' : (v * 100).toFixed(1) + '%'}</td>`;
+    const tr = (l, arr, me) => `<tr><th>${l}</th>${[0, 1, 2, 3, 4].map(i => td(arr ? arr[i] : null, me)).join('')}</tr>`;
+    const html = `<table class="rp-heat"><thead><tr><th></th>${MT_HOURS.map(h => `<th>${h}</th>`).join('')}<th>平均</th></tr></thead><tbody>`
+      + tr('土', st.sat, true) + tr('日祝', st.sun, true) + tr('<b>土日祝</b>', st.all, true)
+      + tr('<span style="font-weight:400;color:#5d6068">事業部平均</span>', A.all, false) + (P ? tr('<span style="font-weight:400;color:#5d6068">前月</span>', P.all, false) : Y ? tr('<span style="font-weight:400;color:#5d6068">前年同月</span>', Y.all, false) : '') + '</tbody></table>';
+    return { html, note: `${ymTxt(R.mtYm)}・色が濃いほど席が埋まっている` };
+  }
   /** 横棒：当店・平均・前年の比較（指標ごと） */
   function rpCompare(rows, fmt) {
     rows = rows.filter(r => r.v != null); if (!rows.length || !rows.some(r => r.avg != null || r.prev != null)) return ''; // 比べる相手がなければ出さない
@@ -3940,7 +3949,8 @@ if (typeof module !== 'undefined') module.exports = { isMantakuBook, extractMant
     const typeChart = rpBars(ty.map(t => t.key), [{ name: '売上予算比', color: v => v >= 1 ? RPC.pos : RPC.neg, vals: ty.map(t => t.rate) }].concat(s.hasPrev ? [yc ? { name: '客数前年比（1日あたり）', color: RPC.cmp, vals: ty.map(t => t.custYoyDay) } : { name: '売上前年比（1日あたり）', color: RPC.cmp, vals: ty.map(t => t.pAvg ? t.avg / t.pAvg : null) }] : []), v => Math.round(v * 100) + '%', { ref: 1, label: '曜日区分別' });
     const grid = ps => { ps = ps.filter(Boolean); return ps.length ? `<div class="rp-g n${ps.length}">${ps.join('')}</div>` : ''; };
     const NP = S && S.nps ? S.nps.data : null, np = NP && NP.stores[s.code], npA = np && NP.brands[np.brand];
-    const p1 = concl(salesConcl(s)) + `<div class="kpis">${k1}</div>` + grid([panel('曜日区分別の売上', typeChart),
+    const mt = rpMantaku(s);
+    const p1 = concl(salesConcl(s)) + `<div class="kpis">${k1}</div>` + grid([mt ? panel('満卓率（土日祝のピーク17〜20時）', mt.html, mt.note) : panel('曜日区分別の売上', typeChart),
       panel(`時間帯別の${yc ? '客数' : '売上'}前年比（1日あたり）`, rpHeat(s, yc), '青＝前年超え・赤＝前年割れ'),
       np ? (() => { const ser = npsSeries(HIST, s.code, 6); return panel('NPS（お客様の推奨度）', rpNps(np, npA, ser), `${esc(NP.period.replace(/（.）/g, ''))}・回答${np.n}件`); })() : '', np ? panel('QSCの評価（100点満点）', rpQsc(np, npA), 'オレンジの線＝業態平均') : '']);
     // 2ページ目：原価
@@ -4572,6 +4582,52 @@ if (typeof module !== 'undefined') module.exports = { isMantakuBook, extractMant
     $('storeSel').innerHTML = R.stores.map(s => `<option value="${esc(s.code)}"${s.code === cur ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
     renderStore();
   }
+  /** NPS（共通に置いたNPSのファイルから。資料と同じ図） */
+  function renderNps(s) {
+    const NPd = S && S.nps ? S.nps.data : null, npS = NPd && NPd.stores[s.code];
+    $('npsBox').hidden = !npS;
+    if (npS) { const av = NPd.brands[npS.brand]; $('npsPeriod').textContent = `${NPd.period}・回答${npS.n}件・${npS.brand}`; $('npsMain').innerHTML = rpNps(npS, av); $('npsQsc').innerHTML = rpQsc(npS, av);
+      const ser = npsSeries(HIST, s.code, 6);
+      $('npsTrend').innerHTML = ser.length >= 2 ? rpNpsTrend(ser, false) + `<div class="tbl"><table class="np-t"><thead><tr><th></th>${ser.map(x => `<th>${+x.ym.slice(5)}月</th>`).join('')}</tr></thead><tbody>`
+        + [['NPS', x => x.nps], ...NPS_QSC.map(([k, l, m]) => [`${l}（${m}）`, x => x.q && (x.q[k] != null ? x.q[k] : k === 'S' && x.q.S1 != null && x.q.S2 != null ? (x.q.S1 + x.q.S2) / 2 : k === 's' ? x.q.sp : null)])].map(([l, f]) => `<tr><th>${l}</th>${ser.map(x => { const v = f(x); return `<td>${v == null ? '－' : v.toFixed(1)}</td>`; }).join('')}</tr>`).join('') + '</tbody></table></div>'
+        : `<p class="small" style="color:#5d6068">まだ${ser.length ? '1か月分' : ''}しかありません。来月のNPSのファイルを入れると、ここに推移が出ます。</p>`; }
+  }
+  /* ---------- NPS・満卓率タブ ---------- */
+  const npsOf = code => S && S.nps ? S.nps.data.stores[code] || null : null;
+  function renderGuest() {
+    $('storeTblTitle').textContent = '店舗別 NPS・QSC・満卓率';
+    const A = R.area, M = S && S.mantaku ? S.mantaku.data.months[R.mtYm] : null, NP = S && S.nps ? S.nps.data : null;
+    const ns = R.stores.map(s => npsOf(s.code)).filter(Boolean), ms = R.stores.map(s => mtOf(s.code, R.mtYm)).filter(m => m && m.all && m.all[4] != null);
+    const br = ns.length ? NP.brands[ns[0].brand] : null, mAvg = M && M.avg && M.avg.all ? M.avg.all[4] : null;
+    const nAvg = ns.length ? ns.reduce((t, x) => t + x.nps * (x.n || 1), 0) / ns.reduce((t, x) => t + (x.n || 1), 0) : null, mv = ms.length ? ms.reduce((t, m) => t + m.all[4], 0) / ms.length : null;
+    $('kpis').innerHTML = (nAvg != null ? kpi('NPS', nAvg.toFixed(1), `${ns.length}店（回答数で加重）${br ? `・業態平均 ${br.nps.toFixed(1)}` : ''}`, br && nAvg < br.nps ? 'neg' : 'pos') : kpi('NPS', '－', 'NPSのファイル（共通）を入れると出ます'))
+      + (mv != null ? kpi('満卓率（土日祝ピーク）', pct(mv), `${ms.length}店の平均${mAvg != null ? `・事業部 ${pct(mAvg)}（${pt2(mv - mAvg)}）` : ''}`, mAvg != null && mv < mAvg ? 'neg' : 'pos') : kpi('満卓率', '－', S && S.mantaku ? `${ymTxt(R.mtYm)}のシートがありません` : '満卓率のスプレッドシートを読めませんでした'));
+    setCmt('areaComment', commentText(A.guestLines || [], detail) || 'NPS（共通フォルダ）と満卓率（共有スプレッドシート）を読み込むと表示します。');
+    const qs = NPS_QSC.map(([k, l]) => ({ k, l }));
+    const qv = (n, k) => { const q = n && n.qsc.find(x => x.k === k); return q && q.v != null ? q.v : null; };
+    const dcls = v => v == null ? '' : v < 0 ? 'neg' : 'pos';
+    const rows = [...R.stores].sort((x, y) => ((npsOf(x.code) || {}).nps ?? 999) - ((npsOf(y.code) || {}).nps ?? 999));
+    $('storeTbl').innerHTML = `<thead><tr><th>店舗</th>${R.multiArea ? '<th>営業部</th>' : ''}<th class="n">NPS</th><th class="n">業態平均差</th><th class="n">回答</th><th class="n">評価</th><th class="n">業態内順位</th>${qs.map(q => `<th class="n">${q.l}</th>`).join('')}<th class="n">満卓率<br><small>土日祝ピーク</small></th><th class="n">事業部差</th><th class="n">土</th><th class="n">日祝</th></tr></thead><tbody>`
+      + rows.map(s => { const n = npsOf(s.code), m = mtOf(s.code, R.mtYm), b = n && NP.brands[n.brand];
+        return `<tr class="pick" tabindex="0" data-code="${esc(s.code)}" aria-selected="${s.code === cur}"><td>${esc(s.name)}</td>${R.multiArea ? `<td class="muted">${esc(s.area)}</td>` : ''}`
+          + (n ? `<td class="n"><b>${n.nps.toFixed(1)}</b></td><td class="n ${dcls(b ? n.nps - b.nps : null)}">${b ? (n.nps - b.nps >= 0 ? '+' : '▲') + Math.abs(n.nps - b.nps).toFixed(1) : '－'}</td><td class="n muted">${n.n || '－'}</td><td class="n">${esc(String(n.grade || '－'))}</td><td class="n">${n.rank ? `${n.rank}／${n.rankN}` : '－'}</td>${qs.map(q => { const v = qv(n, q.k), a = qv(b, q.k); return `<td class="n ${v != null && a != null && v < a ? 'neg' : ''}">${v == null ? '－' : v.toFixed(1)}</td>`; }).join('')}` : `<td class="n muted" colspan="${5 + qs.length}">NPSなし</td>`)
+          + (m && m.all ? `<td class="n"><b>${pct(m.all[4])}</b></td><td class="n ${dcls(mAvg != null ? m.all[4] - mAvg : null)}">${mAvg != null ? pt2(m.all[4] - mAvg) : '－'}</td><td class="n">${m.sat ? pct(m.sat[4]) : '－'}</td><td class="n">${m.sun ? pct(m.sun[4]) : '－'}</td>` : '<td class="n muted" colspan="4">満卓率なし</td>') + '</tr>'; }).join('') + '</tbody>';
+    $('storeTbl').querySelectorAll('tr.pick').forEach(tr => {
+      const go = () => { cur = tr.dataset.code; render(); $('storeCard').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); };
+      tr.addEventListener('click', go); tr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+    });
+    $('storeSel').innerHTML = R.stores.map(s => `<option value="${esc(s.code)}"${s.code === cur ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
+    renderStore();
+  }
+  function renderStoreGuest(s) {
+    $('storeName').textContent = s.name;
+    const n = npsOf(s.code), m = mtOf(s.code, R.mtYm), NP = S && S.nps ? S.nps.data : null, b = n && NP.brands[n.brand], M = S && S.mantaku ? S.mantaku.data.months[R.mtYm] : null, mAvg = M && M.avg && M.avg.all ? M.avg.all[4] : null;
+    $('sKpis').innerHTML = (n ? kpi('NPS', n.nps.toFixed(1), `${b ? `業態平均 ${b.nps.toFixed(1)}・` : ''}回答${n.n}件${n.rank ? `・業態内${n.rank}位` : ''}`, b && n.nps < b.nps ? 'neg' : 'pos') : '')
+      + (m && m.all ? kpi('満卓率（土日祝ピーク）', pct(m.all[4]), mAvg != null ? `事業部 ${pct(mAvg)}（${pt2(m.all[4] - mAvg)}）` : '', mAvg != null && m.all[4] < mAvg ? 'neg' : 'pos')
+        + kpi('土', pct(m.sat && m.sat[4]), '17〜20時の平均') + kpi('日祝', pct(m.sun && m.sun[4]), '17〜20時の平均') : '');
+    setCmt('storeComment', commentText(s.guestLines || [], detail) || 'この店舗のNPS・満卓率がありません。');
+    renderNps(s); renderMantaku(s);
+  }
   /** 満卓率の表：当店の土・日祝・土日祝平均と、事業部平均・前月・前年同月。週別 */
   const mtOf = (code, ym) => { const M = S && S.mantaku && S.mantaku.data.months[ym]; return M ? M.stores[code] : null; };
   const ymShift = (ym, d) => { const [y, m] = ym.split('-').map(Number), x = new Date(y, m - 1 + d, 1); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`; };
@@ -5085,11 +5141,12 @@ if (typeof module !== 'undefined') module.exports = { isMantakuBook, extractMant
   $('tabCost').addEventListener('click', () => setTab('cost'));
   $('tabLabor').addEventListener('click', () => setTab('labor'));
   $('tabTenure').addEventListener('click', () => setTab('tenure'));
+  $('tabGuest').addEventListener('click', () => setTab('guest'));
   $('tabCompany').addEventListener('click', () => setTab('company'));
   $('tabPerf').addEventListener('click', () => setTab('perf'));
   $('copyAll').addEventListener('click', e => {
     const q = t => '"' + t.replace(/"/g, '""') + '"';
-    const key = tab === 'cost' ? 'costLines' : tab === 'labor' ? 'laborLines' : tab === 'tenure' ? 'tenureLines' : 'lines';
+    const key = tab === 'cost' ? 'costLines' : tab === 'labor' ? 'laborLines' : tab === 'tenure' ? 'tenureLines' : tab === 'guest' ? 'guestLines' : 'lines';
     const lines = [[R.scopeLabel, $('areaComment').value], ...R.stores.map(s => [s.name, s.code === cur ? $('storeComment').value : commentText(s[key] || [], detail)])];
     copy(lines.map(([n, c]) => `${n}\t${q(c)}`).join('\n'), e.currentTarget);
   });
@@ -5155,7 +5212,7 @@ if (typeof module !== 'undefined') module.exports = { isMantakuBook, extractMant
       if (first) loadDrive();
     } catch (e) { console.error(e); setStatus('共有ドライブを読めませんでした：' + (e.message || e), true); }
   }
-  const APP_VERSION = '1048309'; // 版（build.py が書き込む）
+  const APP_VERSION = 'e68da60'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
