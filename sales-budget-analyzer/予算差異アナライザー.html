@@ -115,6 +115,9 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 :where(.wrap .tbl) thead th { background: var(--panel); box-shadow: inset 0 -1px 0 var(--line); }
 :where(.wrap .tbl) tbody > tr > :first-child { position: sticky; left: 0; z-index: 1; background: var(--panel); box-shadow: inset -1px 0 0 var(--line); }
 :where(.wrap .tbl) thead tr:first-child > th:first-child { position: sticky; left: 0; z-index: 4; }
+:where(.wrap .tbl) thead th { cursor: pointer; user-select: none; }
+:where(.wrap .tbl) thead th[colspan]:not([colspan="1"]) { cursor: default; }
+.sortmk { margin-left: 3px; font-size: .7em; color: var(--accent); }
 :where(.wrap .tbl) tr.pick:hover > :first-child, :where(.wrap .tbl) tr.pick[aria-selected="true"] > :first-child { background: var(--accent-soft); }
 .bar { display: inline-block; height: 8px; border-radius: 0 4px 4px 0; vertical-align: middle; }
 
@@ -4864,6 +4867,58 @@ if (typeof module !== 'undefined') module.exports = { extractPL, isPLSheet, plNu
   $('yG').addEventListener('click', () => { yMetric = 'g'; renderStore(); });
   $('yCost').addEventListener('click', () => { yMetric = 'cost'; renderStore(); });
 
+  /* ---------- 表の並べ替え：見出しをクリック → 低い順 → 高い順 → 元の順 ---------- */
+  // 合計・平均などの行は並べ替えず、いちばん下に残す。表を描き直しても（店舗の切り替えなど）同じ並べ方を続ける
+  const SORT = {}; // 表（idと見出しの並び）→ { col, dir }。同じ場所でもタブで列が違うので見出しごとに覚える
+  const sortKey = tbl => tbl.id + '|' + (tbl.tHead ? tbl.tHead.textContent.replace(/[▲▼\s]/g, '') : '');
+  const sortVal = td => {
+    if (!td) return null;
+    const t = td.textContent.replace(/\s+/g, '').trim();
+    if (!t || /^[－\-—]+$/.test(t)) return null;
+    const dm = t.match(/^(\d{4})\/(\d{1,2})(?:\/(\d{1,2}))?/); if (dm) return +new Date(+dm[1], +dm[2] - 1, +(dm[3] || 1));
+    const m = t.replace(/,/g, '').match(/^([▲－\-＋+±]?)(\d+(?:\.\d+)?)/);
+    if (m) { const v = parseFloat(m[2]); return m[1] === '▲' || m[1] === '－' || m[1] === '-' ? -v : v; }
+    const m2 = t.replace(/,/g, '').match(/(\d+(?:\.\d+)?)/); // 「入社1か月」など、途中の数字
+    return m2 && !/^[^\d]{3,}/.test(t) ? parseFloat(m2[1]) : t;
+  };
+  const isPinned = tr => tr.classList.contains('tot') || tr.cells.length === 1 || /^(合計|月間|累計|対象店平均|全体|誘客計|直営既存店|直営全店|FC全店|エリア全体)/.test((tr.cells[0] || {}).textContent || '') || /全体（表示中/.test(tr.textContent);
+  /** 見出しのセル → 表の何列目か（2段の見出し・横に結合したセルも数える） */
+  function headCol(th) {
+    const rows = [...th.closest('thead').rows], grid = [];
+    rows.forEach((r, ri) => { let c = 0; [...r.cells].forEach(cell => { while (grid[ri] && grid[ri][c]) c++; for (let a = 0; a < (cell.rowSpan || 1); a++) for (let b = 0; b < (cell.colSpan || 1); b++) { (grid[ri + a] = grid[ri + a] || [])[c + b] = cell; } c += cell.colSpan || 1; }); });
+    for (const row of grid) { const i = (row || []).indexOf(th); if (i >= 0) return th.colSpan > 1 ? -1 : i; }
+    return -1;
+  }
+  const cellAt = (tr, col) => { let c = 0; for (const cell of tr.cells) { const n = cell.colSpan || 1; if (col < c + n) return n > 1 && col > c ? null : cell; c += n; } return null; };
+  function applySort(tbl) {
+    const st = SORT[sortKey(tbl)], tb = tbl.tBodies[0]; if (!tb) return;
+    const rows = [...tb.rows]; rows.forEach((r, i) => { if (r.dataset.ord == null) r.dataset.ord = i; });
+    const pin = rows.filter(isPinned), body = rows.filter(r => !isPinned(r));
+    if (st) {
+      body.sort((a, b) => {
+        const x = sortVal(cellAt(a, st.col)), y = sortVal(cellAt(b, st.col));
+        if (x == null && y == null) return a.dataset.ord - b.dataset.ord; if (x == null) return 1; if (y == null) return -1;
+        const d = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'ja');
+        return (st.dir === 'asc' ? d : -d) || a.dataset.ord - b.dataset.ord;
+      });
+    } else body.sort((a, b) => a.dataset.ord - b.dataset.ord);
+    tbl._sorting = true; body.concat(pin.sort((a, b) => a.dataset.ord - b.dataset.ord)).forEach(r => tb.appendChild(r));
+    tbl.querySelectorAll('thead th').forEach(th => { th.removeAttribute('aria-sort'); th.querySelector('.sortmk') && th.querySelector('.sortmk').remove(); });
+    if (st) { const th = [...tbl.querySelectorAll('thead th')].find(h => headCol(h) === st.col && h.colSpan === 1); if (th) { th.setAttribute('aria-sort', st.dir === 'asc' ? 'ascending' : 'descending'); th.insertAdjacentHTML('beforeend', `<span class="sortmk">${st.dir === 'asc' ? '▲' : '▼'}</span>`); } }
+    setTimeout(() => { tbl._sorting = false; }, 0);
+  }
+  document.addEventListener('click', e => {
+    const th = e.target.closest && e.target.closest('.wrap .tbl thead th'); if (!th || th.colSpan > 1) return;
+    const tbl = th.closest('table'); if (!tbl.id || !tbl.tBodies[0]) return;
+    const col = headCol(th); if (col < 0) return;
+    const k = sortKey(tbl), st = SORT[k];
+    SORT[k] = !st || st.col !== col ? { col, dir: 'asc' } : st.dir === 'asc' ? { col, dir: 'desc' } : null;
+    applySort(tbl);
+  });
+  // 表を描き直したら、選んでいた並べ方をもう一度かける
+  new MutationObserver(ms => { const done = new Set(); ms.forEach(m => { const t = m.target.closest ? m.target.closest('table') : null; if (t && t.id && t.tHead && SORT[sortKey(t)] && !t._sorting && !done.has(t)) { done.add(t); applySort(t); } }); })
+    .observe(document.querySelector('.wrap'), { childList: true, subtree: true });
+
   /* ---------- ツールチップ ---------- */
   const tip = $('tip');
   function showTip(el, x, y) { tip.innerHTML = el.dataset.tip.split('|').map((t, i) => i ? esc(t) : `<b>${esc(t)}</b>`).join('<br>'); tip.hidden = false; const r = tip.getBoundingClientRect(); tip.style.left = Math.min(innerWidth - r.width - 8, x + 12) + 'px'; tip.style.top = Math.max(8, y - r.height - 12) + 'px'; }
@@ -5019,7 +5074,7 @@ if (typeof module !== 'undefined') module.exports = { extractPL, isPLSheet, plNu
       if (first) loadDrive();
     } catch (e) { console.error(e); setStatus('共有ドライブを読めませんでした：' + (e.message || e), true); }
   }
-  const APP_VERSION = '068f1fe'; // 版（build.py が書き込む）
+  const APP_VERSION = '427eb4e'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
