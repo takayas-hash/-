@@ -314,7 +314,34 @@ function extractMantaku(XLSX, wb) {
   });
   const ks = Object.keys(out.months).filter(k => Object.keys(out.months[k].stores).length).sort();
   out.latest = ks[ks.length - 1] || null;
+  const ss = wb.SheetNames.find(n => STAY_SHEET.test(String(n))); // 非表示のシートでも読める
+  if (ss) out.stay = extractStay(XLSX, wb.Sheets[ss]);
   return out;
+}
+/* ===== 平均滞在時間（分）：満卓率共有の「平均滞在時間アーカイブ」（店舗コード・店舗名・直/FC・2026/10・2026/11…） ===== */
+const STAY_SHEET = /平均滞在時間/;
+function extractStay(XLSX, ws) {
+  const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
+  const hr = aoa.findIndex(r => r && r.some(v => String(v || '').trim() === '店舗コード')); if (hr < 0) return null;
+  const H = aoa[hr], cCode = H.findIndex(v => String(v || '').trim() === '店舗コード'), cFc = H.findIndex(v => /直.*FC|FC.*直/.test(String(v || '')));
+  const ymOf = v => { if (v == null || v === '') return null;
+    if (v instanceof Date) return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}`;
+    if (typeof v === 'number' && v > 20000) { const d = new Date(Math.round((v - 25569) * 864e5)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`; } // Excelの日付
+    const m = String(v).trim().match(/^(\d{4})[\/\-年.](\d{1,2})/); return m ? `${m[1]}-${m[2].padStart(2, '0')}` : null; };
+  const cols = []; H.forEach((v, j) => { const ym = ymOf(v); if (ym) cols.push({ j, ym }); });
+  const out = { months: {}, fc: {} };
+  aoa.slice(hr + 1).forEach(r => { const code = String(r && r[cCode] != null ? r[cCode] : '').trim(); if (!/^\d+$/.test(code)) return;
+    if (cFc >= 0) out.fc[code] = /FC/i.test(String(r[cFc] || '')) ? 'FC' : '直';
+    cols.forEach(c => { const x = parseFloat(String(r[c.j] == null ? '' : r[c.j]).replace(/[^\d.]/g, '')); if (!isNaN(x) && x > 0) (out.months[c.ym] = out.months[c.ym] || {})[code] = x; }); });
+  Object.values(out.months).forEach(M => { const v = Object.values(M); M._avg = v.reduce((t, x) => t + x, 0) / v.length; });
+  return Object.keys(out.months).length ? out : null;
+}
+const prevYm = k => { const [y, m] = k.split('-').map(Number); const d = new Date(y, m - 2, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+/** 店の平均滞在時間：当月・前月・全店平均 */
+function stayOf(D, code, ym) {
+  const T = D && D.stay; if (!T || !T.months[ym] || T.months[ym][code] == null) return null;
+  const v = T.months[ym][code], P = T.months[prevYm(ym)];
+  return { v, prev: P && P[code] != null ? P[code] : null, avg: T.months[ym]._avg };
 }
 const MT_HOURS = ['17時', '18時', '19時', '20時'];
 /** 事業部目標：17:00〜21:00の4時間平均で85%以上（設計資料「満卓率導入の件」） */
@@ -357,6 +384,14 @@ function mantakuLines(D, code, ym, stores) {
     if (lo.length) t += `。特に低い時間帯：${lo.map(c => `${c.n}台 ${p1(c.v)}${c.a != null ? `（事業部${p1(c.a)}）` : ''}`).join('、')}`;
     if (hi.length) t += `。ほぼ常に卓が使われている：${hi.slice(0, 2).map(c => `${c.n}台 ${p1(c.v)}`).join('、')}（ここは待ちが出やすく、案内・提供・会計の速さが客数を左右する）`;
     out.push({ t: t + '。', d: false });
+    const sy = stayOf(D, code, ym);
+    if (sy) { const f1 = v => v.toFixed(1) + '分', dm = v => (v >= 0 ? '+' : '▲') + Math.abs(v).toFixed(1) + '分', da = sy.v - sy.avg, mv = s.all[4];
+      let u = `・平均滞在時間：${f1(sy.v)}（${sy.prev != null ? `前月${f1(sy.prev)}・${dm(sy.v - sy.prev)}／` : ''}全店平均${f1(sy.avg)}・${dm(da)}）`;
+      if (mv >= MT_GOAL && da >= 2) u += '。卓は埋まっているが滞在が長め＝提供・会計・片付けを速めれば、もう1回転の余地';
+      else if (mv < MT_GOAL && da >= 2) u += '。滞在が長いのに満卓率が目標未満＝来店組数そのものが少ない（集客の課題）可能性';
+      else if (mv < MT_GOAL && da <= -2) u += '。滞在が短めで満卓率も目標未満＝お客様が早く帰り、次の組で埋まっていない（案内・集客の課題）可能性';
+      if (sy.prev != null && sy.v - sy.prev >= 2) u += `。前月より${(sy.v - sy.prev).toFixed(1)}分長くなっている（提供の遅れ・片付け待ちがないか確認）`;
+      out.push({ t: u + '。', d: false }); }
     const ws = M.weeks.filter(w => w.stores[code] && w.stores[code][4] != null).sort((x, y) => x.w - y.w || (x.kind === 'sat' ? -1 : 1));
     if (ws.length >= 2) out.push({ t: `　週別：${ws.map(w => `${w.w}W${w.kind === 'sat' ? '土' : '日祝'}${p1(w.stores[code][4])}`).join('、')}。`, d: true });
   } else if (stores && stores.length) {
@@ -365,8 +400,11 @@ function mantakuLines(D, code, ym, stores) {
     const av = xs.reduce((t, o) => t + o.s.all[4], 0) / xs.length, a = M.avg && M.avg.all ? M.avg.all[4] : null;
     xs.sort((p, q) => p.s.all[4] - q.s.all[4]);
     const ok = xs.filter(o => o.s.all[4] >= MT_GOAL).length, pc = {}; xs.forEach(o => { const q = mtPattern(o.s.all); if (q && /^(A|B|C|B\+C)$/.test(q.k)) (pc[q.k] = pc[q.k] || []).push(o.x.name); });
+    const sys = xs.map(o => ({ o, y: stayOf(D, o.x.code, ym) })).filter(q => q.y);
+    const stayT = sys.length ? (() => { const av2 = sys.reduce((t, q) => t + q.y.v, 0) / sys.length, A2 = sys[0].y.avg; sys.sort((p, q) => q.y.v - p.y.v);
+      return `平均滞在時間は${sys.length}店平均${av2.toFixed(1)}分（全店平均${A2.toFixed(1)}分）、長い店：${sys.slice(0, 2).map(q => `${q.o.x.name}${q.y.v.toFixed(1)}分`).join('、')}。`; })() : '';
     const lowHi = xs.length > 1 ? `低い店：${xs.slice(0, 3).map(o => `${o.x.name}${p1(o.s.all[4])}`).join('、')}／高い店：${xs.slice(-2).reverse().map(o => `${o.x.name}${p1(o.s.all[4])}`).join('、')}。` : '';
-    out.push({ t: `・満卓率（土日祝17〜21時の4時間平均、${xs.length}店の平均）：${p1(av)}${a != null ? `（事業部平均${p1(a)}・${d1(av - a)}）` : ''}。目標85%以上は${ok}／${xs.length}店。${lowHi}${Object.keys(pc).length ? `パターン：${Object.entries(pc).map(([k, v]) => `${k}＝${v.join('・')}`).join('／')}。` : ''}`, d: false });
+    out.push({ t: `・満卓率（土日祝17〜21時の4時間平均、${xs.length}店の平均）：${p1(av)}${a != null ? `（事業部平均${p1(a)}・${d1(av - a)}）` : ''}。目標85%以上は${ok}／${xs.length}店。${lowHi}${Object.keys(pc).length ? `パターン：${Object.entries(pc).map(([k, v]) => `${k}＝${v.join('・')}`).join('／')}。` : ''}${stayT}`, d: false });
   }
   return out;
 }
@@ -2389,4 +2427,4 @@ function companyLines(c, isFullMonth) {
 }
 function commentText(lines, detail) { return lines.filter(l => detail || !l.d).map(l => l.t).join('\n'); }
 
-if (typeof module !== 'undefined') module.exports = { MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
