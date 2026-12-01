@@ -285,8 +285,12 @@ const mtYm = (ki, mo) => { const y = mo >= 7 ? 1968 + ki : 1969 + ki; return `${
 function extractMantaku(XLSX, wb) {
   const out = { months: {} };
   const val = v => { if (v == null || v === '') return null; if (typeof v === 'number') return v > 1.5 ? v / 100 : v; const t = String(v).trim().replace(/,/g, ''); if (!t || /^[-－]$/.test(t)) return null; const x = parseFloat(t); return isNaN(x) ? null : /%$/.test(t) || x > 1.5 ? x / 100 : x; };
+  // 非表示のシート（作成中の翌月分など。数字が確定していない）は使わない
+  const hid = new Set(((wb.Workbook && wb.Workbook.Sheets) || []).map((x, i) => x && x.Hidden ? wb.SheetNames[i] : null).filter(Boolean));
+  out.hidden = [];
   wb.SheetNames.forEach(sn => {
     const m = String(sn).trim().match(MT_SHEET); if (!m) return;
+    if (hid.has(sn)) { out.hidden.push(String(sn).trim()); return; }
     const ym = mtYm(+m[1], +m[2]), M = (out.months[ym] = out.months[ym] || { ym, stores: {}, avg: null, weeks: [] });
     const aoa = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: null });
     const hr = aoa.findIndex(r => r && r.some(v => String(v || '').trim() === '店舗コード')); if (hr < 1) return;
@@ -344,6 +348,13 @@ function stayOf(D, code, ym) {
   return { v, prev: P && P[code] != null ? P[code] : null, avg: T.months[ym]._avg };
 }
 const MT_HOURS = ['17時', '18時', '19時', '20時'];
+/** 表示する満卓率の月：分析している月のシートがまだ公開されていなければ、それより前で最新の月 */
+function mtPick(D, ym) {
+  if (!D) return ym;
+  const ok = k => D.months[k] && Object.values(D.months[k].stores).some(x => x.all && x.all[4] != null);
+  if (ok(ym)) return ym;
+  return Object.keys(D.months).filter(k => k < ym && ok(k)).sort().pop() || ym;
+}
 /** 事業部目標：17:00〜21:00の4時間平均で85%以上（設計資料「満卓率導入の件」） */
 const MT_GOAL = 0.85;
 /**
@@ -2427,4 +2438,4 @@ function companyLines(c, isFullMonth) {
 }
 function commentText(lines, detail) { return lines.filter(l => detail || !l.d).map(l => l.t).join('\n'); }
 
-if (typeof module !== 'undefined') module.exports = { extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };

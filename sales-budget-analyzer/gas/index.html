@@ -853,8 +853,12 @@ const mtYm = (ki, mo) => { const y = mo >= 7 ? 1968 + ki : 1969 + ki; return `${
 function extractMantaku(XLSX, wb) {
   const out = { months: {} };
   const val = v => { if (v == null || v === '') return null; if (typeof v === 'number') return v > 1.5 ? v / 100 : v; const t = String(v).trim().replace(/,/g, ''); if (!t || /^[-－]$/.test(t)) return null; const x = parseFloat(t); return isNaN(x) ? null : /%$/.test(t) || x > 1.5 ? x / 100 : x; };
+  // 非表示のシート（作成中の翌月分など。数字が確定していない）は使わない
+  const hid = new Set(((wb.Workbook && wb.Workbook.Sheets) || []).map((x, i) => x && x.Hidden ? wb.SheetNames[i] : null).filter(Boolean));
+  out.hidden = [];
   wb.SheetNames.forEach(sn => {
     const m = String(sn).trim().match(MT_SHEET); if (!m) return;
+    if (hid.has(sn)) { out.hidden.push(String(sn).trim()); return; }
     const ym = mtYm(+m[1], +m[2]), M = (out.months[ym] = out.months[ym] || { ym, stores: {}, avg: null, weeks: [] });
     const aoa = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: null });
     const hr = aoa.findIndex(r => r && r.some(v => String(v || '').trim() === '店舗コード')); if (hr < 1) return;
@@ -912,6 +916,13 @@ function stayOf(D, code, ym) {
   return { v, prev: P && P[code] != null ? P[code] : null, avg: T.months[ym]._avg };
 }
 const MT_HOURS = ['17時', '18時', '19時', '20時'];
+/** 表示する満卓率の月：分析している月のシートがまだ公開されていなければ、それより前で最新の月 */
+function mtPick(D, ym) {
+  if (!D) return ym;
+  const ok = k => D.months[k] && Object.values(D.months[k].stores).some(x => x.all && x.all[4] != null);
+  if (ok(ym)) return ym;
+  return Object.keys(D.months).filter(k => k < ym && ok(k)).sort().pop() || ym;
+}
 /** 事業部目標：17:00〜21:00の4時間平均で85%以上（設計資料「満卓率導入の件」） */
 const MT_GOAL = 0.85;
 /**
@@ -2995,7 +3006,7 @@ function companyLines(c, isFullMonth) {
 }
 function commentText(lines, detail) { return lines.filter(l => detail || !l.d).map(l => l.t).join('\n'); }
 
-if (typeof module !== 'undefined') module.exports = { extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
 
 </script>
 <script>
@@ -3203,7 +3214,7 @@ if (typeof module !== 'undefined') module.exports = { extractStay, stayOf, MT_GO
   }
   let S = null; // 表示中の月のデータ {cur, prev, pays, hourly, savedAt}
   // 読み取り処理を変えたら数字を上げる。保存してある元ファイルから自動で読み直す
-  const DATA_VERSION = 5;
+  const DATA_VERSION = 6;
   async function reparse(v) {
     const slots = ['cur', 'prev', 'pays', 'pPays', 'menu', 'pMenu', 'hourly', 'tc', 'ws', 'wage', 'master', 'pl'];
     const all = [...slots.map(k => v[k]).filter(Boolean), ...(v.invFiles || []), ...(v.stdBook ? [v.stdBook] : []), ...(v.stdLane ? [v.stdLane] : []), ...(v.nps ? [v.nps] : []), ...(v.mantaku ? [v.mantaku] : [])];
@@ -3483,7 +3494,7 @@ if (typeof module !== 'undefined') module.exports = { extractStay, stayOf, MT_GO
     R.stores.forEach(st => { st.guestLines = []; }); R.area.guestLines = [];
     if (S && S.nps && !PLAN) R.stores.forEach(st => { const n = S.nps.data.stores[st.code]; if (n) st.guestLines = st.guestLines.concat(qscLines(n, S.nps.data.brands[n.brand])); });
     // 満卓率（土日祝のピーク）：分析している月のシート
-    R.mtYm = plYm(R.lastDate);
+    R.mtYm0 = plYm(R.lastDate); R.mtYm = S && S.mantaku ? mtPick(S.mantaku.data, R.mtYm0) : R.mtYm0; // 当月分が未公開なら公開済みの最新月
     if (S && S.mantaku && !PLAN) { const D = S.mantaku.data; peakIdx = null; R.stores.forEach(st => { st.guestLines = st.guestLines.concat(mantakuLines(D, st.code, R.mtYm)).concat(peakLines(st, D)); }); R.area.guestLines = R.area.guestLines.concat(mantakuLines(D, null, R.mtYm, R.stores)); }
     if (S && S.nps && !PLAN) { const NP = S.nps.data, ns = R.stores.map(st => ({ st, n: NP.stores[st.code] })).filter(o => o.n); if (ns.length) { const b = NP.brands[ns[0].n.brand]; ns.sort((x, y) => x.n.nps - y.n.nps);
       R.area.guestLines.unshift({ t: `・NPS（${NP.period.replace(/（.）/g, '')}・${ns.length}店）：${ns.map(o => `${o.st.name}${o.n.nps.toFixed(1)}`).join('、')}${b ? `（業態平均${b.nps.toFixed(1)}）` : ''}。`, d: false }); } }
@@ -4744,7 +4755,7 @@ if (typeof module !== 'undefined') module.exports = { extractStay, stayOf, MT_GO
   function renderMantaku(s) {
     const D = S && S.mantaku ? S.mantaku.data : null, ym = R.mtYm, M = D && D.months[ym], st = M && M.stores[s.code];
     $('mtBox').hidden = !st || !!R.plan; if (!st || R.plan) return;
-    $('mtPeriod').textContent = `${ymTxt(ym)}（${S.mantaku.name}）`;
+    $('mtPeriod').textContent = `${ymTxt(ym)}（${S.mantaku.name}）${ym !== R.mtYm0 ? `・${ymTxt(R.mtYm0)}分はまだ公開前のため${ymTxt(ym)}を表示` : ''}`;
     const P = mtOf(s.code, ymShift(ym, -1)), Y = mtOf(s.code, ymShift(ym, -12)), A = M.avg || {};
     const sh = v => v == null ? '' : `background:color-mix(in oklab, var(--c1) ${Math.round(Math.max(0, Math.min(1, (v - 0.6) / 0.4)) * 55)}%, var(--panel));`;
     const cells = (arr, me) => [0, 1, 2, 3, 4].map(i => { const v = arr ? arr[i] : null; return `<td class="n${me && v != null && v < MT_GOAL ? ' neg' : ''}"${me ? ` style="${sh(v)}"` : ''}>${v == null ? '－' : (i === 4 ? '<b>' : '') + pct(v) + (i === 4 ? '</b>' : '')}</td>`; }).join('');
@@ -5329,7 +5340,7 @@ if (typeof module !== 'undefined') module.exports = { extractStay, stayOf, MT_GO
       if (first) loadDrive();
     } catch (e) { console.error(e); setStatus('共有ドライブを読めませんでした：' + (e.message || e), true); }
   }
-  const APP_VERSION = 'ae20cfb'; // 版（build.py が書き込む）
+  const APP_VERSION = '9e8b888'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない

@@ -771,7 +771,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   }
   let S = null; // 表示中の月のデータ {cur, prev, pays, hourly, savedAt}
   // 読み取り処理を変えたら数字を上げる。保存してある元ファイルから自動で読み直す
-  const DATA_VERSION = 5;
+  const DATA_VERSION = 6;
   async function reparse(v) {
     const slots = ['cur', 'prev', 'pays', 'pPays', 'menu', 'pMenu', 'hourly', 'tc', 'ws', 'wage', 'master', 'pl'];
     const all = [...slots.map(k => v[k]).filter(Boolean), ...(v.invFiles || []), ...(v.stdBook ? [v.stdBook] : []), ...(v.stdLane ? [v.stdLane] : []), ...(v.nps ? [v.nps] : []), ...(v.mantaku ? [v.mantaku] : [])];
@@ -1051,7 +1051,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     R.stores.forEach(st => { st.guestLines = []; }); R.area.guestLines = [];
     if (S && S.nps && !PLAN) R.stores.forEach(st => { const n = S.nps.data.stores[st.code]; if (n) st.guestLines = st.guestLines.concat(qscLines(n, S.nps.data.brands[n.brand])); });
     // 満卓率（土日祝のピーク）：分析している月のシート
-    R.mtYm = plYm(R.lastDate);
+    R.mtYm0 = plYm(R.lastDate); R.mtYm = S && S.mantaku ? mtPick(S.mantaku.data, R.mtYm0) : R.mtYm0; // 当月分が未公開なら公開済みの最新月
     if (S && S.mantaku && !PLAN) { const D = S.mantaku.data; peakIdx = null; R.stores.forEach(st => { st.guestLines = st.guestLines.concat(mantakuLines(D, st.code, R.mtYm)).concat(peakLines(st, D)); }); R.area.guestLines = R.area.guestLines.concat(mantakuLines(D, null, R.mtYm, R.stores)); }
     if (S && S.nps && !PLAN) { const NP = S.nps.data, ns = R.stores.map(st => ({ st, n: NP.stores[st.code] })).filter(o => o.n); if (ns.length) { const b = NP.brands[ns[0].n.brand]; ns.sort((x, y) => x.n.nps - y.n.nps);
       R.area.guestLines.unshift({ t: `・NPS（${NP.period.replace(/（.）/g, '')}・${ns.length}店）：${ns.map(o => `${o.st.name}${o.n.nps.toFixed(1)}`).join('、')}${b ? `（業態平均${b.nps.toFixed(1)}）` : ''}。`, d: false }); } }
@@ -2312,7 +2312,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   function renderMantaku(s) {
     const D = S && S.mantaku ? S.mantaku.data : null, ym = R.mtYm, M = D && D.months[ym], st = M && M.stores[s.code];
     $('mtBox').hidden = !st || !!R.plan; if (!st || R.plan) return;
-    $('mtPeriod').textContent = `${ymTxt(ym)}（${S.mantaku.name}）`;
+    $('mtPeriod').textContent = `${ymTxt(ym)}（${S.mantaku.name}）${ym !== R.mtYm0 ? `・${ymTxt(R.mtYm0)}分はまだ公開前のため${ymTxt(ym)}を表示` : ''}`;
     const P = mtOf(s.code, ymShift(ym, -1)), Y = mtOf(s.code, ymShift(ym, -12)), A = M.avg || {};
     const sh = v => v == null ? '' : `background:color-mix(in oklab, var(--c1) ${Math.round(Math.max(0, Math.min(1, (v - 0.6) / 0.4)) * 55)}%, var(--panel));`;
     const cells = (arr, me) => [0, 1, 2, 3, 4].map(i => { const v = arr ? arr[i] : null; return `<td class="n${me && v != null && v < MT_GOAL ? ' neg' : ''}"${me ? ` style="${sh(v)}"` : ''}>${v == null ? '－' : (i === 4 ? '<b>' : '') + pct(v) + (i === 4 ? '</b>' : '')}</td>`; }).join('');
