@@ -2295,10 +2295,10 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     const g3 = s => s.inv && s.inv.trend.length ? avgOf(s.inv.trend.slice(-3).map(x => x.gapExLoss).filter(v => v != null)) : null;
     const gapCols = hasInv ? '<th class="n">値引前原価率</th><th class="n">原価率理論差</th><th class="n">ロス込理論差</th><th class="n">直近3か月</th>' : '<th class="n">仕入率</th><th class="n">理論差（概算）</th>';
     const gapCells = s => hasInv ? (s.inv ? `<td class="n">${pct2(s.inv.preRate)}</td><td class="n">${pt2(s.inv.gap)}</td><td class="n"><b>${pt2(s.inv.gapExLoss)}</b></td><td class="n">${g3(s) != null ? pt2(g3(s)) : '－'}</td>` : '<td class="n muted" colspan="4">原価管理表なし</td>') : `<td class="n">${pct(s.buyRate)}</td><td class="n">${ptx(s.gapRate)}</td>`;
-    $('storeTbl').innerHTML = `<thead><tr><th>店舗</th>${R.multiArea ? '<th>営業部</th>' : ''}${plCols}<th class="n">理論原価率</th><th class="n">前年差</th>${gapCols}<th class="n">ロス率</th><th class="n">1人あたり原価</th><th class="n">フード皿/人</th></tr></thead><tbody>`
+    $('storeTbl').innerHTML = `<thead><tr><th>店舗</th>${R.multiArea ? '<th>営業部</th>' : ''}${plCols}<th class="n">理論原価率</th><th class="n">前年差</th>${gapCols}<th class="n">ロス率</th><th class="n">ロス額</th><th class="n">1人あたり原価</th><th class="n">フード皿/人</th></tr></thead><tbody>`
       + rows.map(s => `<tr class="pick" tabindex="0" data-code="${esc(s.code)}" aria-selected="${s.code === cur}"><td>${esc(s.name)}</td>${R.multiArea ? `<td class="muted">${esc(s.area)}</td>` : ''}
         ${plCells(s)}<td class="n">${pct(s.costRate)}</td><td class="n">${s.pCostRate != null ? ptx(s.costRate - s.pCostRate) : '－'}</td>
-        ${gapCells(s)}<td class="n">${p2(s.lossRate)}</td>
+        ${gapCells(s)}<td class="n">${p2(s.lossRate)}</td><td class="n">${s.lossRate != null ? yen(s.loss) : s.inv && s.inv.loss != null ? yen(s.inv.loss) : '－'}</td>
         <td class="n">${s.menu ? yen(s.menu.costPP) : '－'}</td><td class="n">${s.menu ? s.menu.foodQty.toFixed(1) : '－'}</td></tr>`).join('') + '</tbody>';
     $('storeTbl').querySelectorAll('tr.pick').forEach(tr => {
       const go = () => { cur = tr.dataset.code; render(); $('storeCard').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); };
