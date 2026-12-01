@@ -277,7 +277,7 @@ function npsSeries(H, code, n) {
   return Object.values(byYm).sort((a, b) => a.ym < b.ym ? -1 : 1).slice(-(n || 6));
 }
 
-/* ===== 満卓率（ピーク17〜20時に席が埋まっている割合）：「【58期11月】時間帯月平均」「時間帯週別」のシート ===== */
+/* ===== 満卓率（17:00〜21:00の1時間ごとに、各卓が使われていた時間（注文〜会計）の割合。1分＝1コマ）：「【58期11月】時間帯月平均」「時間帯週別」のシート ===== */
 const MT_SHEET = /^【(\d+)期(\d+)月】時間帯(月平均|週別)$/;
 function isMantakuBook(wb) { return wb.SheetNames.some(n => MT_SHEET.test(String(n).trim())); }
 /** 期と月 → 'YYYY-MM'（期は7月始まり。58期＝2026年7月〜2027年6月） */
@@ -317,7 +317,27 @@ function extractMantaku(XLSX, wb) {
   return out;
 }
 const MT_HOURS = ['17時', '18時', '19時', '20時'];
-/** 満卓率のコメント：土日祝のピーク（17〜20時）の平均を事業部平均・前月・前年同月と比べ、低い時間帯と高い（満席に近い）時間帯 */
+/** 事業部目標：17:00〜21:00の4時間平均で85%以上（設計資料「満卓率導入の件」） */
+const MT_GOAL = 0.85;
+/**
+ * 時間別パターン（設計資料の「時間別パターンから推察する」）。arr＝[17時台,18時台,19時台,20時台,平均]
+ * A：全時間帯で目標未満／B：17時台のみ／C：20時台のみ。18・19時台だけ低いのは資料にない形なので参考として書く
+ */
+function mtPattern(arr) {
+  if (!arr) return null;
+  const lo = [0, 1, 2, 3].filter(i => arr[i] != null && arr[i] < MT_GOAL), has = [0, 1, 2, 3].filter(i => arr[i] != null);
+  if (has.length < 4) return null;
+  if (!lo.length) return { k: '達成', t: '全時間帯で目標85%以上' };
+  if (lo.length === 4) return { k: 'A', t: 'パターンA（全時間帯で目標未満）＝営業全体が円滑でない可能性' };
+  const j = lo.join('');
+  if (j === '0') return { k: 'B', t: 'パターンB（17時台のみ目標未満）＝営業の立ち上がりに課題がある可能性' };
+  if (j === '3') return { k: 'C', t: 'パターンC（20時台のみ目標未満）＝後段の集客に課題がある可能性' };
+  if (j === '03') return { k: 'B+C', t: '17時台と20時台が目標未満（パターンB＋C）＝立ち上がりと後段の集客の両方に課題がある可能性' };
+  const hs = lo.map(i => MT_HOURS[i] + '台').join('・');
+  if (!lo.includes(0) && !lo.includes(3)) return { k: '中盤', t: `${hs}が目標未満（参考：ピーク中盤に空き＝提供・会計・片付けの遅れや案内の止まりの可能性）` };
+  return { k: '一部', t: `${hs}が目標未満` };
+}
+/** 満卓率のコメント：土日祝のピーク（17〜21時）の4時間平均を目標85%・事業部平均・前月・前年同月と比べ、時間別パターン（A・B・C）と低い時間帯 */
 function mantakuLines(D, code, ym, stores) {
   const M = D && D.months[ym]; if (!M) return [];
   const prevYm = k => { const [y, m] = k.split('-').map(Number); const d = new Date(y, m - 2, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
@@ -329,11 +349,13 @@ function mantakuLines(D, code, ym, stores) {
     const s = M.stores[code]; if (!s || !s.all) return [];
     const a = M.avg && M.avg.all, p = P && P.stores[code] && P.stores[code].all, y = Y && Y.stores[code] && Y.stores[code].all;
     const cmp = [a && a[4] != null ? `事業部平均${p1(a[4])}・${d1(s.all[4] - a[4])}` : '', p && p[4] != null ? `前月${p1(p[4])}・${d1(s.all[4] - p[4])}` : '', y && y[4] != null ? `前年同月${p1(y[4])}・${d1(s.all[4] - y[4])}` : ''].filter(Boolean);
-    let t = `・満卓率（土日祝のピーク17〜20時）：${p1(s.all[4])}${cmp.length ? `（${cmp.join('／')}）` : ''}`;
+    let t = `・満卓率（土日祝17〜21時の4時間平均）：${p1(s.all[4])}・目標85%${s.all[4] >= MT_GOAL ? '達成' : `まで${Math.abs((s.all[4] - MT_GOAL) * 100).toFixed(1)}pt`}${cmp.length ? `（${cmp.join('／')}）` : ''}`;
+    const pt = mtPattern(s.all); if (pt && pt.k !== '達成') t += `。${pt.t}`;
+    [['土', s.sat], ['日祝', s.sun]].forEach(([k, arr]) => { const q = mtPattern(arr); if (q && pt && q.k !== pt.k && q.k !== '達成') t += `（${k}だけで見ると${/^[ABC]/.test(q.k) ? 'パターン' + q.k : [0, 1, 2, 3].filter(i => arr[i] < MT_GOAL).map(i => MT_HOURS[i] + '台').join('・') + 'が目標未満'}）`; });
     const cells = []; [['土', s.sat], ['日祝', s.sun]].forEach(([k, arr]) => (arr || []).slice(0, 4).forEach((v, i) => { if (v != null) cells.push({ n: `${k}${MT_HOURS[i]}`, v, a: M.avg && M.avg[k === '土' ? 'sat' : 'sun'] ? M.avg[k === '土' ? 'sat' : 'sun'][i] : null }); }));
-    const lo = [...cells].sort((x, y) => x.v - y.v).slice(0, 2), hi = cells.filter(c => c.v >= 0.95).sort((x, y) => y.v - x.v);
-    if (lo.length) t += `。低い時間帯：${lo.map(c => `${c.n} ${p1(c.v)}${c.a != null ? `（平均${p1(c.a)}）` : ''}`).join('、')}`;
-    if (hi.length) t += `。満席に近い：${hi.slice(0, 2).map(c => `${c.n} ${p1(c.v)}`).join('、')}（待ちが出やすく、回転・案内の速さが売上を左右する時間）`;
+    const lo = cells.filter(c => c.v < MT_GOAL).sort((x, y) => x.v - y.v).slice(0, 2), hi = cells.filter(c => c.v >= 0.95).sort((x, y) => y.v - x.v);
+    if (lo.length) t += `。特に低い時間帯：${lo.map(c => `${c.n}台 ${p1(c.v)}${c.a != null ? `（事業部${p1(c.a)}）` : ''}`).join('、')}`;
+    if (hi.length) t += `。ほぼ常に卓が使われている：${hi.slice(0, 2).map(c => `${c.n}台 ${p1(c.v)}`).join('、')}（ここは待ちが出やすく、案内・提供・会計の速さが客数を左右する）`;
     out.push({ t: t + '。', d: false });
     const ws = M.weeks.filter(w => w.stores[code] && w.stores[code][4] != null).sort((x, y) => x.w - y.w || (x.kind === 'sat' ? -1 : 1));
     if (ws.length >= 2) out.push({ t: `　週別：${ws.map(w => `${w.w}W${w.kind === 'sat' ? '土' : '日祝'}${p1(w.stores[code][4])}`).join('、')}。`, d: true });
@@ -342,7 +364,9 @@ function mantakuLines(D, code, ym, stores) {
     if (!xs.length) return [];
     const av = xs.reduce((t, o) => t + o.s.all[4], 0) / xs.length, a = M.avg && M.avg.all ? M.avg.all[4] : null;
     xs.sort((p, q) => p.s.all[4] - q.s.all[4]);
-    out.push({ t: `・満卓率（土日祝のピーク17〜20時、${xs.length}店の平均）：${p1(av)}${a != null ? `（事業部平均${p1(a)}・${d1(av - a)}）` : ''}。${xs.length > 1 ? `低い店：${xs.slice(0, 3).map(o => `${o.x.name}${p1(o.s.all[4])}`).join('、')}／高い店：${xs.slice(-2).reverse().map(o => `${o.x.name}${p1(o.s.all[4])}`).join('、')}。` : ''}`, d: false });
+    const ok = xs.filter(o => o.s.all[4] >= MT_GOAL).length, pc = {}; xs.forEach(o => { const q = mtPattern(o.s.all); if (q && /^(A|B|C|B\+C)$/.test(q.k)) (pc[q.k] = pc[q.k] || []).push(o.x.name); });
+    const lowHi = xs.length > 1 ? `低い店：${xs.slice(0, 3).map(o => `${o.x.name}${p1(o.s.all[4])}`).join('、')}／高い店：${xs.slice(-2).reverse().map(o => `${o.x.name}${p1(o.s.all[4])}`).join('、')}。` : '';
+    out.push({ t: `・満卓率（土日祝17〜21時の4時間平均、${xs.length}店の平均）：${p1(av)}${a != null ? `（事業部平均${p1(a)}・${d1(av - a)}）` : ''}。目標85%以上は${ok}／${xs.length}店。${lowHi}${Object.keys(pc).length ? `パターン：${Object.entries(pc).map(([k, v]) => `${k}＝${v.join('・')}`).join('／')}。` : ''}`, d: false });
   }
   return out;
 }
@@ -2365,4 +2389,4 @@ function companyLines(c, isFullMonth) {
 }
 function commentText(lines, detail) { return lines.filter(l => detail || !l.d).map(l => l.t).join('\n'); }
 
-if (typeof module !== 'undefined') module.exports = { isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
