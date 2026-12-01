@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = '045356d';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '1048309';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -111,6 +111,10 @@ function listFiles(areaIds) {
     files.sort((a, b) => b.updated - a.updated);
     files.slice(0, MAX_FILES_PER_FOLDER).forEach(x => out.push(x));
   });
+  // 満卓率の共有スプレッドシート（毎週更新）。見られない人は飛ばす
+  mantakuIds_().forEach(id => {
+    try { const f = DriveApp.getFileById(id); out.push({ id: id, name: f.getName(), folder: '満卓率', folderId: id, common: true, updated: f.getLastUpdated().getTime(), size: f.getSize() }); } catch (e) { /* 見られない */ }
+  });
   // 損益（部門別推移表）のフォルダ：新しい2ファイルだけ（1ファイルに期の全部の月の予算・前年・実績が入っている）。見られない人は飛ばす
   plFolderIds_().forEach(id => {
     let folder; try { folder = DriveApp.getFolderById(id); folder.getName(); } catch (e) { return; }
@@ -125,6 +129,12 @@ function listFiles(areaIds) {
   return out;
 }
 
+/** 満卓率の共有スプレッドシート。スクリプト プロパティ MANTAKU_ID（カンマ区切りで複数可）。未設定なら【焼肉事業部】満卓率共有 */
+const MANTAKU_DEFAULT = '1mJU5889emL7vJp1T3obwQupWZzN2tewgGaNL85henmk';
+function mantakuIds_() {
+  const v = PropertiesService.getScriptProperties().getProperty('MANTAKU_ID');
+  return String(v == null ? MANTAKU_DEFAULT : v).split(',').map(x => x.trim()).filter(Boolean);
+}
 /** 損益フォルダ。スクリプト プロパティ PL_FOLDER_ID（カンマ区切りで複数可）。未設定なら髙谷エリアの損益フォルダ */
 const PL_FOLDER_DEFAULT = '1nO9ZuJcdIC7KSLES0pHB-Po8QmugOGqq';
 function plFolderIds_() {

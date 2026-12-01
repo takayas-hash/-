@@ -277,6 +277,76 @@ function npsSeries(H, code, n) {
   return Object.values(byYm).sort((a, b) => a.ym < b.ym ? -1 : 1).slice(-(n || 6));
 }
 
+/* ===== 満卓率（ピーク17〜20時に席が埋まっている割合）：「【58期11月】時間帯月平均」「時間帯週別」のシート ===== */
+const MT_SHEET = /^【(\d+)期(\d+)月】時間帯(月平均|週別)$/;
+function isMantakuBook(wb) { return wb.SheetNames.some(n => MT_SHEET.test(String(n).trim())); }
+/** 期と月 → 'YYYY-MM'（期は7月始まり。58期＝2026年7月〜2027年6月） */
+const mtYm = (ki, mo) => { const y = mo >= 7 ? 1968 + ki : 1969 + ki; return `${y}-${String(mo).padStart(2, '0')}`; };
+function extractMantaku(XLSX, wb) {
+  const out = { months: {} };
+  const val = v => { if (v == null || v === '') return null; if (typeof v === 'number') return v > 1.5 ? v / 100 : v; const t = String(v).trim().replace(/,/g, ''); if (!t || /^[-－]$/.test(t)) return null; const x = parseFloat(t); return isNaN(x) ? null : /%$/.test(t) || x > 1.5 ? x / 100 : x; };
+  wb.SheetNames.forEach(sn => {
+    const m = String(sn).trim().match(MT_SHEET); if (!m) return;
+    const ym = mtYm(+m[1], +m[2]), M = (out.months[ym] = out.months[ym] || { ym, stores: {}, avg: null, weeks: [] });
+    const aoa = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: null });
+    const hr = aoa.findIndex(r => r && r.some(v => String(v || '').trim() === '店舗コード')); if (hr < 1) return;
+    const top = aoa[hr - 1] || [], H = aoa[hr].map(v => String(v == null ? '' : v).trim());
+    const cCode = H.indexOf('店舗コード'), cName = H.indexOf('店舗名'), cFc = H.indexOf('FC'), cAm = H.indexOf('AM');
+    // 見出しの上の行のラベル（「土日祝平均」「土」「日祝」「1W【土】」など）から、17時〜平均の5列のまとまりを探す
+    const blocks = [];
+    top.forEach((v, j) => { const t = String(v == null ? '' : v).trim(); if (!t || H[j] !== '17時') return; blocks.push({ label: t, col: j, date: String(top[j + 4] == null ? '' : top[j + 4]).trim() }); });
+    const five = (r, c) => [0, 1, 2, 3, 4].map(k => val(r[c + k]));
+    const rows = aoa.slice(hr + 1).filter(r => r && r.some(v => v != null && v !== ''));
+    if (m[3] === '月平均') {
+      const kind = l => /土日祝/.test(l) ? 'all' : /日祝/.test(l) ? 'sun' : /土/.test(l) ? 'sat' : null;
+      rows.forEach(r => {
+        const code = String(r[cCode] == null ? '' : r[cCode]).trim(), name = String(r[cName] || '').trim();
+        const rec = { name: name.replace(/店$/, ''), fc: cFc >= 0 ? String(r[cFc] || '').trim() : '', am: cAm >= 0 ? String(r[cAm] || '').trim() : '' };
+        blocks.forEach(b => { const k = kind(b.label); if (k) rec[k] = five(r, b.col); });
+        if (!code && /事業部平均/.test(name)) M.avg = rec; else if (/^\d+$/.test(code)) M.stores[code] = rec;
+      });
+    } else {
+      blocks.forEach(b => { const w = b.label.match(/(\d+)\s*W/i); if (!w) return;
+        const wk = { w: +w[1], kind: /日祝/.test(b.label) ? 'sun' : 'sat', label: b.label, date: b.date, avg: null, stores: {} };
+        rows.forEach(r => { const code = String(r[cCode] == null ? '' : r[cCode]).trim(); const v = five(r, b.col); if (!code && /事業部平均/.test(String(r[cName] || ''))) wk.avg = v; else if (/^\d+$/.test(code)) wk.stores[code] = v; });
+        M.weeks.push(wk); });
+    }
+  });
+  const ks = Object.keys(out.months).filter(k => Object.keys(out.months[k].stores).length).sort();
+  out.latest = ks[ks.length - 1] || null;
+  return out;
+}
+const MT_HOURS = ['17時', '18時', '19時', '20時'];
+/** 満卓率のコメント：土日祝のピーク（17〜20時）の平均を事業部平均・前月・前年同月と比べ、低い時間帯と高い（満席に近い）時間帯 */
+function mantakuLines(D, code, ym, stores) {
+  const M = D && D.months[ym]; if (!M) return [];
+  const prevYm = k => { const [y, m] = k.split('-').map(Number); const d = new Date(y, m - 2, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+  const lyYm = k => `${+k.slice(0, 4) - 1}${k.slice(4)}`;
+  const P = D.months[prevYm(ym)], Y = D.months[lyYm(ym)];
+  const p1 = v => v == null ? '－' : (v * 100).toFixed(1) + '%', d1 = v => (v >= 0 ? '+' : '▲') + Math.abs(v * 100).toFixed(1) + 'pt';
+  const out = [];
+  if (code) {
+    const s = M.stores[code]; if (!s || !s.all) return [];
+    const a = M.avg && M.avg.all, p = P && P.stores[code] && P.stores[code].all, y = Y && Y.stores[code] && Y.stores[code].all;
+    const cmp = [a && a[4] != null ? `事業部平均${p1(a[4])}・${d1(s.all[4] - a[4])}` : '', p && p[4] != null ? `前月${p1(p[4])}・${d1(s.all[4] - p[4])}` : '', y && y[4] != null ? `前年同月${p1(y[4])}・${d1(s.all[4] - y[4])}` : ''].filter(Boolean);
+    let t = `・満卓率（土日祝のピーク17〜20時）：${p1(s.all[4])}${cmp.length ? `（${cmp.join('／')}）` : ''}`;
+    const cells = []; [['土', s.sat], ['日祝', s.sun]].forEach(([k, arr]) => (arr || []).slice(0, 4).forEach((v, i) => { if (v != null) cells.push({ n: `${k}${MT_HOURS[i]}`, v, a: M.avg && M.avg[k === '土' ? 'sat' : 'sun'] ? M.avg[k === '土' ? 'sat' : 'sun'][i] : null }); }));
+    const lo = [...cells].sort((x, y) => x.v - y.v).slice(0, 2), hi = cells.filter(c => c.v >= 0.95).sort((x, y) => y.v - x.v);
+    if (lo.length) t += `。低い時間帯：${lo.map(c => `${c.n} ${p1(c.v)}${c.a != null ? `（平均${p1(c.a)}）` : ''}`).join('、')}`;
+    if (hi.length) t += `。満席に近い：${hi.slice(0, 2).map(c => `${c.n} ${p1(c.v)}`).join('、')}（待ちが出やすく、回転・案内の速さが売上を左右する時間）`;
+    out.push({ t: t + '。', d: false });
+    const ws = M.weeks.filter(w => w.stores[code] && w.stores[code][4] != null).sort((x, y) => x.w - y.w || (x.kind === 'sat' ? -1 : 1));
+    if (ws.length >= 2) out.push({ t: `　週別：${ws.map(w => `${w.w}W${w.kind === 'sat' ? '土' : '日祝'}${p1(w.stores[code][4])}`).join('、')}。`, d: true });
+  } else if (stores && stores.length) {
+    const xs = stores.map(x => ({ x, s: M.stores[x.code] })).filter(o => o.s && o.s.all && o.s.all[4] != null);
+    if (!xs.length) return [];
+    const av = xs.reduce((t, o) => t + o.s.all[4], 0) / xs.length, a = M.avg && M.avg.all ? M.avg.all[4] : null;
+    xs.sort((p, q) => p.s.all[4] - q.s.all[4]);
+    out.push({ t: `・満卓率（土日祝のピーク17〜20時、${xs.length}店の平均）：${p1(av)}${a != null ? `（事業部平均${p1(a)}・${d1(av - a)}）` : ''}。${xs.length > 1 ? `低い店：${xs.slice(0, 3).map(o => `${o.x.name}${p1(o.s.all[4])}`).join('、')}／高い店：${xs.slice(-2).reverse().map(o => `${o.x.name}${p1(o.s.all[4])}`).join('、')}。` : ''}`, d: false });
+  }
+  return out;
+}
+
 /* ===== 店舗情報（経営企業名・担当AM・ブロック）。見出しが「[10488] 経営企業名（表示）」のような形でも読む ===== */
 function masterHeader(aoa) {
   for (let i = 0; i < Math.min(aoa.length, 10); i++) {
@@ -2295,4 +2365,4 @@ function companyLines(c, isFullMonth) {
 }
 function commentText(lines, detail) { return lines.filter(l => detail || !l.d).map(l => l.t).join('\n'); }
 
-if (typeof module !== 'undefined') module.exports = { extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
