@@ -1051,7 +1051,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     if (S && S.nps && !PLAN) R.stores.forEach(st => { const n = S.nps.data.stores[st.code]; if (n) st.guestLines = st.guestLines.concat(qscLines(n, S.nps.data.brands[n.brand])); });
     // 満卓率（土日祝のピーク）：分析している月のシート
     R.mtYm = plYm(R.lastDate);
-    if (S && S.mantaku && !PLAN) { const D = S.mantaku.data; R.stores.forEach(st => { st.guestLines = st.guestLines.concat(mantakuLines(D, st.code, R.mtYm)); }); R.area.guestLines = R.area.guestLines.concat(mantakuLines(D, null, R.mtYm, R.stores)); }
+    if (S && S.mantaku && !PLAN) { const D = S.mantaku.data; peakIdx = null; R.stores.forEach(st => { st.guestLines = st.guestLines.concat(mantakuLines(D, st.code, R.mtYm)).concat(peakLines(st, D)); }); R.area.guestLines = R.area.guestLines.concat(mantakuLines(D, null, R.mtYm, R.stores)); }
     if (S && S.nps && !PLAN) { const NP = S.nps.data, ns = R.stores.map(st => ({ st, n: NP.stores[st.code] })).filter(o => o.n); if (ns.length) { const b = NP.brands[ns[0].n.brand]; ns.sort((x, y) => x.n.nps - y.n.nps);
       R.area.guestLines.unshift({ t: `・NPS（${NP.period.replace(/（.）/g, '')}・${ns.length}店）：${ns.map(o => `${o.st.name}${o.n.nps.toFixed(1)}`).join('、')}${b ? `（業態平均${b.nps.toFixed(1)}）` : ''}。`, d: false }); } }
     if (PLAN) planComments();
@@ -2237,11 +2237,12 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     const qv = (n, k) => { const q = n && n.qsc.find(x => x.k === k); return q && q.v != null ? q.v : null; };
     const dcls = v => v == null ? '' : v < 0 ? 'neg' : 'pos';
     const rows = [...R.stores].sort((x, y) => ((npsOf(x.code) || {}).nps ?? 999) - ((npsOf(y.code) || {}).nps ?? 999));
-    $('storeTbl').innerHTML = `<thead><tr><th>店舗</th>${R.multiArea ? '<th>営業部</th>' : ''}<th class="n">NPS</th><th class="n">業態平均差</th><th class="n">回答</th><th class="n">評価</th><th class="n">業態内順位</th>${qs.map(q => `<th class="n">${q.l}</th>`).join('')}<th class="n">満卓率<br><small>土日祝ピーク</small></th><th class="n">事業部差</th><th class="n">土</th><th class="n">日祝</th></tr></thead><tbody>`
+    $('storeTbl').innerHTML = `<thead><tr><th>店舗</th>${R.multiArea ? '<th>営業部</th>' : ''}<th class="n">NPS</th><th class="n">業態平均差</th><th class="n">回答</th><th class="n">評価</th><th class="n">業態内順位</th>${qs.map(q => `<th class="n">${q.l}</th>`).join('')}<th class="n">満卓率<br><small>土日祝ピーク</small></th><th class="n">事業部差</th><th class="n">土</th><th class="n">日祝</th><th class="n">客数前年比<br><small>土日祝17〜20時</small></th><th class="n">客数前年比<br><small>月全体</small></th></tr></thead><tbody>`
       + rows.map(s => { const n = npsOf(s.code), m = mtOf(s.code, R.mtYm), b = n && NP.brands[n.brand];
         return `<tr class="pick" tabindex="0" data-code="${esc(s.code)}" aria-selected="${s.code === cur}"><td>${esc(s.name)}</td>${R.multiArea ? `<td class="muted">${esc(s.area)}</td>` : ''}`
           + (n ? `<td class="n"><b>${n.nps.toFixed(1)}</b></td><td class="n ${dcls(b ? n.nps - b.nps : null)}">${b ? (n.nps - b.nps >= 0 ? '+' : '▲') + Math.abs(n.nps - b.nps).toFixed(1) : '－'}</td><td class="n muted">${n.n || '－'}</td><td class="n">${esc(String(n.grade || '－'))}</td><td class="n">${n.rank ? `${n.rank}／${n.rankN}` : '－'}</td>${qs.map(q => { const v = qv(n, q.k), a = qv(b, q.k); return `<td class="n ${v != null && a != null && v < a ? 'neg' : ''}">${v == null ? '－' : v.toFixed(1)}</td>`; }).join('')}` : `<td class="n muted" colspan="${5 + qs.length}">NPSなし</td>`)
-          + (m && m.all ? `<td class="n"><b>${pct(m.all[4])}</b></td><td class="n ${dcls(mAvg != null ? m.all[4] - mAvg : null)}">${mAvg != null ? pt2(m.all[4] - mAvg) : '－'}</td><td class="n">${m.sat ? pct(m.sat[4]) : '－'}</td><td class="n">${m.sun ? pct(m.sun[4]) : '－'}</td>` : '<td class="n muted" colspan="4">満卓率なし</td>') + '</tr>'; }).join('') + '</tbody>';
+          + (m && m.all ? `<td class="n"><b>${pct(m.all[4])}</b></td><td class="n ${dcls(mAvg != null ? m.all[4] - mAvg : null)}">${mAvg != null ? pt2(m.all[4] - mAvg) : '－'}</td><td class="n">${m.sat ? pct(m.sat[4]) : '－'}</td><td class="n">${m.sun ? pct(m.sun[4]) : '－'}</td>` : '<td class="n muted" colspan="4">満卓率なし</td>')
+          + (pc => `<td class="n ${dcls(pc.yoy != null ? pc.yoy - 1 : null)}"><b>${pct(pc.yoy)}</b></td>`)(peakCust(s.code)) + `<td class="n ${dcls(s.custYoy != null ? s.custYoy - 1 : null)}">${pct(s.custYoy)}</td>` + '</tr>'; }).join('') + '</tbody>';
     $('storeTbl').querySelectorAll('tr.pick').forEach(tr => {
       const go = () => { cur = tr.dataset.code; render(); $('storeCard').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); };
       tr.addEventListener('click', go); tr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
@@ -2254,9 +2255,52 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     const n = npsOf(s.code), m = mtOf(s.code, R.mtYm), NP = S && S.nps ? S.nps.data : null, b = n && NP.brands[n.brand], M = S && S.mantaku ? S.mantaku.data.months[R.mtYm] : null, mAvg = M && M.avg && M.avg.all ? M.avg.all[4] : null;
     $('sKpis').innerHTML = (n ? kpi('NPS', n.nps.toFixed(1), `${b ? `業態平均 ${b.nps.toFixed(1)}・` : ''}回答${n.n}件${n.rank ? `・業態内${n.rank}位` : ''}`, b && n.nps < b.nps ? 'neg' : 'pos') : '')
       + (m && m.all ? kpi('満卓率（土日祝ピーク）', pct(m.all[4]), mAvg != null ? `事業部 ${pct(mAvg)}（${pt2(m.all[4] - mAvg)}）` : '', mAvg != null && m.all[4] < mAvg ? 'neg' : 'pos')
-        + kpi('土', pct(m.sat && m.sat[4]), '17〜20時の平均') + kpi('日祝', pct(m.sun && m.sun[4]), '17〜20時の平均') : '');
+        + kpi('土', pct(m.sat && m.sat[4]), '17〜20時の平均') + kpi('日祝', pct(m.sun && m.sun[4]), '17〜20時の平均') : '')
+      + (pc => pc.yoy != null ? kpi('客数前年比（土日祝17〜20時）', pct(pc.yoy), `${pc.c.toLocaleString('ja-JP')}人・前年 ${pc.p.toLocaleString('ja-JP')}人（月全体 ${pct(s.custYoy)}）`, pc.yoy >= 1 ? 'pos' : 'neg') : '')(peakCust(s.code));
     setCmt('storeComment', commentText(s.guestLines || [], detail) || 'この店舗のNPS・満卓率がありません。');
     renderNps(s); renderMantaku(s);
+  }
+  /**
+   * 満卓率と同じ時間帯（土日祝の17〜20時）の客数前年比。前年は、POSの「客数前年」と同じ日（祝日をそろえた前年の日）の17〜20時の客数（見つからなければ364日前）
+   * dates：対象の日（なければ月初〜最終日の土曜・日祝日すべて）
+   */
+  const PEAK_H = [17, 18, 19, 20];
+  let peakIdx = null;
+  function peakIndex() {
+    if (peakIdx && peakIdx.R === R) return peakIdx;
+    const cur = {}, prev = {}; (last[0] || []).forEach(r => { cur[r.code + '|' + +r.date] = r; }); (last[1] || []).forEach(r => { prev[r.code + '|' + +r.date] = r; });
+    return (peakIdx = { R, cur, prev });
+  }
+  const peakC = r => r && r.hourC ? PEAK_H.reduce((t, h) => t + (r.hourC[h] || 0), 0) : 0;
+  function peakCust(code, dates) {
+    const I = peakIndex();
+    if (!dates) dates = (last[0] || []).filter(r => r.code === code && (r.dt === '土曜' || r.dt === '日祝日') && r.sales > 0 && r.date <= R.lastDate).map(r => r.date);
+    let c = 0, p = 0, n = 0;
+    dates.forEach(d => { const r = I.cur[code + '|' + +d]; let q = null;
+      // 前年の日：POSの「客数前年」と客数が同じ日（祝日をそろえた前年の日）を、364日前の前後8日から探す。なければ364日前
+      if (r && r.pCustPos > 0) for (let k = 0; k <= 8 && !q; k++) for (const sg of (k ? [-1, 1] : [1])) { const x = I.prev[code + '|' + +new Date(d.getFullYear(), d.getMonth(), d.getDate() - 364 + sg * k)]; if (x && x.cust === r.pCustPos) { q = x; break; } }
+      if (!q) q = I.prev[code + '|' + +new Date(d.getFullYear(), d.getMonth(), d.getDate() - 364)];
+      if (!r || !r.sales || !q || !peakC(q)) return; c += peakC(r); p += peakC(q); n++; });
+    return { c, p, n, yoy: p ? c / p : null };
+  }
+  /** 満卓率の週の日付（「10/31」「11/3・8」）→ 日付の配列。年は分析している月から（年をまたぐ月は前の年） */
+  function mtDates(label) {
+    const [y, mo] = R.mtYm.split('-').map(Number), base = new Date(y, mo - 1, 1), out = [];
+    let m0 = null;
+    String(label || '').split(/[・,、]/).forEach(part => { const m = part.trim().match(/^(?:(\d{1,2})\/)?(\d{1,2})$/); if (!m) return; if (m[1]) m0 = +m[1]; if (m0 == null) return;
+      let d = new Date(y, m0 - 1, +m[2]); if (d - base > 70 * 864e5) d = new Date(y - 1, m0 - 1, +m[2]); if (base - d > 300 * 864e5) d = new Date(y + 1, m0 - 1, +m[2]); out.push(d); });
+    return out;
+  }
+  /** 満卓率と同じ時間帯の客数前年比のコメント。満卓率の前年差と合わせて、集客の課題か回転・待ちの課題かを書き分ける */
+  function peakLines(st, D) {
+    const pc = peakCust(st.code); if (pc.yoy == null) return [];
+    const M = D.months[R.mtYm], m = M && M.stores[st.code], Y = D.months[ymShift(R.mtYm, -12)], y = Y && Y.stores[st.code];
+    const mv = m && m.all ? m.all[4] : null, yv = y && y.all ? y.all[4] : null, d = mv != null && yv != null ? mv - yv : null;
+    let t = `・客数前年比（土日祝17〜20時＝満卓率と同じ時間帯）：${pct(pc.yoy)}（${pc.c.toLocaleString('ja-JP')}人・前年同曜日${pc.p.toLocaleString('ja-JP')}人。月全体は${pct(st.custYoy)}）`;
+    if (pc.yoy < 0.98 && d != null && d <= -0.02) t += `。満卓率も前年より${Math.abs(d * 100).toFixed(1)}pt低く、ピークの席が埋まりきっていない＝ピークの集客（予約・販促）が課題`;
+    else if (pc.yoy < 0.98 && mv != null && mv >= 0.9) t += `。満卓率は${pct(mv)}と高く席は埋まっているのに客数が減っている＝回転（提供・会計・片付け）や案内待ちでの取りこぼしの可能性`;
+    else if (pc.yoy >= 1.02 && d != null && d >= 0.02) t += '。満卓率・客数とも前年を上回り、ピークは好調';
+    return [{ t: t + '。', d: false }];
   }
   /** 満卓率の表：当店の土・日祝・土日祝平均と、事業部平均・前月・前年同月。週別 */
   const mtOf = (code, ym) => { const M = S && S.mantaku && S.mantaku.data.months[ym]; return M ? M.stores[code] : null; };
@@ -2274,8 +2318,12 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       + row('<span class="muted">事業部平均</span>', A.all) + (P ? row('<span class="muted">前月</span>', P.all) : '') + (Y ? row('<span class="muted">前年同月</span>', Y.all) : '') + '</tbody>';
     const ws = M.weeks.filter(w => w.stores[s.code]).sort((a, b) => a.w - b.w);
     const nW = [...new Set(ws.map(w => w.w))];
-    $('mtWeekTbl').innerHTML = !ws.length ? '' : `<thead><tr><th>週</th>${nW.map(w => `<th class="n">${w}W</th>`).join('')}</tr></thead><tbody>`
-      + [['sat', '土'], ['sun', '日祝']].map(([k, l]) => `<tr><td>${l}<span class="muted small">（平均）</span></td>${nW.map(w => { const x = ws.find(y => y.w === w && y.kind === k), v = x ? x.stores[s.code][4] : null; return `<td class="n" style="${sh(v)}" ${x && x.date ? `data-tip="${esc(`${w}W${l}（${x.date}）|当店 ${pct(v)}${x.avg ? `|事業部平均 ${pct(x.avg[4])}` : ''}`)}"` : ''}>${v == null ? '－' : pct(v)}</td>`; }).join('')}</tr>`).join('') + '</tbody>';
+    const yc = v => v == null ? '' : v >= 1 ? 'pos' : 'neg';
+    const wrow = (k, l) => {
+      const mt = nW.map(w => { const x = ws.find(y => y.w === w && y.kind === k), v = x ? x.stores[s.code][4] : null; return `<td class="n" style="${sh(v)}" ${x && x.date ? `data-tip="${esc(`${w}W${l}（${x.date}）|満卓率 ${pct(v)}${x.avg ? `|事業部平均 ${pct(x.avg[4])}` : ''}`)}"` : ''}>${v == null ? '－' : pct(v)}</td>`; }).join('');
+      const cy = nW.map(w => { const x = ws.find(y => y.w === w && y.kind === k), c = x ? peakCust(s.code, mtDates(x.date)) : null; return `<td class="n ${yc(c && c.yoy)}" ${c && c.n ? `data-tip="${esc(`${w}W${l}（${x.date}）17〜20時|客数 ${c.c.toLocaleString('ja-JP')}人|前年同曜日 ${c.p.toLocaleString('ja-JP')}人`)}"` : ''}>${c && c.yoy != null ? `<b>${pct(c.yoy)}</b>` : '－'}</td>`; }).join('');
+      return `<tr><td>${l}・満卓率</td>${mt}</tr><tr><td>${l}・客数前年比<span class="muted small">（17〜20時）</span></td>${cy}</tr>`; };
+    $('mtWeekTbl').innerHTML = !ws.length ? '' : `<thead><tr><th>週（日付）</th>${nW.map(w => { const d = ws.filter(y => y.w === w).map(y => y.date).filter(Boolean).join('・'); return `<th class="n">${w}W<br><small>${esc(d)}</small></th>`; }).join('')}</tr></thead><tbody>${wrow('sat', '土')}${wrow('sun', '日祝')}</tbody>`;
   }
   /** 標準比：店舗設定・日別・週別 */
   function renderStd(s) {
