@@ -1120,6 +1120,8 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     }
     $('period').textContent = R.plan ? `${kYM(R.plan.k)}（予測）` : `${fmtD(R.firstDate)}〜${R.lastDate.getMonth() + 1}月${R.lastDate.getDate()}日${R.isFullMonth ? '（月間）' : '（途中経過）'}`;
     $('ybSeg').hidden = tab !== 'sales' || !!R.plan;
+    // 見出し（直営／FC／全店・店舗数）はどのタブでも今の対象に合わせる（FC企業別・業績速報はそれぞれ上書き）
+    $('areaTitle').textContent = `${R.titleLabel}（${R.stores.length}店）`;
     if (tab === 'cost') { renderCost(); return; }
     if (tab === 'labor') { renderLabor(); return; }
     if (tab === 'tenure') { renderTenure(); return; }
