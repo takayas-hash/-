@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = 'b727cea';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '319363d';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -90,7 +90,7 @@ function getConfig() {
     areas.push({ id: a.id, name: a.name, block: a.block || '', mine: mine });
   });
   const common = tree.common && canOpen_(tree.common) ? tree.common : null;
-  return { areas: areas, common: common, user: user, stdSettings: getStdSettings_(), actions: getActions_(), version: APP_VERSION, perfAreas: perfAreas_() };
+  return { areas: areas, common: common, user: user, stdSettings: getStdSettings_(), actions: getActions_(), version: APP_VERSION, perfAreas: perfAreas_(), chatAreas: Object.keys(chatHooks_()) };
 }
 
 /** エリアのフォルダ（複数可）と共通フォルダのファイル一覧。新しい順 */
@@ -300,7 +300,7 @@ function checkSetup() {
   Logger.log('標準比の店舗設定：' + Object.keys(cfg.stdSettings).length + '店');
 }
 
-/** 業績速報タブを出すエリア（売上集計表の営業部の名前）。スクリプト プロパティ PERF_AREAS に「髙谷エリア,名越エリア」のように書けば増やせる */
+/** CHAT_WEBHOOK_URL（従来の1つだけの送り先）を使うエリア。スクリプト プロパティ PERF_AREAS（既定は髙谷エリア）。業績速報のページ自体は全エリアに出る */
 function perfAreas_() { const v = PropertiesService.getScriptProperties().getProperty('PERF_AREAS'); return v ? v.split(/[,、\s]+/).filter(Boolean) : ['髙谷エリア']; }
 
 /* ===== 業績速報を Google Chat へ：PDFをドライブに保存し、Chat には要約とリンクを送る ===== */
@@ -317,9 +317,28 @@ function perfFolder_() {
 /** 管理者がエディタで1回実行：「共通/業績速報」を作る（AMを編集者で共有してください） */
 function setupPerfFolder() { const f = perfFolder_(); Logger.log('業績速報のフォルダ：' + f.getUrl() + '　AMを「編集者」で共有してください（PDFを保存するため）'); }
 /** PDF（base64）を保存し、Webhook に要約とリンクを送る。戻り値はPDFのURL */
-function postPerfToChat(b64, fileName, text) {
-  const url = PropertiesService.getScriptProperties().getProperty('CHAT_WEBHOOK_URL');
-  if (!url) throw new Error('スクリプト プロパティ CHAT_WEBHOOK_URL が未設定です（設定手順 SETUP.md の 3.7）');
+/**
+ * エリアごとの Chat の送り先：{ エリア名: Webhook のURL }。画面にはエリア名だけ渡し、URLは渡さない
+ *  - スクリプト プロパティ「CHAT_WEBHOOK_エリア名」（例：CHAT_WEBHOOK_名越エリア）
+ *  - 従来の CHAT_WEBHOOK_URL は PERF_AREAS のエリア（既定は髙谷エリア）の送り先
+ */
+function chatHooks_() {
+  const all = PropertiesService.getScriptProperties().getProperties(), out = {};
+  if (all.CHAT_WEBHOOK_URL) perfAreas_().forEach(a => { out[a] = all.CHAT_WEBHOOK_URL; });
+  Object.keys(all).forEach(k => { const m = k.match(/^CHAT_WEBHOOK_(.+)$/); if (m && m[1] !== 'URL' && all[k]) out[m[1].trim()] = all[k]; });
+  return out;
+}
+/** 送るエリアのフォルダを、送る人が開けるか（同じ名前のフォルダがあるときだけ確かめる） */
+function canUseArea_(area) {
+  let tree; try { tree = folderTree_(); } catch (e) { return true; }
+  const fs = tree.areas.filter(a => a.name === area);
+  return !fs.length || fs.some(a => canOpen_(a.id));
+}
+function postPerfToChat(b64, fileName, text, area) {
+  area = String(area || '').trim();
+  const url = chatHooks_()[area];
+  if (!url) throw new Error('「' + area + '」は Google Chat の送り先が登録されていません（スクリプト プロパティ CHAT_WEBHOOK_' + area + '。設定手順 SETUP.md の 3.7）');
+  if (!canUseArea_(area)) throw new Error('「' + area + '」のフォルダを開く権限がないため送れません');
   if (!/^https:\/\/chat\.googleapis\.com\//.test(url)) throw new Error('CHAT_WEBHOOK_URL が Google Chat のURLではありません');
   fileName = String(fileName || '業績速報.pdf').replace(/[\\/:*?"<>|]/g, '_').slice(0, 120);
   const folder = perfFolder_();

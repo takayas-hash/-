@@ -1796,9 +1796,12 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   addEventListener('afterprint', () => document.body.classList.remove('printing'));
 
   /* ---------- 業績速報（日報）：日別・着地見込・累計 ---------- */
-  // 業績速報を出すエリア（売上集計表の営業部）。ウェブアプリはスクリプト プロパティ PERF_AREAS で変えられる
-  let PERF_AREAS = ['髙谷エリア'];
-  const perfOn = () => !!(last && last[0] && listAreas(last[0]).some(a => PERF_AREAS.includes(a)));
+  // 業績速報のページは全エリアに出す。Chat に送れるのは、送り先が登録されたエリア（スクリプト プロパティ CHAT_WEBHOOK_エリア名）を1つだけ開いているとき
+  let CHAT_AREAS = [];
+  const perfOn = () => !!(last && last[0] && last[0].length);
+  const perfArea = () => listAreas(last[0]).join('・') || 'エリア';
+  const canSend = () => { const a = last && last[0] ? listAreas(last[0]) : []; return GAS && a.length === 1 && CHAT_AREAS.includes(a[0]); };
+  function perfBtn() { const b = $('perfPrintAll'); if (b && !b.disabled) b.textContent = canSend() ? '業績速報を作ってChatに送る' : '業績速報を作る（印刷・PDF）'; }
   let PR = null, perfDayK = null; // 全店（直営・FC）での分析。対象の切り替えに関係なく全店で出す
   function perfR() {
     if (PR) return PR;
@@ -1856,7 +1859,8 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   }
   const perfDayTxt = d => `${d.getMonth() + 1}月${d.getDate()}日（${WEEKDAYS[(d.getDay() + 6) % 7]}）`;
   function renderPerf() {
-    $('areaTitle').textContent = '業績速報'; $('kpis').innerHTML = ''; setCmt('areaComment', '直営の店ごとの単日・累計・着地見込みの業績です。日付を選んで「印刷・PDF」ボタンでエリアに送る資料になります（見やすい版1ページ・店舗ごと1店1ページ・詳細3ページ）。上の「直営のみ／FCのみ」には関係しません。');
+    $('areaTitle').textContent = '業績速報'; $('kpis').innerHTML = ''; perfBtn();
+    setCmt('areaComment', `直営の店ごとの単日・累計・着地見込みの業績です。上の「直営のみ／FCのみ」には関係しません。${canSend() ? `日付を選んで「業績速報を作ってChatに送る」で、「${perfArea()}」の Google Chat に送ります（詳細3ページ＋店舗ごと1店1ページ）。` : `日付を選んで「業績速報を作る」で資料を作り、印刷・PDF保存できます。${GAS ? `「${perfArea()}」は Google Chat の送り先が登録されていないため、Chatには送れません（管理者がスクリプト プロパティ「CHAT_WEBHOOK_${listAreas(last[0]).length === 1 ? perfArea() : 'エリア名'}」を登録すると送れるようになります${listAreas(last[0]).length > 1 ? '。複数のエリアを開いているときは送れません' : ''}）。` : ''}`}`);
     if (R.plan) { $('perfTitle').textContent = '予測月は業績速報を出せません'; ['perfDayTbl', 'perfLandTbl', 'perfCumTbl'].forEach(id => { $(id).innerHTML = ''; }); return; }
     const D = perfData(); if (!D) return;
     $('perfDay').innerHTML = D.days.map(k => `<option value="${k}"${k === perfDayK ? ' selected' : ''}>${perfDayTxt(new Date(k))}</option>`).join('');
@@ -1899,7 +1903,8 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       b.textContent = 'PDFを作っています…'; const b64 = await pagesToPdf();
       b.textContent = '送っています…';
       const d = repPerf.d, name = `業績速報${repPerf.all ? '（詳細＋店舗ごと）' : ''}_${repPerf.area}_${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.pdf`;
-      await call('postPerfToChat', b64, name, perfChatText(repPerf));
+      if (!canSend()) throw new Error('このエリアは Google Chat の送り先が登録されていません');
+      await call('postPerfToChat', b64, name, perfChatText(repPerf), repPerf.area);
       b.textContent = '送りました ✓'; setStatus(`Google Chat に業績速報（${perfDayTxt(d)}）を送りました。`); ok = true;
     } catch (err) { console.error(err); b.textContent = old; setStatus('Google Chat に送れませんでした：' + (err.message || err), true); alert('Google Chat に送れませんでした：' + (err.message || err)); }
     setTimeout(() => { b.disabled = false; if (b.textContent === '送りました ✓') b.textContent = old; }, 4000);
@@ -1958,29 +1963,29 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   }
   function openPerfReport(full) {
     const D = perfData(); if (!D) return;
-    const d = new Date(perfDayK), area = listAreas(last[0]).join('・') || 'エリア';
+    const d = new Date(perfDayK), area = perfArea();
     if (full === 'store') return showPerf(perfStorePages(D.P, d, area), `業績速報：${perfDayTxt(d)}（店舗ごと ${D.P.rows.length}ページ）`, { P: D.P, d, area });
     if (full === 'all') return showPerf(perfFullPages(D.P, d, area) + perfStorePages(D.P, d, area), `業績速報：${perfDayTxt(d)}（詳細3ページ＋店舗ごと${D.P.rows.length}ページ）`, { P: D.P, d, area, all: true });
     if (full) return openPerfFull(D);
     $('rep').innerHTML = perfSummaryPages(D.P, d, area);
     $('repTitle').textContent = `業績速報：${perfDayTxt(d)}（見やすい版）`;
-    $('repChat').hidden = !GAS; repPerf = { P: D.P, d, area };
+    $('repChat').hidden = !canSend(); repPerf = { P: D.P, d, area };
     $('repWrap').hidden = false; document.body.style.overflow = 'hidden';
     requestAnimationFrame(fitPages);
   }
   // ワンクリック：確認を1回出して、作る→Google Chat へ送る。送ったあとも中身は開いたまま（印刷もできる）
   $('perfPrintAll').addEventListener('click', async e => {
     const D = perfData(); if (!D) return;
-    if (!GAS) return openPerfReport('all'); // ローカル版はChatに送れないので作るだけ
-    const d = new Date(perfDayK), area = listAreas(last[0]).join('・') || 'エリア';
+    if (!canSend()) return openPerfReport('all'); // ローカル版・送り先が未登録のエリアは作るだけ（印刷・PDF保存はできる）
+    const d = new Date(perfDayK), area = perfArea();
     const msg = perfChatText({ P: D.P, d, area }).replace(/\*/g, '');
-    if (!confirm(`次の内容と、PDF（詳細3ページ＋店舗ごと${D.P.rows.length}ページ）を Google Chat に送ります。よろしいですか？\n\n${msg}`)) return;
+    if (!confirm(`「${area}」の Google Chat に、次の内容と PDF（詳細3ページ＋店舗ごと${D.P.rows.length}ページ）を送ります。よろしいですか？\n\n${msg}`)) return;
     const b = e.currentTarget; b.disabled = true; b.textContent = '作っています…';
     try {
       openPerfReport('all');
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 300)))); // fitPages が終わるのを待つ
       await sendPerf($('repChat'));
-    } finally { b.disabled = false; b.textContent = '業績速報を作ってChatに送る'; }
+    } finally { b.disabled = false; perfBtn(); }
   });
   /** 詳細3ページ（日別・着地見込・累計の全部の列）。余白を少なく、表をページの幅いっぱいに、文字を太く */
   function perfFullPages(P, d, area) {
@@ -2005,12 +2010,12 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     return page(1, '日別', tables(T.day)) + page(2, '着地見込', `<table class="perf wide">${T.land}</table>`) + page(3, '累計', tables(T.cum));
   }
   function openPerfFull(D) {
-    const d = new Date(perfDayK), area = listAreas(last[0]).join('・') || 'エリア';
+    const d = new Date(perfDayK), area = perfArea();
     showPerf(perfFullPages(D.P, d, area), `業績速報：${perfDayTxt(d)}（詳細3ページ）`, { P: D.P, d, area });
   }
   function showPerf(html, title, rp) {
     $('rep').innerHTML = html; $('repTitle').textContent = title;
-    $('repChat').hidden = !GAS; repPerf = rp;
+    $('repChat').hidden = !canSend(); repPerf = rp;
     $('repWrap').hidden = false; document.body.style.overflow = 'hidden';
     requestAnimationFrame(fitPages);
   }
@@ -2873,7 +2878,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     try {
       setStatus('共有ドライブを確認しています…');
       const cfg = await call('getConfig');
-      stdMem = cfg.stdSettings || {}; actMem = cfg.actions || {}; if (cfg.perfAreas && cfg.perfAreas.length) PERF_AREAS = cfg.perfAreas;
+      stdMem = cfg.stdSettings || {}; actMem = cfg.actions || {}; CHAT_AREAS = cfg.chatAreas || (cfg.perfAreas || []); // 古い Code.gs は chatAreas がないので perfAreas
       if (!cfg.areas.length) { setStatus(cfg.error || '見られるエリアのフォルダがありません。フォルダの共有設定を確認してください。', true); return; }
       const sel = $('driveArea');
       DRIVE_AREAS = cfg.areas;
