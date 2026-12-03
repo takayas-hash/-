@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = 'e72a5c0';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '96600b7';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -342,8 +342,13 @@ function postPerfToChat(b64, fileName, text, area) {
   if (!/^https:\/\/chat\.googleapis\.com\//.test(url)) throw new Error('CHAT_WEBHOOK_URL が Google Chat のURLではありません');
   fileName = String(fileName || '業績速報.pdf').replace(/[\\/:*?"<>|]/g, '_').slice(0, 120);
   const folder = perfFolder_();
-  const old = folder.getFilesByName(fileName); while (old.hasNext()) old.next().setTrashed(true); // 同じ日を送り直したら差し替え
-  const file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(b64), 'application/pdf', fileName));
+  let file;
+  try {
+    const old = folder.getFilesByName(fileName); while (old.hasNext()) old.next().setTrashed(true); // 同じ日を送り直したら差し替え
+    file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(b64), 'application/pdf', fileName));
+  } catch (e) {
+    throw new Error('PDFを「共通/' + PERF_FOLDER_NAME + '」フォルダに保存できませんでした（このフォルダの編集者になっていません）。管理者に、このフォルダの「編集者」に追加してもらってください。詳しく：' + e.message);
+  }
   const msg = { text: String(text || '').slice(0, 3500) + '\n<' + file.getUrl() + '|📄 ' + fileName + ' を開く>' };
   const res = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json; charset=UTF-8', payload: JSON.stringify(msg), muteHttpExceptions: true });
   if (res.getResponseCode() !== 200) throw new Error('Google Chat に送れませんでした（' + res.getResponseCode() + '）：' + res.getContentText().slice(0, 200));
