@@ -1792,26 +1792,31 @@ function analyze(curRows, prevRows, extra) {
     area.benchUp = withMenu.length ? sum(withMenu, s => s.preSales) / sum(withMenu, s => s.menu.cust) : null;
   }
   const ctx = { isFullMonth, lastDate, commonWeak, areaLabor, scopeLabel, multiArea, area, nStores: stores.length };
+  // 店のまとまり（FC企業・直営全店）の集計：総評ページとコメントに使う
+  const mkGroup = (name, ss, kind) => {
+    const codes = new Set(ss.map(s => s.code));
+    const c = analyzeStore(cur.filter(r => codes.has(r.code)).map(r => ({ ...r, code: 'CO', name })), prev.filter(r => codes.has(r.code)), monthEnd.getDate(), prevRows.filter(r => codes.has(r.code)));
+    c.name = name; c.kind = kind; c.stores = ss; c.codes = [...codes];
+    c.ams = [...new Set(ss.map(s => s.am).filter(Boolean))];
+    c.fullBudget = sum(ss, s => s.fullBudget || 0);
+    c.fc = isFullMonth ? null : forecastSum(ss.map(s => s.fc), c);
+    c.okN = ss.filter(s => s.diff >= 0).length;
+    c.gapRate = c.buyRate != null && c.costRate != null ? c.buyRate - c.costRate : null;
+    const wi = ss.filter(s => s.inv);
+    if (wi.length) { const T = f => sum(wi, s => f(s.inv)); const pre = T(i => i.preSales), cost = T(i => i.cost), th = T(i => i.theory * i.preSales); c.inv = { preRate: cost / pre, theory: th / pre, gap: (cost - th) / pre, lossPre: T(i => i.loss) / pre, n: wi.length }; }
+    c.lines = companyLines(c, isFullMonth);
+    return c;
+  };
   // FC企業ごとの集計（店舗情報があるときだけ）
   let companies = null;
   if (master) {
     const by = {};
     stores.filter(s => s.company && !/^直営/.test(s.fcKind)).forEach(s => { (by[s.company] = by[s.company] || []).push(s); });
-    companies = Object.entries(by).map(([name, ss]) => {
-      const codes = new Set(ss.map(s => s.code));
-      const c = analyzeStore(cur.filter(r => codes.has(r.code)).map(r => ({ ...r, code: 'CO', name })), prev.filter(r => codes.has(r.code)), monthEnd.getDate(), prevRows.filter(r => codes.has(r.code)));
-      c.name = name; c.stores = ss; c.codes = [...codes];
-      c.ams = [...new Set(ss.map(s => s.am).filter(Boolean))];
-      c.fullBudget = sum(ss, s => s.fullBudget || 0);
-      c.fc = isFullMonth ? null : forecastSum(ss.map(s => s.fc), c);
-      c.okN = ss.filter(s => s.diff >= 0).length;
-      c.gapRate = c.buyRate != null && c.costRate != null ? c.buyRate - c.costRate : null;
-      const wi = ss.filter(s => s.inv);
-      if (wi.length) { const T = f => sum(wi, s => f(s.inv)); const pre = T(i => i.preSales), cost = T(i => i.cost), th = T(i => i.theory * i.preSales); c.inv = { preRate: cost / pre, theory: th / pre, gap: (cost - th) / pre, lossPre: T(i => i.loss) / pre, n: wi.length }; }
-      c.lines = companyLines(c, isFullMonth);
-      return c;
-    }).sort((a, b) => (a.rate || 0) - (b.rate || 0));
+    companies = Object.entries(by).map(([name, ss]) => mkGroup(name, ss, 'FC')).sort((a, b) => (a.rate || 0) - (b.rate || 0));
   }
+  // 直営全店のまとまり（店舗情報がなくても、売上集計表の直営・FCの列で）
+  const dss = stores.filter(s => !/^FC/i.test(s.fcKind || ''));
+  const direct = dss.length ? mkGroup('直営', dss, '直営') : null;
 
   stores.forEach(s => { s.lines = storeComment(s, ctx); s.costLines = costComment(s, ctx); });
   area.hasInv = withInv.length > 0;
@@ -1902,7 +1907,7 @@ function analyze(curRows, prevRows, extra) {
       stores.forEach(s => { const st = tenure.stores.find(x => x.code === s.code); s.tenure = st || null; s.tenureLines = st ? tenureLines(tenure, st, false) : [{ t: '当月に勤務したパートの履歴がありません。', d: false }]; });
     }
   }
-  return { companies, hasMaster: !!master, tenure, labor, stores, area, firstDate, lastDate, isFullMonth, commonWeak, areaLabor, scopeLabel, titleLabel, multiArea, areas, hasHourly: hourly.length > 0,  hasPays: pays.length > 0 };
+  return { companies, direct, hasMaster: !!master, tenure, labor, stores, area, firstDate, lastDate, isFullMonth, commonWeak, areaLabor, scopeLabel, titleLabel, multiArea, areas, hasHourly: hourly.length > 0,  hasPays: pays.length > 0 };
 }
 
 /* ===== コメント生成 ===== */
@@ -2430,7 +2435,7 @@ function followUpLine(items, L0, L1, viewingLater) {
 /** FC企業のコメント：会社合計 → 着地 → 店舗ごと → 客数・単価 → 原価・ロス */
 function companyLines(c, isFullMonth) {
   const L = [], n = c.stores.length;
-  L.push({ t: `【${c.diff >= 0 ? '予算達成' : '予算未達'}】${c.name}（FC${n}店）売上${man(c.sales)}／予算比${pct(c.rate)}（${sman(c.diff)}）${c.yoy ? `・前年比${pct(c.yoy)}` : ''}。予算達成${c.okN}店／${n}店。`, d: false });
+  L.push({ t: `【${c.diff >= 0 ? '予算達成' : '予算未達'}】${c.name}（${c.kind || 'FC'}${n}店）売上${man(c.sales)}／予算比${pct(c.rate)}（${sman(c.diff)}）${c.yoy ? `・前年比${pct(c.yoy)}` : ''}。予算達成${c.okN}店／${n}店。`, d: false });
   if (c.fc) L.push({ t: `・着地見込み：${man(c.fc.landing)}（月予算比${pct(c.fc.landRate)}・${sman(c.fc.landDiff)}）。${c.fc.need > 0 ? `達成には残り${c.fc.remDays}日で1日${man(c.fc.needPerDay)}（1店あたり${man(c.fc.needPerDay / n)}）が必要。` : '月予算は達成済み。'}`, d: false });
   if (n > 1) {
     const ng = c.stores.filter(s => s.diff < 0).sort((a, b) => a.diff - b.diff), ok = c.stores.filter(s => s.diff >= 0).sort((a, b) => b.diff - a.diff);
