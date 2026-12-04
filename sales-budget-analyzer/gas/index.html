@@ -1466,11 +1466,30 @@ function analyzeStore(cur, prev, monthDays, prevAll) {
     // 時間帯別売上の合計と純売上の差（端数）は構成比で按分しない。予算は構成比で配分
     pShare[d.dt].forEach((sh, b) => { grid[ti][b].budget += d.budget * sh; });
   });
-  prev.forEach(d => { const ti = DAYTYPES.indexOf(d.dt); for (let h = 1; h <= 24; h++) { grid[ti][HOUR_TO_BAND[h]].pSales += d.hourS[h]; grid[ti][HOUR_TO_BAND[h]].pCust += (d.hourC ? d.hourC[h] : 0) || 0; } });
-  // 前年比は曜日区分ごとの日数の違いを除くため1日あたりで比べる
-  grid.forEach((row, ti) => row.forEach(c => { const d = byType[ti].days, pd = byType[ti].pDays; c.d = d; c.pd = pd;
-    c.yoyDay = c.pSales > 0 && d && pd ? (c.sales / d) / (c.pSales / pd) : null; c.dayDiff = d && pd ? c.sales / d - c.pSales / pd : null;
-    c.custYoyDay = c.pCust > 0 && d && pd ? (c.cust / d) / (c.pCust / pd) : null; c.custDayDiff = d && pd ? c.cust / d - c.pCust / pd : null; }));
+  // 時間帯の前年：曜日区分別の表と同じ基準にそろえる
+  //   POS の前年列があるとき（曜日区分別は同じ曜日＝364日前）→ 今年の各日の364日前の時間帯を、今年の日の区分に入れる
+  //   ないとき（曜日区分別は前年ファイルの同じ日付・前年の区分）→ 前年ファイルの日をそのまま前年の区分に
+  const gpd = DAYTYPES.map(() => 0), addP = (ti, d) => { for (let h = 1; h <= 24; h++) { grid[ti][HOUR_TO_BAND[h]].pSales += (d.hourS ? d.hourS[h] : 0) || 0; grid[ti][HOUR_TO_BAND[h]].pCust += (d.hourC ? d.hourC[h] : 0) || 0; } };
+  const hasHour = d => d && d.hourS && d.hourS.some(v => v > 0);
+  if (hasPos) {
+    // POS の前年は祝日をそろえた日（例：祝日↔前年の同じ祝日）と比べていることがあるため、前後8日で客数が POS の前年と同じ日を探す。
+    // 見つからなければ364日前、その前後1週。時間帯の形を使い、合計を POS の前年（売上・客数）にそろえる → 曜日区分別の表と合計が一致する
+    const idx = {}; (prevAll || prev).forEach(d => { idx[(d.code0 || d.code) + '|' + (+d.date)] = d; });
+    const at = (d, k) => idx[(d.code0 || d.code) + '|' + (+new Date(d.date.getFullYear(), d.date.getMonth(), d.date.getDate() - k))];
+    act.forEach(d => { if (!(d.pCustPos > 0)) return;
+      let p = null; for (let k = 364, j = 0; k >= 356 && k <= 372 && !p; j++, k = 364 + (j % 2 ? 1 : -1) * Math.ceil(j / 2)) { const x = at(d, k); if (hasHour(x) && x.cust === d.pCustPos) p = x; }
+      if (!p) p = [364, 371, 357].map(k => at(d, k)).find(hasHour);
+      if (!p) return;
+      const ti = DAYTYPES.indexOf(d.dt), hc = (p.hourC || []).reduce((a, b) => a + (b || 0), 0), hs = p.hourS.reduce((a, b) => a + (b || 0), 0);
+      const kc = hc ? d.pCustPos / hc : 0, ks = hs ? (d.pSalesPos || 0) / hs : 0;
+      for (let h = 1; h <= 24; h++) { grid[ti][HOUR_TO_BAND[h]].pSales += ((p.hourS[h] || 0) * ks); grid[ti][HOUR_TO_BAND[h]].pCust += (((p.hourC && p.hourC[h]) || 0) * kc); }
+      gpd[ti]++; });
+  } else prev.forEach(d => { if (!hasHour(d)) return; const ti = DAYTYPES.indexOf(d.dt); addP(ti, d); gpd[ti]++; });
+  // 前年比は曜日区分ごとの日数の違いを除くため1日あたりで比べる。今年も前年も1日1人未満の時間帯（営業していない時間帯）は出さない
+  grid.forEach((row, ti) => row.forEach(c => { const d = byType[ti].days, pd = gpd[ti]; c.d = d; c.pd = pd;
+    const tiny = d && pd && c.cust / d < 1 && c.pCust / pd < 1;
+    c.yoyDay = !tiny && c.pSales > 0 && d && pd ? (c.sales / d) / (c.pSales / pd) : null; c.dayDiff = !tiny && d && pd ? c.sales / d - c.pSales / pd : null;
+    c.custYoyDay = !tiny && c.pCust > 0 && d && pd ? (c.cust / d) / (c.pCust / pd) : null; c.custDayDiff = !tiny && d && pd ? c.cust / d - c.pCust / pd : null; }));
   const byBand = BANDS.map((bd, b) => {
     const s = sum(grid, r => r[b].sales), bu = sum(grid, r => r[b].budget), c = sum(grid, r => r[b].cust), p = sum(grid, r => r[b].pSales), pc = sum(grid, r => r[b].pCust);
     return { key: bd.key, name: bd.name, label: bd.label, sales: s, budget: bu, diff: s - bu, rate: bu ? s / bu : null, cust: c, pSales: p, yoy: p ? s / p : null, pDiff: s - p,
@@ -2268,7 +2287,7 @@ function analyze(curRows, prevRows, extra) {
     return s;
   }).filter(s => s.budget > 0 || s.sales > 0);
   // エリア合計
-  const area = analyzeStore(cur.map(r => ({ ...r, code: 'AREA', name: scopeLabel })), prev, monthEnd.getDate(), prevRows);
+  const area = analyzeStore(cur.map(r => ({ ...r, code0: r.code, code: 'AREA', name: scopeLabel })), prev, monthEnd.getDate(), prevRows);
   area.fullBudget = Object.values(fullBudget).reduce((a, b) => a + b, 0);
   // 当月の着地見込み（月の途中のときだけ）
   stores.forEach(s => { s.fc = isFullMonth ? null : forecastStore(s, curRows.filter(r => r.code === s.code), prevRows.filter(r => r.code === s.code), lastDate, monthEnd); });
@@ -2371,7 +2390,7 @@ function analyze(curRows, prevRows, extra) {
   // 店のまとまり（FC企業・直営全店）の集計：総評ページとコメントに使う
   const mkGroup = (name, ss, kind) => {
     const codes = new Set(ss.map(s => s.code));
-    const c = analyzeStore(cur.filter(r => codes.has(r.code)).map(r => ({ ...r, code: 'CO', name })), prev.filter(r => codes.has(r.code)), monthEnd.getDate(), prevRows.filter(r => codes.has(r.code)));
+    const c = analyzeStore(cur.filter(r => codes.has(r.code)).map(r => ({ ...r, code0: r.code, code: 'CO', name })), prev.filter(r => codes.has(r.code)), monthEnd.getDate(), prevRows.filter(r => codes.has(r.code)));
     c.name = name; c.kind = kind; c.stores = ss; c.codes = [...codes];
     c.ams = [...new Set(ss.map(s => s.am).filter(Boolean))];
     c.fullBudget = sum(ss, s => s.fullBudget || 0);
@@ -5414,7 +5433,7 @@ if (typeof module !== 'undefined') module.exports = { mtDateTxt, mtPick, extract
       if (first) loadDrive();
     } catch (e) { console.error(e); setStatus('共有ドライブを読めませんでした：' + (e.message || e), true); }
   }
-  const APP_VERSION = '5b9790e'; // 版（build.py が書き込む）
+  const APP_VERSION = '9700386'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
