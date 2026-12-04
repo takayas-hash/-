@@ -392,7 +392,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   <section class="card" id="perfCard" data-tab="perf" hidden>
     <div class="row">
       <div><div class="label">業績速報（日報）</div><h2 id="perfTitle"></h2><div class="small muted">前年は売上集計表の「売上前年」「客数前年」（会社の業績資料と同じ）。その列がないときは、日別は前年の同じ曜日（364日前）、累計・着地は同じ日付の範囲。労働時間は社員＋P/A、標準は標準比マスタから。色：予算比などが90%未満＝赤、100%未満＝黄</div></div>
-      <div class="row" style="gap:8px"><select id="perfKind" class="btn ghost" aria-label="直営・FC"><option value="direct">直営</option><option value="fc">FC</option></select><select id="perfDay" class="btn ghost" aria-label="日付"></select><button type="button" class="btn" id="perfPrintAll">業績速報を作ってChatに送る</button></div>
+      <div class="row" style="gap:8px"><select id="perfKind" class="btn ghost" aria-label="直営・FC"><option value="direct">直営</option><option value="fc">FC</option></select><select id="perfCo" class="btn ghost" aria-label="経営企業" hidden></select><select id="perfDay" class="btn ghost" aria-label="日付"></select><button type="button" class="btn" id="perfPrintAll">業績速報を作ってChatに送る</button></div>
     </div>
     <h3>日別</h3><div class="tbl"><table class="perf" id="perfDayTbl"></table></div>
     <h3 style="margin-top:14px">着地見込 <span class="small muted" style="font-weight:400">着地見込＝今日までの実績＋残りの日の見込み（店長の予測。ない日は予算×ここまでの曜日区分別の予算比）</span></h3><div class="tbl"><table class="perf" id="perfLandTbl"></table></div>
@@ -1821,10 +1821,11 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   const perfOn = () => !!(last && last[0] && last[0].length);
   const perfArea = () => listAreas(last[0]).join('・') || 'エリア';
   const canSend0 = () => { const a = last && last[0] ? listAreas(last[0]) : []; return GAS && a.length === 1 && CHAT_AREAS.includes(a[0]); };
-  let perfKind = 'direct'; // 業績速報：直営版／FC版。FC版はChatに送らない（表示・印刷・PDFだけ）
+  let perfKind = 'direct', perfCo = ''; // perfCo：FC版で選んだ経営企業（''＝FC全店）
+  let perfKind0 = 0; // 業績速報：直営版／FC版。FC版はChatに送らない（表示・印刷・PDFだけ）
   const isFcS = s => /^FC/i.test(s.fcKind || '');
   const canSend = () => perfKind === 'direct' && canSend0();
-  const perfLabel = () => perfArea() + (perfKind === 'fc' ? '（FC）' : '');
+  const perfLabel = () => perfArea() + (perfKind === 'fc' ? (perfCo ? `（FC：${perfCo}）` : '（FC）') : '');
   function perfBtn() { const b = $('perfPrintAll'); if (b && !b.disabled) b.textContent = canSend() ? '業績速報を作ってChatに送る' : '業績速報を作る（印刷・PDF）'; }
   let PR = null, perfDayK = null; // 全店（直営・FC）での分析。対象の切り替えに関係なく全店で出す
   function perfR() {
@@ -1881,8 +1882,14 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     if (!hasFc) perfKind = 'direct';
     if (perfKind === 'direct' && !X.stores.some(s => !isFcS(s)) && hasFc) perfKind = 'fc'; // 直営がないエリアはFC版
     sel.value = perfKind;
+    // FC版：経営企業が2社以上なら、企業ごとに分けて見られる
+    const cos = [...new Set(X.stores.filter(isFcS).map(s => s.company).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ja'));
+    if (!cos.includes(perfCo)) perfCo = '';
+    const cs = $('perfCo'); cs.hidden = perfKind !== 'fc' || cos.length < 2;
+    cs.innerHTML = `<option value="">FC全店（${cos.length}社）</option>` + cos.map(c => `<option value="${esc(c)}"${c === perfCo ? ' selected' : ''}>${esc(c)}（${X.stores.filter(s => isFcS(s) && s.company === c).length}店）</option>`).join('');
+    if (cs.hidden) perfCo = '';
     // 直営版（直営の店に送る資料）／FC版（見るだけ。経営企業が2社以上なら企業ごとの合計つき）
-    const P = perfReport(rows, last[1] || [], X.stores.filter(s => perfKind === 'fc' ? isFcS(s) : !isFcS(s)), new Date(perfDayK), { byCompany: perfKind === 'fc' });
+    const P = perfReport(rows, last[1] || [], X.stores.filter(s => perfKind === 'fc' ? isFcS(s) && (!perfCo || s.company === perfCo) : !isFcS(s)), new Date(perfDayK), { byCompany: perfKind === 'fc' && !perfCo, fcName: perfCo ? `${perfCo} 計` : '' });
     P.X = X;
     return { P, days };
   }
@@ -1893,16 +1900,17 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     const D = perfData(); perfBtn(); // perfData で直営版／FC版が決まる
     const fc = perfKind === 'fc', one = listAreas(last[0]).length === 1;
     setCmt('areaComment', fc
-      ? `FCの店ごとの単日・累計・着地見込みの業績です（FC版：見るだけ・印刷・PDF保存用。Google Chat には送りません）。経営企業が2社以上のときは企業ごとの合計も出します。右上で「直営」に切り替えると直営版になります。`
+      ? `FCの店ごとの単日・累計・着地見込みの業績です（FC版：見るだけ・印刷・PDF保存用。Google Chat には送りません）。経営企業が2社以上のときは、右上で企業を選ぶとその会社の店だけの業績速報になります（「FC全店」のときは企業ごとの合計つき）。右上で「直営」に切り替えると直営版になります。`
       : `直営の店ごとの単日・累計・着地見込みの業績です。上の「直営のみ／FCのみ」には関係しません${$('perfKind').hidden ? '' : '（右上で「FC」に切り替えるとFC版を見られます。FC版はChatに送りません）'}。${canSend() ? `日付を選んで「業績速報を作ってChatに送る」で、「${perfArea()}」の Google Chat に送ります（詳細3ページ＋店舗ごと1店1ページ）。` : `日付を選んで「業績速報を作る」で資料を作り、印刷・PDF保存できます。${GAS ? `「${perfArea()}」は Google Chat の送り先が登録されていないため、Chatには送れません（管理者がスクリプト プロパティ「CHAT_WEBHOOK_${one ? perfArea() : 'エリア名'}」を登録すると送れるようになります${one ? '' : '。複数のエリアを開いているときは送れません'}）。` : ''}`}`);
     if (!D) return;
     $('perfDay').innerHTML = D.days.map(k => `<option value="${k}"${k === perfDayK ? ' selected' : ''}>${perfDayTxt(new Date(k))}</option>`).join('');
-    $('perfTitle').textContent = `${perfDayTxt(new Date(perfDayK))}の業績${fc ? '（FC）' : ''}`;
+    $('perfTitle').textContent = `${perfDayTxt(new Date(perfDayK))}の業績${fc ? (perfCo ? `（FC：${perfCo}）` : '（FC）') : ''}`;
     const T = perfTables(D.P);
     $('perfDayTbl').innerHTML = T.day; $('perfLandTbl').innerHTML = T.land; $('perfCumTbl').innerHTML = T.cum;
   }
   $('perfDay').addEventListener('change', e => { perfDayK = +e.target.value; renderPerf(); });
   $('perfKind').addEventListener('change', e => { perfKind = e.target.value; renderPerf(); });
+  $('perfCo').addEventListener('change', e => { perfCo = e.target.value; renderPerf(); });
   /* Google Chat へ：画面の3ページを画像にしてPDFを作り、サーバー（Code.gs）でドライブに保存して Webhook に要約とリンクを送る */
   let repPerf = null;
   const loadJs = src => new Promise((ok, ng) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const x = document.createElement('script'); x.src = src; x.onload = ok; x.onerror = () => ng(new Error('PDF作成用のライブラリを読み込めませんでした')); document.head.appendChild(x); });

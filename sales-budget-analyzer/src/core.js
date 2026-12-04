@@ -148,7 +148,7 @@ function perfReport(cur, prev, stores, day, opt) {
   // FC版：経営企業が2社以上なら、企業ごとの合計も出す（FC全店の前）
   const cos = opt.byCompany ? [...new Set(rows.filter(r => r.fc && r.company).map(r => r.company))] : [];
   const coGroups = cos.length > 1 ? cos.map(c => group(c, rows.filter(r => r.fc && r.company === c))) : [];
-  const groups = [group('直営既存店', rows.filter(r => isDir(r) && kizon(r))), group('直営全店', rows.filter(isDir)), group('FC全店', rows.filter(r => r.fc)), group('エリア全体', rows)].filter(Boolean);
+  const groups = [group('直営既存店', rows.filter(r => isDir(r) && kizon(r))), group('直営全店', rows.filter(isDir)), group(opt.fcName || 'FC全店', rows.filter(r => r.fc)), group('エリア全体', rows)].filter(Boolean);
   // 同じ店の集まりになる合計は1つに（直営既存店＝直営全店、直営だけのときのエリア全体＝直営全店）
   for (let i = groups.length - 1; i > 0; i--) if (groups[i].n === groups[i - 1].n) groups.splice(groups[i].name === 'エリア全体' ? i : i - 1, 1);
   if (coGroups.length) groups.splice(groups.findIndex(g => g.name === 'FC全店'), 0, ...coGroups.filter(Boolean)); // 企業の合計は同じ店数でも消さない
