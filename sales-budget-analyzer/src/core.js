@@ -98,7 +98,8 @@ function headerIndex(aoa, must, lim) {
  * cur・prev：売上集計表の行（当年・前年）、stores：analyze の店（std・fc つき）、day：日報の日
  * 日別の前年は同じ曜日（364日前）、累計・着地の前年は同じ日付の範囲（ほかの分析と同じ）
  */
-function perfReport(cur, prev, stores, day) {
+function perfReport(cur, prev, stores, day, opt) {
+  opt = opt || {};
   const t = +day, y = day.getFullYear(), m = day.getMonth(), N = new Date(y, m + 1, 0).getDate();
   const dPrev = +new Date(y, m, day.getDate() - 364);
   const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
@@ -116,7 +117,7 @@ function perfReport(cur, prev, stores, day) {
     const sd = s.std && s.std.days ? s.std.days[day.getDate() - 1] : null;
     const stdDays = s.std && s.std.days ? s.std.days.filter(x => x.date.getDate() <= day.getDate() && x.done && x.stdA) : [];
     const S = (a, k) => sum(a, r => r[k] || 0);
-    const r0 = { code: s.code, name: s.name, fc: /^FC/i.test(s.fcKind || ''), kubun: (rs[0] || {}).kubun || '' };
+    const r0 = { code: s.code, name: s.name, fc: /^FC/i.test(s.fcKind || ''), kubun: (rs[0] || {}).kubun || '', company: s.company || '' };
     // 日別
     // 〜Base：予測・計画・前年・標準のある店の分だけ（合計の行で、ない店が混ざって比がおかしくならないように）
     r0.day = d ? { budget: d.budget, salesFc: d.salesFc, sales: d.sales, cust: d.cust, custFc: d.custFc, groups: d.groups, disc: d.disc, pSales: pd ? pd.sales : null, pCust: pd ? pd.cust : null,
@@ -144,10 +145,16 @@ function perfReport(cur, prev, stores, day) {
   const add = (list, k) => { const o = {}; list.forEach(r => { const x = r[k]; if (!x) return; Object.keys(x).forEach(f => { if (typeof x[f] === 'number') o[f] = (o[f] || 0) + x[f]; else if (x[f] == null && !(f in o)) o[f] = null; }); }); return o; };
   const group = (name, list) => list.length ? { name, total: true, n: list.length, day: add(list, 'day'), cum: { ...add(list, 'cum'), budgetStd: null }, land: add(list, 'land') } : null;
   const isDir = r => !r.fc, kizon = r => /既存/.test(r.kubun);
+  // FC版：経営企業が2社以上なら、企業ごとの合計も出す（FC全店の前）
+  const cos = opt.byCompany ? [...new Set(rows.filter(r => r.fc && r.company).map(r => r.company))] : [];
+  const coGroups = cos.length > 1 ? cos.map(c => group(c, rows.filter(r => r.fc && r.company === c))) : [];
   const groups = [group('直営既存店', rows.filter(r => isDir(r) && kizon(r))), group('直営全店', rows.filter(isDir)), group('FC全店', rows.filter(r => r.fc)), group('エリア全体', rows)].filter(Boolean);
   // 同じ店の集まりになる合計は1つに（直営既存店＝直営全店、直営だけのときのエリア全体＝直営全店）
   for (let i = groups.length - 1; i > 0; i--) if (groups[i].n === groups[i - 1].n) groups.splice(groups[i].name === 'エリア全体' ? i : i - 1, 1);
-  return { day, days: N, rows: [...rows.filter(isDir), ...rows.filter(r => r.fc)], groups };
+  if (coGroups.length) groups.splice(groups.findIndex(g => g.name === 'FC全店'), 0, ...coGroups.filter(Boolean)); // 企業の合計は同じ店数でも消さない
+  const fcRows = rows.filter(r => r.fc);
+  if (cos.length > 1) fcRows.sort((a, b) => cos.indexOf(a.company) - cos.indexOf(b.company)); // 企業ごとに並べる
+  return { day, days: N, rows: [...rows.filter(isDir), ...fcRows], groups };
 }
 
 /** 業績速報の店ごとのページ：月初〜月末の日別（まだ来ていない日は予算と店長の予測だけ） */
