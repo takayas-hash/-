@@ -578,7 +578,7 @@ const BANDS = [
   { key: 'idle', name: 'アイドル', label: '15–16時', hours: [15, 16] },
   { key: 'early', name: 'ディナー前半', label: '17–18時', hours: [17, 18] },
   { key: 'peak', name: 'ディナーピーク', label: '19–20時', hours: [19, 20] },
-  { key: 'late', name: 'レイト', label: '21時以降', hours: [21, 22, 23, 24, 1, 2, 3, 4, 5, 6, 7, 8] },
+  { key: 'late', name: 'ナイト', label: '21時以降', hours: [21, 22, 23, 24, 1, 2, 3, 4, 5, 6, 7, 8] },
 ];
 const HOUR_TO_BAND = {};
 BANDS.forEach((b, i) => b.hours.forEach(h => { HOUR_TO_BAND[h] = i; }));
@@ -1408,7 +1408,7 @@ function custYoyLines(s, stores) {
   if (bs.length) t += `。時間帯：${bs.map(b => `${b.name}${pct(b.custYoy)}`).join('、')}`;
   out.push(t + '。');
   let w = null;
-  s.grid.forEach((row, ti) => row.forEach((c, bi) => { if (c.custYoyDay == null || c.custDayDiff == null) return; const imp = c.custDayDiff * c.d; if (!w || imp < w.imp) w = { imp, ti, bi, c }; }));
+  s.grid.forEach((row, ti) => row.forEach((c, bi) => { if (c.custYoyDay == null || c.custDayDiff == null || c.same === false) return; const imp = c.custDayDiff * c.d; if (!w || imp < w.imp) w = { imp, ti, bi, c }; }));
   if (w && w.imp < 0) out.push(`　客数が前年から最も減っているのは「${DAYTYPES[w.ti]}×${BANDS[w.bi].name}」で、1日あたり前年比${pct(w.c.custYoyDay)}（1日${sppl(w.c.custDayDiff)}、月で約${sppl(w.imp)}）。`);
   if (stores && stores.length > 1) {
     const ws = stores.filter(x => x.custYoy != null).sort((x, y) => x.custYoy - y.custYoy);
@@ -1460,9 +1460,13 @@ function analyzeStore(cur, prev, monthDays, prevAll) {
 
   // 時間帯別：予算を前年構成比で配分 → 区分×時間帯の予算差
   const grid = DAYTYPES.map(() => BANDS.map(() => ({ sales: 0, budget: 0, cust: 0, pSales: 0, pCust: 0 })));
+  // open／pOpen：その時間帯に客がいた日数（営業の有無。平日はランチなし・前年の比べる日は土曜でランチあり、のような違いを見分ける）
+  grid.forEach(r => r.forEach(c => { c.open = 0; c.pOpen = 0; }));
+  const opens = (ti, d, key, k) => { const t = BANDS.map(() => 0); for (let h = 1; h <= 24; h++) t[HOUR_TO_BAND[h]] += ((d[key] && d[key][h]) || 0); t.forEach((v, b) => { if (v >= 5) grid[ti][b][k]++; }); }; // 5人以上来た日＝営業した日
   act.forEach(d => {
     const ti = DAYTYPES.indexOf(d.dt);
     for (let h = 1; h <= 24; h++) { const b = HOUR_TO_BAND[h]; grid[ti][b].sales += d.hourS[h]; grid[ti][b].cust += d.hourC[h]; }
+    opens(ti, d, 'hourC', 'open');
     // 時間帯別売上の合計と純売上の差（端数）は構成比で按分しない。予算は構成比で配分
     pShare[d.dt].forEach((sh, b) => { grid[ti][b].budget += d.budget * sh; });
   });
@@ -1483,11 +1487,14 @@ function analyzeStore(cur, prev, monthDays, prevAll) {
       const ti = DAYTYPES.indexOf(d.dt), hc = (p.hourC || []).reduce((a, b) => a + (b || 0), 0), hs = p.hourS.reduce((a, b) => a + (b || 0), 0);
       const kc = hc ? d.pCustPos / hc : 0, ks = hs ? (d.pSalesPos || 0) / hs : 0;
       for (let h = 1; h <= 24; h++) { grid[ti][HOUR_TO_BAND[h]].pSales += ((p.hourS[h] || 0) * ks); grid[ti][HOUR_TO_BAND[h]].pCust += (((p.hourC && p.hourC[h]) || 0) * kc); }
-      gpd[ti]++; });
-  } else prev.forEach(d => { if (!hasHour(d)) return; const ti = DAYTYPES.indexOf(d.dt); addP(ti, d); gpd[ti]++; });
+      opens(ti, p, 'hourC', 'pOpen'); gpd[ti]++; });
+  } else prev.forEach(d => { if (!hasHour(d)) return; const ti = DAYTYPES.indexOf(d.dt); addP(ti, d); opens(ti, d, 'hourC', 'pOpen'); gpd[ti]++; });
   // 前年比は曜日区分ごとの日数の違いを除くため1日あたりで比べる。今年も前年も1日1人未満の時間帯（営業していない時間帯）は出さない
   grid.forEach((row, ti) => row.forEach(c => { const d = byType[ti].days, pd = gpd[ti]; c.d = d; c.pd = pd;
     const tiny = d && pd && c.cust / d < 1 && c.pCust / pd < 1;
+    // ふだん営業している時間帯か（今年・前年とも、その区分の8割以上の日で5人以上来ている）。平日・休前日のランチのように、
+    // 一部の日だけ営業（前年の比べる日が土曜・祝日だった など）のセルは曜日区分の並びの差が大きいので、「いちばん落ちている」の候補にしない
+    c.same = !d || !pd || (c.open / d >= 0.8 && c.pOpen / pd >= 0.8);
     c.yoyDay = !tiny && c.pSales > 0 && d && pd ? (c.sales / d) / (c.pSales / pd) : null; c.dayDiff = !tiny && d && pd ? c.sales / d - c.pSales / pd : null;
     c.custYoyDay = !tiny && c.pCust > 0 && d && pd ? (c.cust / d) / (c.pCust / pd) : null; c.custDayDiff = !tiny && d && pd ? c.cust / d - c.pCust / pd : null; }));
   const byBand = BANDS.map((bd, b) => {
@@ -2579,7 +2586,7 @@ function storeComment(s, ctx) {
     L.push(line + '。');
     // 曜日区分×時間帯で前年から最も落ちているところ（1日あたりの差×日数＝月への影響が最大）
     let w = null;
-    s.grid.forEach((row, ti) => row.forEach((c, bi) => { if (c.yoyDay == null || c.dayDiff == null) return; const imp = c.dayDiff * c.d; if (!w || imp < w.imp) w = { imp, ti, bi, c }; }));
+    s.grid.forEach((row, ti) => row.forEach((c, bi) => { if (c.yoyDay == null || c.dayDiff == null || c.same === false) return; const imp = c.dayDiff * c.d; if (!w || imp < w.imp) w = { imp, ti, bi, c }; }));
     if (w && w.imp < 0 && Math.abs(w.imp) >= Math.abs(Math.min(0, s.sales - s.pSales)) * 0.2)
       L.push(`　前年から最も落ちているのは「${DAYTYPES[w.ti]}×${BANDS[w.bi].name}」で、1日あたり前年比${pct(w.c.yoyDay)}（1日${smanS(w.c.dayDiff)}）。`);
   }
@@ -2611,10 +2618,7 @@ function storeComment(s, ctx) {
   // 5) 特異日
   const cw = (ctx.commonWeak || []).map(c => {
     const d = s.daily.find(x => +x.date === +c.date); return d ? { ...c, diff: d.diff, srate: d.rate } : null; }).filter(c => c && c.srate < 0.9);
-  if (cw.length) {
-    const cwDiff = sum(cw, c => Math.min(0, c.diff));
-    if (cwDiff < 0) L.push(`・共通の不振日：${cw.map(c => `${md(c.date)}(${c.wd}${c.dt === '日祝日' && c.wd !== '日' ? '・祝' : ''})自店${pct(c.srate)}`).join('、')}は他店も軒並み低調で外部要因の可能性（自店影響${sman(cwDiff)}${!ok && s.diff < 0 ? `、除くと予算比${pct((s.sales - sum(cw, c => s.daily.find(x => +x.date === +c.date).sales)) / (s.budget - sum(cw, c => s.daily.find(x => +x.date === +c.date).budget)))}` : ''}）。`);
-  }
+  // 共通の不振日（他店も低調な日）はコメントには書かない。店舗固有の未達日を選ぶときに除くためだけに使う
   const cwSet = new Set(cw.map(c => +c.date));
   const worstOwn = s.worst.filter(d => !cwSet.has(+d.date) && d.sales > 0);
   if (!ok && worstOwn.length) L.d(`・未達が大きかった日（店舗固有）：${worstOwn.map(d => `${md(d.date)}(${d.wd})${pct(d.rate)}・${sman(d.diff)}`).join('、')}。`);
@@ -2769,7 +2773,7 @@ function discYoyLines(s) {
   const out = [];
   const movers = [...d.cats].filter(c => c.lure && c.dCount !== 0).sort((a, b) => Math.abs(b.dCount) - Math.abs(a.dCount)).slice(0, 3)
     .map(c => `${c.cat}${c.dCount > 0 ? '+' : '▲'}${Math.abs(c.dCount).toLocaleString('ja-JP')}件`);
-  let line = `・値引による誘客（従業員食事を除く）：利用${d.count.toLocaleString('ja-JP')}件（前年${d.pCount.toLocaleString('ja-JP')}件、${d.dCount >= 0 ? '+' : '▲'}${Math.abs(d.dCount).toLocaleString('ja-JP')}件）`;
+  let line = `・値引による誘客差：利用${d.count.toLocaleString('ja-JP')}件（前年${d.pCount.toLocaleString('ja-JP')}件、${d.dCount >= 0 ? '+' : '▲'}${Math.abs(d.dCount).toLocaleString('ja-JP')}件）`;
   if (movers.length) line += `。増減の大きい分類：${movers.join('、')}`;
   if (d.gp && d.dCount) line += `。1組${d.gp.toFixed(1)}人換算で客数${d.dCount > 0 ? '+' : '▲'}${Math.round(Math.abs(d.dCount) * d.gp).toLocaleString('ja-JP')}人相当（推計）`;
   out.push({ t: line + '。', d: false });
@@ -3377,12 +3381,10 @@ if (typeof module !== 'undefined') module.exports = { mtDateTxt, mtPick, extract
     const [k0, k1] = later ? [S.k, other] : [other, S.k];
     const L0 = monthLabel(k0, STORE.months[k0].cur.rows), L1 = monthLabel(k1, STORE.months[k1].cur.rows);
     const viewingLater = !later; // 表示中の月が後の月か
-    // 見出し（【予算未達】など）のすぐ後に入れる
-    const insert = (lines, line) => { if (!line) return; const i = lines.findIndex(l => /^【/.test(l.t)); lines.splice(i >= 0 ? i + 1 : 0, 0, line); };
     R.follow = { k0, k1, L0, L1, viewingLater, stores: {} };
     R.stores.forEach(s => { const s0 = (later ? s : A0.stores.find(x => x.code === s.code)), s1 = (later ? A1.stores.find(x => x.code === s.code) : s);
-      const items = followUp(s0, s1); R.follow.stores[s.code] = items; insert(s.lines, followUpLine(items, L0, L1, viewingLater)); });
-    const ai = followUp(A0.area, A1.area); R.follow.area = ai; insert(R.area.lines, followUpLine(ai, L0, L1, viewingLater));
+      const items = followUp(s0, s1); R.follow.stores[s.code] = items; }); // コメントの文章には入れない（「課題のその後」の表だけ）
+    const ai = followUp(A0.area, A1.area); R.follow.area = ai;
   }
 
   /** 同じ種類・同じ月のファイル（エリアごとの売上集計表など）は行をつなげて1つにする */
@@ -4175,7 +4177,7 @@ if (typeof module !== 'undefined') module.exports = { mtDateTxt, mtPick, extract
   }
   function actionsFor(c0, items, storesNg) {
     const A = [], open = items.filter(x => x.st === 'worse' || x.st === 'flat' || x.st === 'none');
-    const band = /ランチ|アイドル|ディナー|レイト|ピーク|×/;
+    const band = /ランチ|アイドル|ディナー|ナイト|ピーク|×/;
     const lbls = open.map(x => x.label.replace(/（前年比）$/, ''));
     const dts = lbls.filter(l => DAYTYPES.includes(l)), bds = lbls.filter(l => !DAYTYPES.includes(l) && band.test(l));
     if (dts.length) A.push(`${dts.join('・')}の集客強化：前日までにアプリ・SNSで来店のきっかけを配信し、その日の売上・客数予測を店長と確認`);
@@ -5433,7 +5435,7 @@ if (typeof module !== 'undefined') module.exports = { mtDateTxt, mtPick, extract
       if (first) loadDrive();
     } catch (e) { console.error(e); setStatus('共有ドライブを読めませんでした：' + (e.message || e), true); }
   }
-  const APP_VERSION = '9700386'; // 版（build.py が書き込む）
+  const APP_VERSION = '2a79f1c'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない

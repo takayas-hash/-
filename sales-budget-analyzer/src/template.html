@@ -893,12 +893,10 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     const [k0, k1] = later ? [S.k, other] : [other, S.k];
     const L0 = monthLabel(k0, STORE.months[k0].cur.rows), L1 = monthLabel(k1, STORE.months[k1].cur.rows);
     const viewingLater = !later; // 表示中の月が後の月か
-    // 見出し（【予算未達】など）のすぐ後に入れる
-    const insert = (lines, line) => { if (!line) return; const i = lines.findIndex(l => /^【/.test(l.t)); lines.splice(i >= 0 ? i + 1 : 0, 0, line); };
     R.follow = { k0, k1, L0, L1, viewingLater, stores: {} };
     R.stores.forEach(s => { const s0 = (later ? s : A0.stores.find(x => x.code === s.code)), s1 = (later ? A1.stores.find(x => x.code === s.code) : s);
-      const items = followUp(s0, s1); R.follow.stores[s.code] = items; insert(s.lines, followUpLine(items, L0, L1, viewingLater)); });
-    const ai = followUp(A0.area, A1.area); R.follow.area = ai; insert(R.area.lines, followUpLine(ai, L0, L1, viewingLater));
+      const items = followUp(s0, s1); R.follow.stores[s.code] = items; }); // コメントの文章には入れない（「課題のその後」の表だけ）
+    const ai = followUp(A0.area, A1.area); R.follow.area = ai;
   }
 
   /** 同じ種類・同じ月のファイル（エリアごとの売上集計表など）は行をつなげて1つにする */
@@ -1691,7 +1689,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   }
   function actionsFor(c0, items, storesNg) {
     const A = [], open = items.filter(x => x.st === 'worse' || x.st === 'flat' || x.st === 'none');
-    const band = /ランチ|アイドル|ディナー|レイト|ピーク|×/;
+    const band = /ランチ|アイドル|ディナー|ナイト|ピーク|×/;
     const lbls = open.map(x => x.label.replace(/（前年比）$/, ''));
     const dts = lbls.filter(l => DAYTYPES.includes(l)), bds = lbls.filter(l => !DAYTYPES.includes(l) && band.test(l));
     if (dts.length) A.push(`${dts.join('・')}の集客強化：前日までにアプリ・SNSで来店のきっかけを配信し、その日の売上・客数予測を店長と確認`);
