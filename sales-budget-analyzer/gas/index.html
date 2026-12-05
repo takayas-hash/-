@@ -3513,7 +3513,27 @@ if (typeof module !== 'undefined') module.exports = { NPS_SHEETS, npsFromHist, n
       const cust = r.custFc > 0 ? Math.round(r.custFc) : r.custBudget ? Math.round(r.custBudget * q.c) : q.up ? Math.round(sales / q.up) : 0;
       return { ...r, sales, cust, custFc: r.custFc > 0 ? r.custFc : cust, groups: 0, disc: 0, cost: 0, loss: 0, buy: 0, hourS: new Array(25).fill(0), hourC: new Array(25).fill(0), plan: true }; });
   }
+  // 履歴だけの月（時間帯別・QSCの内訳がない古い履歴）のNPSを、「共通/過去」の元ファイルから詳しくする（ウェブアプリだけ。月ごとに1回）。
+  // 読めたら履歴を詳しい形で保存し直すので、次からはファイルを読まない
+  const npsUpTried = new Set();
+  async function upgradeNpsFromPast() {
+    const nps = S && S.nps; if (!GAS || PLAN || !nps || !nps.hist || !STORE || !HIST) return;
+    const ym = nps.data.ym; if (npsUpTried.has(ym) || !Object.values(nps.data.stores).some(x => !x.bands)) return;
+    npsUpTried.add(ym);
+    try {
+      const list = await call('listPastNps'), m = (list || []).find(x => x.ym === ym); if (!m) return;
+      const r = await call('getFile', m.id), bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      const g = await readOneInner(new File([u], r.name)); if (!g || !g.nps) return;
+      g.nps.ym = npsYm(g.nps.period, refKOf(STORE)); if (g.nps.ym !== ym) return;
+      const add = { tc: [], wage: [], nps: [] };
+      Object.values(HIST.nps).filter(x => x.ym === ym).forEach(x => { const sn = npsSnapshot(g.nps, new Set(x.recs.map(y => y.c)), ym); if (sn) { if (x.area) sn.area = x.area; add.nps.push(sn); } });
+      if (!add.nps.length) return;
+      HIST = mergeHistory(HIST, add); saveHist(add);
+      if (S && S.nps && S.nps.data.ym === ym) { S.nps = npsPick(STORE.nps, HIST, STORE.active, refKOf(STORE)); runSaved(); }
+    } catch (e) { console.warn('「共通/過去」のNPSを読めませんでした', e); }
+  }
   function runSaved() {
+    setTimeout(() => upgradeNpsFromPast(), 0);
     syncMonthSel();
     const curRows = planRows(S.cur.rows);
     run(curRows, S.prev ? S.prev.rows : [], { hourly: S.hourly ? S.hourly.rows : [], pays: PLAN ? [] : S.pays ? S.pays.rows : [], pPays: PLAN ? [] : S.pPays ? S.pPays.rows : [], menu: PLAN ? [] : S.menu ? S.menu.rows : [], pMenu: PLAN ? [] : S.pMenu ? S.pMenu.rows : [], planMode: !!PLAN, tc: S.tc ? S.tc.rows : [], ws: S.ws ? S.ws.rows : [], wage: S.wage ? S.wage.rows : [], master: S.master ? S.master.rows : [], pl: S.pl ? S.pl.rows : [], std: combineStd(S.stdBook ? S.stdBook.data : null, S.stdLane ? S.stdLane.data : null), history: PLAN ? null : HIST, stdSettings: stdSettingsAll(), inv: (S.invFiles || []).flatMap(x => x.rows), prevInv: STORE && STORE.months[S.k - 1] ? (STORE.months[S.k - 1].invFiles || []).flatMap(x => x.rows) : [] });
@@ -5612,7 +5632,7 @@ if (typeof module !== 'undefined') module.exports = { NPS_SHEETS, npsFromHist, n
       if (first) loadDrive();
     } catch (e) { console.error(e); setStatus('共有ドライブを読めませんでした：' + (e.message || e), true); }
   }
-  const APP_VERSION = '58f76cd'; // 版（build.py が書き込む）
+  const APP_VERSION = 'b91660a'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない

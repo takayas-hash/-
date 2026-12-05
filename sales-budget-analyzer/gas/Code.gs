@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = '58f76cd';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = 'b91660a';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -569,4 +569,28 @@ function monthlyArchive_() { archiveOldFiles(false); }
 function slimNpsNow() {
   PropertiesService.getScriptProperties().deleteProperty('nps_copied');
   copyLatestNps();
+}
+
+/** 「共通/過去」にある前の月のNPS（名前の6桁＝月のフォルダの日付。261102 → 10月分）。焼肉だけのスプレッドシートを先に */
+function listPastNps() {
+  const p = commonFolder_().getFoldersByName(ARCHIVE_NAME); if (!p.hasNext()) return [];
+  const it = p.next().getFiles(), out = [];
+  while (it.hasNext()) {
+    const f = it.next(), name = f.getName(), m = name.match(/^NPS_(\d{2})(\d{2})\d{2}/); if (!m) continue;
+    let y = 2000 + +m[1], mo = +m[2] - 1; if (mo === 0) { y--; mo = 12; }
+    out.push({ id: f.getId(), name: name, ym: y + '-' + ('0' + mo).slice(-2), slim: f.getMimeType() === MimeType.GOOGLE_SHEETS, updated: f.getLastUpdated().getTime() });
+  }
+  return out.sort((a, b) => (b.slim - a.slim) || (b.updated - a.updated));
+}
+/** 「共通/過去」の前の月のNPS（全業態の重いExcel）を、焼肉のシートだけのスプレッドシートに作り直す（1回だけ手で実行） */
+function slimPastNps() {
+  const p = commonFolder_().getFoldersByName(ARCHIVE_NAME); if (!p.hasNext()) { Logger.log('「共通/過去」がありません'); return; }
+  const past = p.next(), it = past.getFiles(), list = [];
+  while (it.hasNext()) { const f = it.next(); if (/^NPS_/.test(f.getName()) && f.getMimeType() !== MimeType.GOOGLE_SHEETS) list.push(f); }
+  list.forEach(f => {
+    try { slimNps_(f, f.getName(), past); } catch (e) { Logger.log('そのまま：' + f.getName() + '（' + e.message + '）'); return; }
+    try { f.setTrashed(true); } catch (e) { /* 持ち主でないときは元のファイルを残す */ }
+    Logger.log('焼肉のシートだけにしました：' + f.getName());
+  });
+  Logger.log(list.length ? '完了' : '作り直すNPSはありません');
 }
