@@ -483,7 +483,8 @@ const QSC_HEAD = { Q: '品質', S: 'サービス', C: 'クレンリネス', s: '
 function npsWeak(np, avg) {
   if (!np || !np.qsc) return [];
   const A = k => avg && avg.qsc ? avg.qsc.find(x => x.k === k) : null;
-  const qs = np.qsc.filter(q => q.v != null).map(q => { const a = A(q.k); return { ...q, a: a && a.v != null ? a.v : null, ai: a ? a.items || [] : [] }; });
+  // クレンリネス（C）は低くても対策にしない（売上につながりにくい）
+  const qs = np.qsc.filter(q => q.v != null && q.k !== 'C').map(q => { const a = A(q.k); return { ...q, a: a && a.v != null ? a.v : null, ai: a ? a.items || [] : [] }; });
   const gapOf = q => q.a != null ? q.v - q.a : null;
   let pick = qs.filter(q => gapOf(q) != null && gapOf(q) < -0.5).sort((x, y) => gapOf(x) - gapOf(y));
   qs.filter(q => q.d != null && q.d <= -0.5 && !pick.includes(q)).sort((x, y) => x.d - y.d).forEach(q => pick.push(q));
@@ -538,8 +539,8 @@ function salesActions(s, o) {
       const ps = [];
       if (lo.includes(0)) ps.push('17時：16時台までに仕込み・セット・人員配置を終え、17時台の案内を止めない');
       if (lo.includes(1) || lo.includes(2)) ps.push(`${[1, 2].filter(i => lo.includes(i)).map(i => MT_HOURS[i]).join('・')}：提供・会計・バッシングの遅れで案内が止まっていないか確認`);
-      // 20時：クレンリネスが低い店は店内（客席・床・トイレ）の清掃、そうでなければ店内のオペレーション（店外の清掃・照明は売上につながりにくいので出さない）
-      if (lo.includes(3)) ps.push(weak.some(w => w.k === 'C') ? '20時：19時台のピーク後に客席・床・トイレの清掃を済ませ、20時以降の店内を整えて案内する' : '20時：19時台からの提供・バッシング・案内の流れを途切れさせず、空いた席をすぐ案内に回す。19時台の待ちのお客様を確実に案内');
+      // 20時：店内のオペレーション（清掃・照明などクレンリネスは売上につながりにくいので対策にしない）
+      if (lo.includes(3)) ps.push('20時：19時台からの提供・バッシング・案内の流れを途切れさせず、空いた席をすぐ案内に回す。19時台の待ちのお客様を確実に案内');
       acts.push(`満卓率の低い時間帯（${c.k}）：${ps.join('。')}。`);
     }
     if (st && st.da <= -3) acts.push('滞在が短い：追加注文の声がけと、品質・提供スピードで満足度を上げ、早く帰られるのを防ぐ。');
