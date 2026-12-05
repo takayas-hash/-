@@ -167,6 +167,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 .cm-sum { margin: 0 0 8px; padding: 10px 14px; border: 2px solid var(--accent, #2a78d6); border-radius: 8px; background: #fff; }
 .cm-sum-h { font-size: .8rem; font-weight: 700; color: var(--accent, #2a78d6); margin-bottom: 4px; letter-spacing: .1em; }
 .cm-sum-l { padding: 2px 0; line-height: 1.6; } .cm-sum-l.top { font-weight: 700; }
+.cm-sum-t { margin-top: 8px; font-size: .85rem; font-weight: 700; color: var(--accent, #2a78d6); border-bottom: 1px solid var(--line, #dddcd6); }
 .cm-tag { flex: none; font-size: .78rem; font-weight: 700; border-radius: 4px; padding: 1px 8px; color: #fff; background: var(--accent); }
 .cm-tag.ng { background: var(--neg-ink); } .cm-tag.ok { background: var(--pos-ink); }
 .cm-sec { padding: 8px 14px 4px; font-family: var(--font-display); font-weight: 700; font-size: .86rem; color: var(--accent); border-top: 1px solid var(--line); background: color-mix(in oklab, var(--accent-soft) 45%, var(--panel)); letter-spacing: .04em; }
@@ -582,14 +583,14 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   const fit = ta => { ta.style.height = 'auto'; ta.style.height = (ta.scrollHeight + 4) + 'px'; };
   ['areaComment', 'storeComment'].forEach(id => $(id).addEventListener('input', e => fit(e.target)));
   /** コメントをセット：ふだんは見出し付きの表示、「テキストで編集」で文章を直す */
-  function setCmt(id, text) {
+  function setCmt(id, text, asSum) {
     const ta = $(id), v = $(id + 'View'), btn = $(id === 'areaComment' ? 'editArea' : 'editStore');
-    ta.value = text; ta.hidden = true; v.hidden = false; v.innerHTML = cmtHtml(text, false); btn.textContent = 'テキストで編集';
+    ta.value = text; ta.dataset.sum = asSum ? '1' : ''; ta.hidden = true; v.hidden = false; v.innerHTML = asSum ? sumHtml(text) : cmtHtml(text, false); btn.textContent = 'テキストで編集';
   }
   function toggleEdit(id, btn) {
     const ta = $(id), v = $(id + 'View');
     if (ta.hidden) { ta.hidden = false; v.hidden = true; fit(ta); ta.focus(); btn.textContent = '見出し付きの表示に戻す'; }
-    else { ta.hidden = true; v.hidden = false; v.innerHTML = cmtHtml(ta.value, false); btn.textContent = 'テキストで編集'; }
+    else { ta.hidden = true; v.hidden = false; v.innerHTML = ta.dataset.sum ? sumHtml(ta.value) : cmtHtml(ta.value, false); btn.textContent = 'テキストで編集'; }
   }
   addEventListener('resize', () => { fit($('areaComment')); fit($('storeComment')); });
 
@@ -1090,7 +1091,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       try { acts = salesActions(st, o); st.lines = st.lines.concat(acts); } catch (e) { console.warn('対策の下書きに失敗', st.name, e); }
       // 要約（簡潔版のいちばん上）
       try { st.lines = summaryRows(storeSummary(st, acts, o)).concat(st.lines); } catch (e) { console.warn('要約に失敗', st.name, e); } });
-    if (!PLAN) try { R.area.lines = summaryRows(areaSummary(R.area, R.stores, R.scopeLabel)).concat(R.area.lines); } catch (e) { console.warn('エリアの要約に失敗', e); }
+    if (!PLAN) try { R.area.lines = summaryRows(areaSummary(R.area, R.stores)).concat(R.area.lines); } catch (e) { console.warn('エリアの要約に失敗', e); }
     if (S && S.nps && !PLAN) { const NP = S.nps.data, ns = R.stores.map(st => ({ st, n: NP.stores[st.code] })).filter(o => o.n); if (ns.length) { const b = NP.brands[ns[0].n.brand]; ns.sort((x, y) => x.n.nps - y.n.nps);
       R.area.guestLines.unshift({ t: `・NPS（${NP.period.replace(/（.）/g, '')}・${ns.length}店）：${ns.map(o => `${o.st.name}${o.n.nps.toFixed(1)}`).join('、')}${b ? `（業態平均${b.nps.toFixed(1)}）` : ''}。`, d: false }); } }
     if (PLAN) planComments();
@@ -1205,7 +1206,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       + kpi('達成店舗', `${okN}／${R.stores.length}店`, a.yoy ? `売上前年比 ${pct(a.yoy)}` : '')
       + (a.custYoy ? kpi('客数前年比', pct(a.custYoy), `前年差 ${sppl(a.cust - a.pCust)}・売上前年比 ${pct(a.yoy)}`, a.custYoy >= 1 ? 'pos' : 'neg') : '')
       + fcKpis(a.fc, `達成見込み ${R.stores.filter(s => s.fc && s.fc.landDiff >= 0).length}／${R.stores.filter(s => s.fc).length}店`);
-    setCmt('areaComment', commentText(a.lines, detail));
+    setCmt('areaComment', commentText(a.lines, detail), detail === 'sum' && a.lines.some(l => l.m));
 
     const maxAbs = Math.max(1, ...R.stores.map(s => Math.abs(s.diff))), hasPD = R.stores.some(s => s.hasPrev && s.pDiscRate != null), hasDB = R.stores.some(s => s.discBudget != null);
     const rows = [...R.stores].sort((x, y) => x.rate - y.rate);
@@ -1236,7 +1237,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       + (s.hasPrev && s.pCust ? kpi('客数前年比', pct(s.custYoy), `${Math.round(s.cust).toLocaleString('ja-JP')}人・前年差 ${sppl(s.cust - s.pCust)}`, s.custYoy >= 1 ? 'pos' : 'neg') : '')
       + kpi('売上前年比', pct(s.yoy), s.hasPrev ? `客単価前年比 ${s.pUp ? pct(s.up / s.pUp) : '－'}` : '前年データなし')
       + fcKpis(s.fc);
-    setCmt('storeComment', commentText(s.lines, detail));
+    setCmt('storeComment', commentText(s.lines, detail), detail === 'sum' && s.lines.some(l => l.m));
     const fu = R.follow && R.follow.stores[s.code];
     $('fuBox').hidden = !(fu && fu.length);
     if (fu && fu.length) {
@@ -1392,14 +1393,16 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       if (c === ch && d === 0) { if (keep) cur += c; if (cur.trim()) out.push(cur.trim()); cur = ''; } else cur += c; }
     if (cur.trim()) out.push(cur.trim()); return out;
   }
+  /** 要約の表示（枠で囲む。【課題】などの行は小見出し、最初の行は太字） */
+  function sumHtml(text) {
+    const mark = t => esc(t).replace(/(▲[\d.,]+(?:万円|円|pt|%|h|人|件|日)?)/g, '<b class="neg">$1</b>').replace(/(\+(?!0(?:\.0)?(?:万円|円))[\d.,]+(?:万円|円))/g, '<b class="pos">$1</b>');
+    const ls = text.split('\n').filter(l => l.trim());
+    return `<div class="cm"><div class="cm-sum"><div class="cm-sum-h">要約</div>${ls.map((l, i) => /^【[^】]+】$/.test(l) ? `<div class="cm-sum-t">${esc(l.slice(1, -1))}</div>` : `<div class="cm-sum-l${i ? '' : ' top'}">${mark(l)}</div>`).join('')}</div></div>`;
+  }
   function cmtHtml(text, editable) {
     const ce = editable ? ' contenteditable="true"' : '';
     const mark = t => esc(t).replace(/(▲[\d.,]+(?:万円|円|pt|%|h|人|件|日)?)/g, '<b class="neg">$1</b>').replace(/(\+(?!0(?:\.0)?(?:万円|円))[\d.,]+(?:万円|円))/g, '<b class="pos">$1</b>');
     const items = []; let head = null; const headSubs = [];
-    // 要約（［要約］の行から空行まで）：枠で囲んで、いちばん上に出す
-    let sumHtml = '';
-    const sm = text.match(/^［要約］\n([\s\S]*?)(?:\n\s*\n|$)/);
-    if (sm) { const ls = sm[1].split('\n').filter(l => l.trim()); sumHtml = `<div class="cm-sum"><div class="cm-sum-h">要約</div>${ls.map((l, i) => `<div class="cm-sum-l${i ? '' : ' top'}"${ce}>${mark(l)}</div>`).join('')}</div>`; text = text.slice(sm[0].length); }
     text.split('\n').filter(l => l.trim()).forEach(l => {
       const h = l.match(/^【([^】]+)】(.*)$/);
       if (h) { if (!head) head = { tag: h[1], body: h[2] }; else items.push({ lbl: h[1], body: h[2], subs: [] }); return; }
@@ -1425,7 +1428,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       const solo = !x.lbl || x.lbl === sname;
       html += `<div class="cm-item${solo ? ' solo' : ''}">${solo ? '' : `<div class="cm-lbl">${esc(x.lbl)}</div>`}<div class="cm-txt"><div${ce}>${body(x)}</div>${x.subs.map(t => `<div class="cm-sub${/^※/.test(t) ? ' note2' : ''}"${ce}>${splitOut(t, '。', true).map(mark).join('<br>')}</div>`).join('')}</div></div>`;
     }); });
-    return `<div class="cm">${sumHtml}${html}</div>`;
+    return `<div class="cm">${html}</div>`;
   }
   /* 訪問資料のグラフ（印刷用。文字を大きく、色は売上=青・未達=赤・比較=グレー） */
   const RPC = { pos: '#2a78d6', neg: '#d03b3b', cmp: '#b9b8b1', avg: '#eda100', ink: '#1d1f24', mut: '#5d6068', line: '#dddcd6' };
@@ -2929,8 +2932,9 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   // 要約を一括コピー：エリアと全店の要約（売上）。店ごとに空行で区切る。Googleチャットにそのまま貼れる形
   $('copySum').addEventListener('click', e => {
     if (!R) return;
-    const sumOf = L => (L || []).filter(l => l.m && l.t !== '［要約］').map(l => l.t).join('\n');
-    const parts = [sumOf(R.area.lines), ...R.stores.map(s => sumOf(s.lines))].filter(Boolean);
+    // 一括のときは、だれの要約かわかるように【エリア名】【店舗名】を先頭に付ける
+    const sumOf = (name, L) => { const t = (L || []).filter(l => l.m).map(l => l.t).join('\n'); return t ? `【${name}】\n${t}` : ''; };
+    const parts = [sumOf(R.scopeLabel, R.area.lines), ...R.stores.map(s => sumOf(s.name, s.lines))].filter(Boolean);
     if (!parts.length) { setStatus('要約がありません（予算のある売上集計表で出ます）', true); return; }
     copy(parts.join('\n\n'), e.currentTarget);
   });
