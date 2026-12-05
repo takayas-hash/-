@@ -1127,26 +1127,32 @@ function analyzeLabor(tc, ws, wage, opt) {
 const hrs = m => (Math.round(m / 60 * 10) / 10).toLocaleString('ja-JP') + 'h';
 const hrs0 = m => Math.round(m / 60).toLocaleString('ja-JP') + 'h';
 /** 人のコメント（店舗・全体共通）。f：売上の見込み（雑給率に使う） */
-function laborLines(s, L, f, sales, ctx) {
-  const out = [], push = (t, d) => out.push({ t, d: !!d });
+function laborLines(s, L, f, sales, ctx, opt) {
+  opt = opt || {};
+  const out = [], push = (t, d) => out.push({ t, d: !!d }), st = !!opt.store, sx = opt.std; // st：店舗コメント（簡易版は労働時間・標準比に絞る。雑給・残業は詳細版だけ）
   const cutTxt = L.cut ? `${L.mo + 1}/${L.cut}時点` : '実績なし';
   const land = L.cut < L.N;
   if (!L.cut) push(`【労働時間】勤務予定${hrs0(s.landMins)}（${L.mo + 1}月の勤務スケジュール。うち社員${hrs0((s.staffMins || 0) + (s.planStaffMins || 0))}）。`);
+  else if (st) {
+    // 店舗：実績と、予算標準比どおりだった場合の労働時間との差（実績の日の標準時間×予算標準比）。標準比があるときは実績も標準比と同じ時間（売上集計表の労働時間実績）で、差と標準比が合うように
+    const tg = sx && !sx.missing && sx.budgetRate != null && sx.cutStd ? sx.cutStd * sx.budgetRate : null, dh = tg != null ? sx.cutHours - tg : null;
+    push(`【労働時間】実績${hrs0(tg != null ? sx.cutHours * 60 : s.mins)}（うち社員${hrs0(s.staffMins)}）${tg != null ? `。予算標準比${p0(sx.budgetRate)}なら${hrs0(tg * 60)}で、実績との差${dh >= 0 ? '+' : '▲'}${hrs0(Math.abs(dh) * 60)}` : ''}${land ? `。着地見込み${hrs0(s.landMins)}（残り${L.N - L.cut}日の${L.fromSummary ? '計画' : '勤務予定'}${hrs0(s.planMins)}）` : ''}。`);
+  }
   else push(`【労働時間】実績${hrs0(s.mins)}（${cutTxt}。うち社員${hrs0(s.staffMins)}）${land ? `、着地見込み${hrs0(s.landMins)}（残り${L.N - L.cut}日の${L.fromSummary ? '計画' : '勤務予定'}${hrs0(s.planMins)}）` : ''}。`);
   if (s.estDays) push(`　※残り${s.estDays}日は${L.fromSummary ? '計画の労働時間がない' : '勤務予定が未作成（予定が同じ曜日区分の実績平均の半分未満）の'}ため、実績平均で補っています。`);
-  if (L.hasWage && s.wageless === true) push('・雑給：時給データにこの店舗のパートがいないため計算できません（時給データの店舗を確認してください）。');
+  if (L.hasWage && s.wageless === true) push('・雑給：時給データにこの店舗のパートがいないため計算できません（時給データの店舗を確認してください）。', st);
   else if (L.hasWage) {
     const landSales = f ? f.landing : null;
     let t = !L.cut ? `・雑給（パート）：勤務予定どおりなら${man(s.landCost)}${landSales ? `。雑給率${pct(s.landCost / landSales)}（売上見込み比）` : ''}` : `・雑給（パート）：実績${man(s.cost)}${land ? `、着地見込み${man(s.landCost)}` : ''}`;
     if (sales && L.cut) t += `。雑給率${pct(s.cost / sales)}（実績）${landSales ? `／${pct(s.landCost / landSales)}（売上・雑給とも着地見込み）` : ''}`;
-    push(t + `。割増は残業25%・深夜25%（重なる時間は50%）で計算${s.wageless ? `（時給データのない${s.wagelessNames.join('・')}を除く）` : ''}。`);
+    push(t + `。割増は残業25%・深夜25%（重なる時間は50%）で計算${s.wageless ? `（時給データのない${s.wagelessNames.join('・')}を除く）` : ''}。`, st);
     if (s.noWage) push(`　時給データにない${s.noWage}名（新規入社など）は店舗のパート平均時給${s.avgWage ? yen(s.avgWage) : ''}で計算しています。`, true);
   }
   if (L.fromSummary) { push('　※労働時間は売上集計表の実績・計画（労働時間日別予測）から。タイムカード表・勤務スケジュール表を入れると、残業・雑給・個人別も出ます。', true); return out; }
   if (s.alerts && s.alerts.length) {
     const over = s.alerts.filter(p => p.totalOt >= OT_LIMIT);
-    push(`・残業アラート（月の残業見込み${OT_WARN / 60}h以上）：${s.alerts.slice(0, 5).map(p => `${p.store ? p.store + '・' : ''}${p.name}${p.staff ? '（社員）' : ''}${hrs(p.totalOt)}（実績${hrs(p.ot)}＋予定${hrs(p.planOt)}）`).join('、')}${s.alerts.length > 5 ? ` ほか${s.alerts.length - 5}名` : ''}。${over.length ? `うち${over.length}名は${OT_LIMIT / 60}h以上の見込みで、勤務予定の見直しが必要。` : ''}`);
-  } else push(`・残業アラート：月の残業見込みが${OT_WARN / 60}h以上の人はいません。`);
+    push(`・残業アラート（月の残業見込み${OT_WARN / 60}h以上）：${s.alerts.slice(0, 5).map(p => `${p.store ? p.store + '・' : ''}${p.name}${p.staff ? '（社員）' : ''}${hrs(p.totalOt)}（実績${hrs(p.ot)}＋予定${hrs(p.planOt)}）`).join('、')}${s.alerts.length > 5 ? ` ほか${s.alerts.length - 5}名` : ''}。${over.length ? `うち${over.length}名は${OT_LIMIT / 60}h以上の見込みで、勤務予定の見直しが必要。` : ''}`, st);
+  } else push(`・残業アラート：月の残業見込みが${OT_WARN / 60}h以上の人はいません。`, st);
   return out;
 }
 
@@ -1270,7 +1276,8 @@ function analyzeStd(s, lab, L, std, settings, salesLast, rows) {
   r.mgrDays = days.filter(d => d.mgrFc).length;
   // 客数予測の当たり具合（過ぎた日）
   const acc = days.filter(d => d.done && d.mgrFc && d.custAct != null);
-  r.fcAcc = acc.length ? { n: acc.length, ratio: sum(acc, d => d.custAct) / sum(acc, d => d.custFc) } : null;
+  const accR = ds => ds.length && sum(ds, d => d.custFc) ? sum(ds, d => d.custAct) / sum(ds, d => d.custFc) : null;
+  r.fcAcc = acc.length ? { n: acc.length, ratio: accR(acc), wd: accR(acc.filter(d => d.type === 1)), we: accR(acc.filter(d => d.type === 2)) } : null;
   // 予算標準比を超える計画の日（これからの日）
   if (br != null) r.overDays = days.filter(d => !d.done && d.rPlan != null && d.rPlan > br).map(d => ({ date: d.date, rPlan: d.rPlan, overH: d.planH - d.stdFc * br })).sort((a, b) => b.overH - a.overH);
   // 予算標準比との差：目標時間＝標準時間×予算標準比
@@ -1313,6 +1320,7 @@ function laborFromSummary(rows, lastDate) {
   const area = { mins: T('mins'), staffMins: T('staffMins'), planStaffMins: T('planStaffMins'), cost: 0, planMins: T('planMins'), planCost: 0, landMins: T('landMins'), landCost: 0, estDays: Math.max(0, ...stores.map(s => s.estDays)), noWage: 0, wageless: 0, wagelessNames: [], alerts: [], cut, N };
   return { stores, area, cut, N, y, mo, hasSchedule: false, hasTimecard: false, hasWage: false, fromSummary: true };
 }
+const TRAIN_H = 17; // 新規採用1人あたりのトレーニング時間（固定）
 const p0 = v => v == null ? '－' : (v * 100).toFixed(1) + '%';
 function stdLines(x, ctx) {
   if (!x) return [];
@@ -1320,7 +1328,7 @@ function stdLines(x, ctx) {
   const out = [];
   let t;
   if (!x.cutHours) t = `・標準比${x.lane ? '（特急レーン店）' : ''}：勤務予定どおりなら${p0(x.landRate)}（客数見込み${Math.round(x.landCust).toLocaleString('ja-JP')}人×勤務予定${hrs0(x.landHours * 60)}、人時来客${x.landHours ? (x.landCust / x.landHours).toFixed(2) : '－'}）`;
-  else { t = `・標準比${x.lane ? '（特急レーン店）' : ''}：実績${p0(x.cutRate)}（${ctx.cutTxt}、人時来客${x.cutHours ? (x.cutCust / x.cutHours).toFixed(2) : '－'}）`;
+  else { t = `・標準比${x.lane ? '（特急レーン店）' : ''}：実績${p0(x.cutRate)}`;
     if (x.remDays) t += `、着地見込み${p0(x.landRate)}（残り${x.remDays}日は${x.mgrDays ? '店長の客数予測×計画労働時間' : '客数見込み×勤務予定'}）`; }
   if (x.budgetRate != null) t += `。予算標準比${p0(x.budgetRate)}`;
   out.push({ t: t + '。', d: false });
@@ -1340,10 +1348,12 @@ function stdLines(x, ctx) {
   // 店長の計画（客数予測と計画労働時間）
   if (x.planDays) {
     let t2 = `・計画標準比（店長の客数予測×計画労働時間、${x.planDays}日分）：${p0(x.planRate)}`;
-    if (x.budgetRate != null && x.overDays) t2 += x.overDays.length ? `。これからの日で予算標準比${p0(x.budgetRate)}を超える計画が${x.overDays.length}日（${x.overDays.slice(0, 4).map(d => `${md(d.date)}(${WEEKDAYS[(d.date.getDay() + 6) % 7]})${p0(d.rPlan)}・+${d.overH.toFixed(1)}h`).join('、')}${x.overDays.length > 4 ? ' ほか' : ''}）` : '。これからの日はすべて予算標準比内の計画';
+    if (x.budgetRate != null && x.overDays) t2 += x.overDays.length ? `。これからの日で予算標準比${p0(x.budgetRate)}を超える計画が${x.overDays.length}日（${x.overDays.slice(0, 4).map(d => `${md(d.date)}(${WEEKDAYS[(d.date.getDay() + 6) % 7]})${p0(d.rPlan)}・+${d.overH.toFixed(1)}h`).join('、')}${x.overDays.length > 4 ? ' ほか' : ''}）` : '';
     out.push({ t: t2 + '。', d: false });
   }
-  if (x.fcAcc) out.push({ t: `　客数予測の当たり具合：過ぎた${x.fcAcc.n}日の実際の客数は予測の${p0(x.fcAcc.ratio)}${x.fcAcc.ratio >= 1.05 ? '（予測より多い。人が足りなくなりやすい）' : x.fcAcc.ratio <= 0.95 ? '（予測より少ない。計画の労働時間が多めになりやすい）' : ''}。`, d: false });
+  // 客数予測差＝実際の客数÷店長の客数予測−1（▲＝予測より少ない）
+  const fd = v => v == null ? '－' : `${v >= 1 ? '+' : '▲'}${Math.abs((v - 1) * 100).toFixed(1)}%`;
+  if (x.fcAcc) out.push({ t: `　客数予測差${fd(x.fcAcc.ratio)}（平日${fd(x.fcAcc.wd)}、土日祝${fd(x.fcAcc.we)}）。`, d: false });
   if (x.noPlanDays) out.push({ t: `　※計画の労働時間がない${x.noPlanDays}日は着地見込みに含めていません。`, d: true });
   const bad = x.weeks.filter(w => w.n >= 3 && w.rate != null && w.rate >= 1.05).sort((a, b) => b.rate - a.rate)[0];
   if (bad) out.push({ t: `　週別で最も高いのは${md(bad.from)}〜${md(bad.to)}の${p0(bad.rate)}${bad.done ? '' : '（見込みを含む）'}。`, d: true });
@@ -1865,7 +1875,7 @@ function analyze(curRows, prevRows, extra) {
       s.std = std && s.labor ? analyzeStd(s, s.labor, LL, std, extra.stdSettings, lastDate.getMonth() === labor.mo ? lastDate.getDate() : 0, curRows.filter(r => r.code === s.code)) : null;
       // 予測月（実績のない月）：客数・売上は見込み。雑給率は売上見込みで
       if (extra.planMode && s.std && s.std.days) s.std.days.forEach(d => { d.custEst = true; });
-      s.laborLines = s.labor ? laborLines(s.labor, LL, extra.planMode ? { landing: s.sales } : s.fc, LL === labor && sameCut ? s.sales : null, ctx).concat(stdLines(s.std, { cutTxt: LL === labor ? cutTxt : `${LL.mo + 1}/${LL.cut}時点` })) : [{ t: '勤怠データにこの店舗がありません。', d: false }];
+      s.laborLines = s.labor ? laborLines(s.labor, LL, extra.planMode ? { landing: s.sales } : s.fc, LL === labor && sameCut ? s.sales : null, ctx, { store: true, std: s.std }).concat(stdLines(s.std, { cutTxt: LL === labor ? cutTxt : `${LL.mo + 1}/${LL.cut}時点` })) : [{ t: '勤怠データにこの店舗がありません。', d: false }];
     });
     const a = labor.area, fs = stores.filter(s => s.labor);
     area.labor = a;
@@ -1907,7 +1917,7 @@ function analyze(curRows, prevRows, extra) {
   // 雑給の予算差（損益のパートナー等給与）
   if (plRows.length) {
     const okL = s => s.labor && !s.labor.wageless && labor && labor.hasWage;
-    stores.forEach(s => { if (!s.plc) return; const w = plWageLines(s.plc, okL(s) ? s.labor.landCost : null, s.fc ? s.fc.landing : null, isFullMonth); if (w.length) s.laborLines = (s.laborLines || []).concat(w); });
+    stores.forEach(s => { if (!s.plc) return; const w = plWageLines(s.plc, okL(s) ? s.labor.landCost : null, s.fc ? s.fc.landing : null, isFullMonth); if (w.length) s.laborLines = (s.laborLines || []).concat(w.map(x => ({ ...x, d: true }))); }); // 店舗の簡易版には雑給を出さない（詳細版だけ）
     const ws = stores.filter(s => s.plc && s.plc.bWage);
     if (ws.length) {
       const bW = sum(ws, s => s.plc.bWage), bS = sum(ws, s => s.plc.bSales), L = [];
@@ -1938,6 +1948,10 @@ function analyze(curRows, prevRows, extra) {
       ['hires', 'leavers', 'risk'].forEach(k => tenure[k].forEach(p => { p.store = nameOf(p.code); }));
       area.tenureLines = tenureLines(tenure, null, stores.length > 1);
       stores.forEach(s => { const st = tenure.stores.find(x => x.code === s.code); s.tenure = st || null; s.tenureLines = st ? tenureLines(tenure, st, false) : [{ t: '当月に勤務したパートの履歴がありません。', d: false }]; });
+      // 人のコメント：新規採用（採用・定着と同じ当月・前月入社）のトレーニング時間（1人17h固定）を除いた労働時間・標準比
+      stores.forEach(s => { const n = s.tenure ? s.tenure.hires.length : 0; if (!n || !s.laborLines || !s.labor) return;
+        const tr = n * TRAIN_H, x = s.std && !s.std.missing && s.std.cutHours ? s.std : null;
+        s.laborLines.push({ t: `・新規採用${n}名（当月・前月入社）：トレーニング${tr}h（1人${TRAIN_H}h）。トレーニングを除く労働時間${hrs0(((x ? x.cutHours : s.labor.mins / 60) - tr) * 60)}${x ? `、標準比${p0((x.cutHours - tr) / x.cutStd)}${x.budgetRate != null ? `（予算標準比${p0(x.budgetRate)}）` : ''}` : ''}。`, d: false }); });
     }
   }
   return { companies, direct, hasMaster: !!master, tenure, labor, stores, area, firstDate, lastDate, isFullMonth, commonWeak, areaLabor, scopeLabel, titleLabel, multiArea, areas, hasHourly: hourly.length > 0,  hasPays: pays.length > 0 };
