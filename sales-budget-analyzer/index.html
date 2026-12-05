@@ -348,6 +348,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       <button type="button" id="scAll" aria-pressed="false">全店</button>
     </div>
     <div class="seg" role="group" aria-label="コメントの長さ">
+      <button type="button" id="mSum" aria-pressed="false">要約</button>
       <button type="button" id="mShort" aria-pressed="true">簡潔版</button>
       <button type="button" id="mLong" aria-pressed="false">詳細版</button>
     </div>
@@ -372,6 +373,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     <div class="row">
       <div><div class="label" id="period"></div><h2 id="areaTitle">直営店全体</h2></div>
       <div class="row" style="gap:8px">
+        <button type="button" class="btn ghost" id="copySum">要約を一括コピー</button>
         <button type="button" class="btn ghost" id="copyAll">全店コメントを一括コピー</button>
         <button type="button" class="btn ghost" id="repDirect">直営全店の訪問資料（PDF）</button>
         <button type="button" class="btn ghost" id="repFc">FC全店の訪問資料（PDF）</button>
@@ -994,7 +996,7 @@ function mtPattern(arr) {
   if (j === '3') return { k: 'C', lb: '20時が低い', t: '20時台のみ目標未満＝後段の集客に課題がある可能性' };
   if (j === '03') return { k: 'B+C', lb: '17時・20時が低い', t: '17時台と20時台が目標未満＝立ち上がりと後段の集客の両方に課題がある可能性' };
   const hs = lo.map(i => MT_HOURS[i] + '台').join('・');
-  if (!lo.includes(0) && !lo.includes(3)) return { k: '中盤', lb: `${hs.replace(/台/g, '')}が低い`, t: `${hs}が目標未満（参考：ピーク中盤に空き＝提供・会計・片付けの遅れや案内の止まりの可能性）` };
+  if (!lo.includes(0) && !lo.includes(3)) return { k: '中盤', lb: `${hs.replace(/台/g, '')}が低い`, t: `${hs}が目標未満（参考：ピーク中盤に空き＝提供・会計・バッシングの遅れや案内の止まりの可能性）` };
   return { k: '一部', lb: `${hs.replace(/台/g, '')}が低い`, t: `${hs}が目標未満` };
 }
 /** 満卓率のコメント：土日祝のピーク（17〜21時）の4時間平均を目標85%・事業部平均・前月・前年同月と比べ、時間別パターン（A・B・C）と低い時間帯 */
@@ -1020,10 +1022,10 @@ function mantakuLines(D, code, ym, stores) {
     const sy = stayOf(D, code, ym);
     if (sy) { const f1 = v => v.toFixed(1) + '分', dm = v => (v >= 0 ? '+' : '▲') + Math.abs(v).toFixed(1) + '分', da = sy.v - sy.avg, mv = s.all[4];
       let u = `・平均滞在時間：${f1(sy.v)}（${sy.prev != null ? `前月${f1(sy.prev)}・${dm(sy.v - sy.prev)}／` : ''}全店平均${f1(sy.avg)}・${dm(da)}）`;
-      if (mv >= MT_GOAL && da >= 2) u += '。卓は埋まっているが滞在が長め＝提供・会計・片付けを速めれば、もう1回転の余地';
+      if (mv >= MT_GOAL && da >= 2) u += '。卓は埋まっているが滞在が長め＝提供・会計・バッシングを速めれば、もう1回転の余地';
       else if (mv < MT_GOAL && da >= 2) u += '。滞在が長いのに満卓率が目標未満＝来店組数そのものが少ない（集客の課題）可能性';
       else if (mv < MT_GOAL && da <= -2) u += '。滞在が短めで満卓率も目標未満＝お客様が早く帰り、次の組で埋まっていない（案内・集客の課題）可能性';
-      if (sy.prev != null && sy.v - sy.prev >= 2) u += `。前月より${(sy.v - sy.prev).toFixed(1)}分長くなっている（提供の遅れ・片付け待ちがないか確認）`;
+      if (sy.prev != null && sy.v - sy.prev >= 2) u += `。前月より${(sy.v - sy.prev).toFixed(1)}分長くなっている（提供の遅れ・バッシング待ちがないか確認）`;
       out.push({ t: u + '。', d: false }); }
     const ws = M.weeks.filter(w => w.stores[code] && w.stores[code][4] != null).sort((x, y) => x.w - y.w || (x.kind === 'sat' ? -1 : 1));
     if (ws.length >= 2) out.push({ t: `　週別：${ws.map(w => `${w.w}W${w.kind === 'sat' ? '土' : '日祝'}${p1(w.stores[code][4])}`).join('、')}。`, d: true });
@@ -1046,7 +1048,7 @@ function mantakuLines(D, code, ym, stores) {
 // NPSの項目ごとの対策（店でできる、店舗の状態の改善）
 const QSC_ACT = {
   食器: '洗い場で食器の仕上がりを毎回確認', 店外: '店外・入口の清掃を16時・19時に実施', トイレ: 'トイレ点検を1時間ごとに実施', 床: 'ピーク後に床を拭き上げ',
-  席: '片付けのときにテーブル・椅子・ロースターまで拭き上げ', 匂い: '排煙・換気を開店前に確認', 服装清潔感: '出勤時に身だしなみを確認',
+  席: 'バッシングのときにテーブル・椅子・ロースターまで拭き上げ', 匂い: '排煙・換気を開店前に確認', 服装清潔感: '出勤時に身だしなみを確認',
   あいさつ: '入店・退店のあいさつを全員で', 入店時の声がけ: '入店時の声がけを案内担当が必ず行う', 待ち時間: '待ちのお客様に目安の時間を伝える', 案内順: '案内はウェイティング表の順番どおりに徹底',
   感じの良さ: '朝礼で接客の重点を共有', 笑顔いきいき: '朝礼で笑顔・声出しを確認', 気が利く: '空いた皿の回収と追加注文の声がけを徹底',
 };
@@ -1061,7 +1063,8 @@ function npsWeak(np, avg) {
   qs.filter(q => q.d != null && q.d <= -0.5 && !pick.includes(q)).sort((x, y) => x.d - y.d).forEach(q => pick.push(q));
   // どれも業態平均以上で、先月から下がってもいなければ、NPSの対策は出さない
   return pick.slice(0, 2).map(q => {
-    const its = (q.items || []).filter(it => it.v != null).map(it => { const a = q.ai.find(x => x.label === it.label); return { ...it, gap: a && a.v != null ? it.v - a.v : null }; })
+    // 店外は売上につながりにくいので対策にしない
+    const its = (q.items || []).filter(it => it.v != null && it.label !== '店外').map(it => { const a = q.ai.find(x => x.label === it.label); return { ...it, gap: a && a.v != null ? it.v - a.v : null }; })
       .sort((x, y) => (x.gap ?? x.v - 100) - (y.gap ?? y.v - 100)).slice(0, 2);
     return { k: q.k, label: q.mean || QSC_HEAD[q.k], v: q.v, a: q.a, d: q.d, its };
   });
@@ -1086,7 +1089,7 @@ function salesActions(s, o) {
   const cand = m ? [['土', '土曜', m.sat], ['日祝', '日祝日', m.sun]].map(([k, dt, arr]) => { const t = tyOf(dt); return arr && arr[4] != null && t && t.days ? { k, dt, arr, t, imp: (MT_GOAL - arr[4]) * t.days } : null; })
     .filter(x => x && x.arr[4] < MT_GOAL).sort((a, b) => b.imp - a.imp) : [];
   const stayTxt = () => { if (!sy) return null; const da = sy.v - sy.avg;
-    const how = da <= -3 ? '平均より短い＝早く帰られている可能性（満足度・提供の問題）' : da >= 3 ? '平均より長いのに満卓率が低い＝来店組数そのものが少ない' : '平均並み＝空いている席の時間が長い（案内・片付けの遅れか、来店が少ない）';
+    const how = da <= -3 ? '平均より短い＝早く帰られている可能性（満足度・提供の問題）' : da >= 3 ? '平均より長いのに満卓率が低い＝来店組数そのものが少ない' : '平均並み＝空いている席の時間が長い（案内・バッシングの遅れか、来店が少ない）';
     return { da, t: `平均滞在時間${sy.v.toFixed(1)}分（${sy.prev != null ? `先月${sy.prev.toFixed(1)}分・` : ''}事業部平均${sy.avg.toFixed(1)}分）。滞在は${how}。` }; };
   const npsTxt = () => weak.length ? `店舗の状態（NPS ${o.np.nps.toFixed(1)}${o.npAvg ? `、業態平均${o.npAvg.nps.toFixed(1)}` : ''}）：${weak.map(w => `${QSC_HEAD[w.k] || w.label}${w.v.toFixed(1)}（${[w.a != null ? `平均${(w.v - w.a >= 0 ? '+' : '▲') + Math.abs(w.v - w.a).toFixed(1)}` : '', w.d != null && w.d <= -0.5 ? `先月▲${Math.abs(w.d).toFixed(1)}` : '', w.its.length ? `低い項目：${w.its.map(it => `${it.label}${it.v.toFixed(1)}`).join('・')}` : ''].filter(Boolean).join('、')}）`).join('、')}。` : null;
   const acts = [];
@@ -1104,12 +1107,13 @@ function salesActions(s, o) {
     const st = stayTxt(); if (st) push('　' + st.t);
     const nt = npsTxt(); if (nt) push('　' + nt);
     // 対策①：時間帯と滞在から
-    if (lo.length === 4) acts.push(`空席の時間を減らす：${c.k}のピークは片付け→セット→案内の担当を決め、空いた席を3分以内に案内。${lo.includes(3) && c.arr[3] <= c.arr[4] - 0.08 ? '20時以降は19時台の待ちのお客様を確実に案内。' : ''}`);
+    if (lo.length === 4) acts.push(`空席の時間を減らす：${c.k}のピークはバッシング→セット→案内の担当を決め、空いた席を3分以内に案内。${lo.includes(3) && c.arr[3] <= c.arr[4] - 0.08 ? '20時以降は19時台の待ちのお客様を確実に案内。' : ''}`);
     else {
       const ps = [];
       if (lo.includes(0)) ps.push('17時：16時台までに仕込み・セット・人員配置を終え、17時台の案内を止めない');
-      if (lo.includes(1) || lo.includes(2)) ps.push(`${[1, 2].filter(i => lo.includes(i)).map(i => MT_HOURS[i]).join('・')}：提供・会計・片付けの遅れで案内が止まっていないか確認`);
-      if (lo.includes(3)) ps.push('20時：19時台の待ちのお客様を確実に案内し、店外・入口の清掃と照明で20時以降の第一印象を整える');
+      if (lo.includes(1) || lo.includes(2)) ps.push(`${[1, 2].filter(i => lo.includes(i)).map(i => MT_HOURS[i]).join('・')}：提供・会計・バッシングの遅れで案内が止まっていないか確認`);
+      // 20時：クレンリネスが低い店は店内（客席・床・トイレ）の清掃、そうでなければ店内のオペレーション（店外の清掃・照明は売上につながりにくいので出さない）
+      if (lo.includes(3)) ps.push(weak.some(w => w.k === 'C') ? '20時：19時台のピーク後に客席・床・トイレの清掃を済ませ、20時以降の店内を整えて案内する' : '20時：19時台からの提供・バッシング・案内の流れを途切れさせず、空いた席をすぐ案内に回す。19時台の待ちのお客様を確実に案内');
       acts.push(`満卓率の低い時間帯（${c.k}）：${ps.join('。')}。`);
     }
     if (st && st.da <= -3) acts.push('滞在が短い：追加注文の声がけと、品質・提供スピードで満足度を上げ、早く帰られるのを防ぐ。');
@@ -1175,7 +1179,7 @@ function storeSummary(s, acts, o) {
   if (o.np && weak.length) out.push(`NPS${o.np.nps.toFixed(1)}${o.npAvg && o.npAvg.nps != null ? `（業態平均${o.npAvg.nps.toFixed(1)}）` : ''}、${weak.map(w => QSC_HEAD[w.k] || w.label).join('と')}が低い。`);
   else { const ds = discSimple(s); if (ds) out.push(ds.replace(/^・/, '')); }
   // ⑤⑥対策（2つまで）と目標
-  T.filter(t => /^・対策[①②]：/.test(t)).slice(0, 2).forEach(t => out.push(t.replace(/^・/, '').replace(/^(対策.)：([^：。]{1,24})：/, (_, a, l) => { const m = l.match(/^(.+)（(.+)）$/); return `${a}（${m ? m[2] + 'の' + m[1] : l}）：`; })));
+  T.filter(t => /^・対策[①②]：/.test(t)).slice(0, 2).forEach(t => out.push(t.replace(/^・/, '').replace(/^(対策.)：([^：。]{1,24})：/, (_, a, l) => { const m = l.match(/^(.+)（(土|日祝|平日|休前日|土曜|日祝日)）$/); return `${a}（${m ? m[2] + 'の' + m[1] : l.replace(/^(.+)（(.+)）$/, '$1：$2')}）：`; })));
   const g = T.find(t => /^・目標：/.test(t)); if (g) out.push(g.replace(/^・/, ''));
   return out;
 }
@@ -1189,7 +1193,7 @@ function areaSummary(a, stores, label) {
   return out;
 }
 /** 要約を、簡潔版だけのコメント行にする（［要約］の行・本文・空行） */
-const summaryRows = L => L.length ? [{ t: '［要約］', d: false, s: true }, ...L.map(t => ({ t, d: false, s: true })), { t: '', d: false, s: true }] : [];
+const summaryRows = L => L.length ? [{ t: '［要約］', d: true, s: true, m: true }, ...L.map(t => ({ t, d: true, s: true, m: true }))] : [];
 /** 人の一番の課題と対策：標準比が予算標準比を超えている店だけ */
 function laborActions(s) {
   const x = s.std; if (!x || x.missing || x.budgetRate == null || !x.cutStd) return [];
@@ -3287,8 +3291,11 @@ function companyLines(c, isFullMonth) {
   if (c.lossRate != null) L.push({ t: `・ロス：廃棄率${pct(c.lossRate)}。`, d: true });
   return L;
 }
-/** d:true は詳細版だけ、s:true は簡略版だけ */
-function commentText(lines, detail) { return lines.filter(l => detail ? !l.s : !l.d).map(l => l.t).join('\n'); }
+/** detail：false＝簡潔版、true＝詳細版、'sum'＝要約（要約の行がなければ簡潔版）。d:true は詳細版だけ、s:true は簡潔版だけ、m:true は要約だけ */
+function commentText(lines, detail) {
+  if (detail === 'sum') { const m = lines.filter(l => l.m); if (m.length) return m.map(l => l.t).join('\n'); detail = false; }
+  return lines.filter(l => !l.m && (detail ? !l.s : !l.d)).map(l => l.t).join('\n');
+}
 
 if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
 
@@ -5117,7 +5124,7 @@ if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary,
     const mv = m && m.all ? m.all[4] : null, yv = y && y.all ? y.all[4] : null, d = mv != null && yv != null ? mv - yv : null;
     let t = `・客数前年比（土日祝17〜21時＝満卓率と同じ時間帯）：${pct(pc.yoy)}（${pc.c.toLocaleString('ja-JP')}人・前年同曜日${pc.p.toLocaleString('ja-JP')}人。月全体は${pct(st.custYoy)}）`;
     if (pc.yoy < 0.98 && d != null && d <= -0.02) t += `。満卓率も前年より${Math.abs(d * 100).toFixed(1)}pt低く、ピークの席が埋まりきっていない＝ピークの集客（予約・販促）が課題`;
-    else if (pc.yoy < 0.98 && mv != null && mv >= MT_GOAL) t += `。満卓率は${pct(mv)}と高く席は埋まっているのに客数が減っている＝回転（提供・会計・片付け）や案内待ちでの取りこぼしの可能性`;
+    else if (pc.yoy < 0.98 && mv != null && mv >= MT_GOAL) t += `。満卓率は${pct(mv)}と高く席は埋まっているのに客数が減っている＝回転（提供・会計・バッシング）や案内待ちでの取りこぼしの可能性`;
     else if (pc.yoy >= 1.02 && d != null && d >= 0.02) t += '。満卓率・客数とも前年を上回り、ピークは好調';
     return [{ t: t + '。', d: false }];
   }
@@ -5577,7 +5584,9 @@ if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary,
     if ($('storeSelWrap').hidden || !$('repWrap').hidden) return;
     e.preventDefault(); stepStore(e.key === 'ArrowLeft' ? -1 : 1);
   });
-  function setMode(d) { detail = d; pref.set('detail', d); $('mShort').setAttribute('aria-pressed', !d); $('mLong').setAttribute('aria-pressed', d); render(); }
+  // コメントの長さ：'sum'＝要約、false＝簡潔版、true＝詳細版
+  const modeBtns = () => { $('mSum').setAttribute('aria-pressed', detail === 'sum'); $('mShort').setAttribute('aria-pressed', detail === false); $('mLong').setAttribute('aria-pressed', detail === true); };
+  function setMode(d) { detail = d; pref.set('detail', d); modeBtns(); render(); }
   const SC_BTN = { direct: 'scDirect', fc: 'scFc', all: 'scAll' }, SC_TXT = { direct: '直営のみ', fc: 'FCのみ', all: '全店' };
   /** データに合わせて営業部の選択肢と、直営／FC／全店ボタン（店舗数・押せるか）を整える */
   function syncControls(rows) {
@@ -5608,6 +5617,7 @@ if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary,
     if (!GAS) store.put(STORE).catch(() => {});
   });
   $('areaSel').addEventListener('change', e => { areaSel = e.target.value; pref.set('area', areaSel); rerun(); });
+  $('mSum').addEventListener('click', () => setMode('sum'));
   $('mShort').addEventListener('click', () => setMode(false));
   const setYb = v => { yb = v; pref.set('yoyBase', v); $('ybCust').setAttribute('aria-pressed', v === 'cust'); $('ybSales').setAttribute('aria-pressed', v === 'sales'); if (R) render(); };
   $('ybCust').addEventListener('click', () => setYb('cust')); $('ybSales').addEventListener('click', () => setYb('sales'));
@@ -5632,7 +5642,7 @@ if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary,
     const tabsEl = document.querySelector('.topbar'), stick = tabsEl.getBoundingClientRect().height;
     const sc = $('storeCard'), inStore = sc && !sc.hidden && sc.getBoundingClientRect().top < stick + 80;
     const scrolled = tabsEl.getBoundingClientRect().top <= 1 && window.scrollY > tabsEl.offsetTop + 10;
-    tab = tb; pref.set('tab', tb); render();
+    tab = tb; pref.set('tab', tb); render(); $('copySum').hidden = tb !== 'sales';
     const behavior = 'auto';
     if (inStore && !$('storeCard').hidden) $('storeCard').scrollIntoView({ behavior, block: 'start' });
     else if (scrolled) { const a = [...document.querySelectorAll('section.card')].find(e => !e.hidden && e.offsetParent !== null && e.offsetTop > tabsEl.offsetTop); if (a) a.scrollIntoView({ behavior, block: 'start' }); }
@@ -5644,6 +5654,14 @@ if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary,
   $('tabGuest').addEventListener('click', () => setTab('guest'));
   $('tabCompany').addEventListener('click', () => setTab('company'));
   $('tabPerf').addEventListener('click', () => setTab('perf'));
+  // 要約を一括コピー：エリアと全店の要約（売上）。店ごとに空行で区切る。Googleチャットにそのまま貼れる形
+  $('copySum').addEventListener('click', e => {
+    if (!R) return;
+    const sumOf = L => (L || []).filter(l => l.m && l.t !== '［要約］').map(l => l.t).join('\n');
+    const parts = [sumOf(R.area.lines), ...R.stores.map(s => sumOf(s.lines))].filter(Boolean);
+    if (!parts.length) { setStatus('要約がありません（予算のある売上集計表で出ます）', true); return; }
+    copy(parts.join('\n\n'), e.currentTarget);
+  });
   $('copyAll').addEventListener('click', e => {
     const q = t => '"' + t.replace(/"/g, '""') + '"';
     const key = tab === 'cost' ? 'costLines' : tab === 'labor' ? 'laborLines' : tab === 'tenure' ? 'tenureLines' : tab === 'guest' ? 'guestLines' : 'lines';
@@ -5661,7 +5679,7 @@ if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary,
 
   // 前回の表示設定
   scope = pref.get('scope', 'direct'); areaSel = pref.get('area', ''); detail = pref.get('detail', false); tab = pref.get('tab', 'sales'); yb = pref.get('yoyBase', 'cust');
-  $('mShort').setAttribute('aria-pressed', !detail); $('mLong').setAttribute('aria-pressed', detail);
+  if (detail !== 'sum' && detail !== true) detail = false; modeBtns(); $('copySum').hidden = tab !== 'sales';
   $('ybCust').setAttribute('aria-pressed', yb === 'cust'); $('ybSales').setAttribute('aria-pressed', yb === 'sales');
   try { run(sampleRows(2026), sampleRows(2025)); } catch (e) { console.error(e); setStatus('サンプルの表示に失敗しました：' + e.message, true); }
   if (GAS) startDrive();
@@ -5712,7 +5730,7 @@ if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary,
       if (first) loadDrive();
     } catch (e) { console.error(e); setStatus('共有ドライブを読めませんでした：' + (e.message || e), true); }
   }
-  const APP_VERSION = 'f57ec84'; // 版（build.py が書き込む）
+  const APP_VERSION = '88f3922'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない

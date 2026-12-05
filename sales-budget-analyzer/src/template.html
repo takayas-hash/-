@@ -346,6 +346,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       <button type="button" id="scAll" aria-pressed="false">全店</button>
     </div>
     <div class="seg" role="group" aria-label="コメントの長さ">
+      <button type="button" id="mSum" aria-pressed="false">要約</button>
       <button type="button" id="mShort" aria-pressed="true">簡潔版</button>
       <button type="button" id="mLong" aria-pressed="false">詳細版</button>
     </div>
@@ -370,6 +371,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     <div class="row">
       <div><div class="label" id="period"></div><h2 id="areaTitle">直営店全体</h2></div>
       <div class="row" style="gap:8px">
+        <button type="button" class="btn ghost" id="copySum">要約を一括コピー</button>
         <button type="button" class="btn ghost" id="copyAll">全店コメントを一括コピー</button>
         <button type="button" class="btn ghost" id="repDirect">直営全店の訪問資料（PDF）</button>
         <button type="button" class="btn ghost" id="repFc">FC全店の訪問資料（PDF）</button>
@@ -2394,7 +2396,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     const mv = m && m.all ? m.all[4] : null, yv = y && y.all ? y.all[4] : null, d = mv != null && yv != null ? mv - yv : null;
     let t = `・客数前年比（土日祝17〜21時＝満卓率と同じ時間帯）：${pct(pc.yoy)}（${pc.c.toLocaleString('ja-JP')}人・前年同曜日${pc.p.toLocaleString('ja-JP')}人。月全体は${pct(st.custYoy)}）`;
     if (pc.yoy < 0.98 && d != null && d <= -0.02) t += `。満卓率も前年より${Math.abs(d * 100).toFixed(1)}pt低く、ピークの席が埋まりきっていない＝ピークの集客（予約・販促）が課題`;
-    else if (pc.yoy < 0.98 && mv != null && mv >= MT_GOAL) t += `。満卓率は${pct(mv)}と高く席は埋まっているのに客数が減っている＝回転（提供・会計・片付け）や案内待ちでの取りこぼしの可能性`;
+    else if (pc.yoy < 0.98 && mv != null && mv >= MT_GOAL) t += `。満卓率は${pct(mv)}と高く席は埋まっているのに客数が減っている＝回転（提供・会計・バッシング）や案内待ちでの取りこぼしの可能性`;
     else if (pc.yoy >= 1.02 && d != null && d >= 0.02) t += '。満卓率・客数とも前年を上回り、ピークは好調';
     return [{ t: t + '。', d: false }];
   }
@@ -2854,7 +2856,9 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     if ($('storeSelWrap').hidden || !$('repWrap').hidden) return;
     e.preventDefault(); stepStore(e.key === 'ArrowLeft' ? -1 : 1);
   });
-  function setMode(d) { detail = d; pref.set('detail', d); $('mShort').setAttribute('aria-pressed', !d); $('mLong').setAttribute('aria-pressed', d); render(); }
+  // コメントの長さ：'sum'＝要約、false＝簡潔版、true＝詳細版
+  const modeBtns = () => { $('mSum').setAttribute('aria-pressed', detail === 'sum'); $('mShort').setAttribute('aria-pressed', detail === false); $('mLong').setAttribute('aria-pressed', detail === true); };
+  function setMode(d) { detail = d; pref.set('detail', d); modeBtns(); render(); }
   const SC_BTN = { direct: 'scDirect', fc: 'scFc', all: 'scAll' }, SC_TXT = { direct: '直営のみ', fc: 'FCのみ', all: '全店' };
   /** データに合わせて営業部の選択肢と、直営／FC／全店ボタン（店舗数・押せるか）を整える */
   function syncControls(rows) {
@@ -2885,6 +2889,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     if (!GAS) store.put(STORE).catch(() => {});
   });
   $('areaSel').addEventListener('change', e => { areaSel = e.target.value; pref.set('area', areaSel); rerun(); });
+  $('mSum').addEventListener('click', () => setMode('sum'));
   $('mShort').addEventListener('click', () => setMode(false));
   const setYb = v => { yb = v; pref.set('yoyBase', v); $('ybCust').setAttribute('aria-pressed', v === 'cust'); $('ybSales').setAttribute('aria-pressed', v === 'sales'); if (R) render(); };
   $('ybCust').addEventListener('click', () => setYb('cust')); $('ybSales').addEventListener('click', () => setYb('sales'));
@@ -2909,7 +2914,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     const tabsEl = document.querySelector('.topbar'), stick = tabsEl.getBoundingClientRect().height;
     const sc = $('storeCard'), inStore = sc && !sc.hidden && sc.getBoundingClientRect().top < stick + 80;
     const scrolled = tabsEl.getBoundingClientRect().top <= 1 && window.scrollY > tabsEl.offsetTop + 10;
-    tab = tb; pref.set('tab', tb); render();
+    tab = tb; pref.set('tab', tb); render(); $('copySum').hidden = tb !== 'sales';
     const behavior = 'auto';
     if (inStore && !$('storeCard').hidden) $('storeCard').scrollIntoView({ behavior, block: 'start' });
     else if (scrolled) { const a = [...document.querySelectorAll('section.card')].find(e => !e.hidden && e.offsetParent !== null && e.offsetTop > tabsEl.offsetTop); if (a) a.scrollIntoView({ behavior, block: 'start' }); }
@@ -2921,6 +2926,14 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   $('tabGuest').addEventListener('click', () => setTab('guest'));
   $('tabCompany').addEventListener('click', () => setTab('company'));
   $('tabPerf').addEventListener('click', () => setTab('perf'));
+  // 要約を一括コピー：エリアと全店の要約（売上）。店ごとに空行で区切る。Googleチャットにそのまま貼れる形
+  $('copySum').addEventListener('click', e => {
+    if (!R) return;
+    const sumOf = L => (L || []).filter(l => l.m && l.t !== '［要約］').map(l => l.t).join('\n');
+    const parts = [sumOf(R.area.lines), ...R.stores.map(s => sumOf(s.lines))].filter(Boolean);
+    if (!parts.length) { setStatus('要約がありません（予算のある売上集計表で出ます）', true); return; }
+    copy(parts.join('\n\n'), e.currentTarget);
+  });
   $('copyAll').addEventListener('click', e => {
     const q = t => '"' + t.replace(/"/g, '""') + '"';
     const key = tab === 'cost' ? 'costLines' : tab === 'labor' ? 'laborLines' : tab === 'tenure' ? 'tenureLines' : tab === 'guest' ? 'guestLines' : 'lines';
@@ -2938,7 +2951,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 
   // 前回の表示設定
   scope = pref.get('scope', 'direct'); areaSel = pref.get('area', ''); detail = pref.get('detail', false); tab = pref.get('tab', 'sales'); yb = pref.get('yoyBase', 'cust');
-  $('mShort').setAttribute('aria-pressed', !detail); $('mLong').setAttribute('aria-pressed', detail);
+  if (detail !== 'sum' && detail !== true) detail = false; modeBtns(); $('copySum').hidden = tab !== 'sales';
   $('ybCust').setAttribute('aria-pressed', yb === 'cust'); $('ybSales').setAttribute('aria-pressed', yb === 'sales');
   try { run(sampleRows(2026), sampleRows(2025)); } catch (e) { console.error(e); setStatus('サンプルの表示に失敗しました：' + e.message, true); }
   if (GAS) startDrive();
