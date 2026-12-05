@@ -992,6 +992,8 @@ function custYoyLines(s, stores) {
   let w = null;
   s.grid.forEach((row, ti) => row.forEach((c, bi) => { if (c.custYoyDay == null || c.custDayDiff == null || c.same === false) return; const imp = c.custDayDiff * c.d; if (!w || imp < w.imp) w = { imp, ti, bi, c }; }));
   if (w && w.imp < 0) out.push(`　客数が前年から最も減っているのは「${DAYTYPES[w.ti]}×${BANDS[w.bi].name}」で、1日あたり前年比${pct(w.c.custYoyDay)}（1日${sppl(w.c.custDayDiff)}、月で約${sppl(w.imp)}）。`);
+  // 簡略版（店舗）：全体と、いちばん減っている曜日区分×時間帯だけ
+  out.simple = `・客数前年比：${pct(s.custYoy)}（${Math.round(s.cust).toLocaleString('ja-JP')}人・前年差${sppl(s.cust - s.pCust)}）。` + (w && w.imp < 0 ? `最も減っているのは「${DAYTYPES[w.ti]}×${BANDS[w.bi].name}」で、1日あたり前年比${pct(w.c.custYoyDay)}（1日${sppl(w.c.custDayDiff)}、月で約${sppl(w.imp)}）。` : '');
   if (stores && stores.length > 1) {
     const ws = stores.filter(x => x.custYoy != null).sort((x, y) => x.custYoy - y.custYoy);
     if (ws.length > 1) out.push(`　客数前年比の低い店：${ws.slice(0, 3).map(x => `${x.name}${pct(x.custYoy)}`).join('、')}／高い店：${ws.slice(-2).reverse().map(x => `${x.name}${pct(x.custYoy)}`).join('、')}。`);
@@ -2142,8 +2144,10 @@ function storeComment(s, ctx) {
   if (s.bUp && s.pUp && Math.abs(s.bUp - s.pUp) / s.pUp >= 0.12)
     L.push(`　※予算の想定客単価${yen(s.bUp)}は前年実績${yen(s.pUp)}と${syen(s.bUp - s.pUp)}乖離しており、客数予算・売上予算の前提確認が必要。`);
   const upMatters = s.upEff < 0 || main === 'up';
-  for (const t of unitPriceLines(s)) typeof t === 'object' ? L.push(t) : upMatters ? L.push(t) : L.d(t);
-  for (const x of discRateLines(s, false)) x.d ? L.d(x.t) : L.push(x.t);
+  // 値引：簡略版は値引率と利用件数の前年差・予算差だけの1行。誘客差・値引率の内訳（分類・種類）は詳細版
+  for (const t of unitPriceLines(s)) typeof t === 'object' ? L.d(t.t) : upMatters ? L.push(t) : L.d(t);
+  for (const x of discRateLines(s, false)) L.d(x.t);
+  { const ds = discSimple(s); if (ds) L.push({ t: ds, d: false, s: true }); }
 
   // 2) 曜日区分
   const types = s.byType.filter(t => t.days > 0 && t.budget > 0);
@@ -2172,7 +2176,10 @@ function storeComment(s, ctx) {
   }
 
   // 客数の前年比（曜日区分・時間帯は1日あたり）
-  for (const x of custYoyLines(s)) L.push(x);
+  // 簡略版は全体＋いちばん減っているところの1行。曜日区分・時間帯の内訳は詳細版
+  const cy = custYoyLines(s);
+  for (const x of cy) L.d(x);
+  if (cy.simple) L.push({ t: cy.simple, d: false, s: true });
   // 3) 時間帯：前年データがあれば前年比で見る（時間帯の予算は按分のため参考程度）
   const hasPY = s.hasPrev && s.byBand.some(b => b.pSales > 0);
   if (hasPY) {
@@ -2181,12 +2188,12 @@ function storeComment(s, ctx) {
     const t = b => `${b.name}(${b.label})${pct(b.yoy)}・${sman(b.pDiff)}`;
     let line = '・時間帯別（前年比）：' + (neg.length ? `${neg.slice(0, 2).map(t).join('、')}が前年割れ` : `全時間帯で前年超え（${pos.slice(0, 2).map(t).join('、')}）`);
     if (neg.length && pos.length) line += `。${pos[0].name}は${pct(pos[0].yoy)}と前年超え`;
-    L.push(line + '。');
+    L.d(line + '。'); // 客数前年比と同じ見方なので詳細版だけ
     // 曜日区分×時間帯で前年から最も落ちているところ（1日あたりの差×日数＝月への影響が最大）
     let w = null;
     s.grid.forEach((row, ti) => row.forEach((c, bi) => { if (c.yoyDay == null || c.dayDiff == null || c.same === false) return; const imp = c.dayDiff * c.d; if (!w || imp < w.imp) w = { imp, ti, bi, c }; }));
     if (w && w.imp < 0 && Math.abs(w.imp) >= Math.abs(Math.min(0, s.sales - s.pSales)) * 0.2)
-      L.push(`　前年から最も落ちているのは「${DAYTYPES[w.ti]}×${BANDS[w.bi].name}」で、1日あたり前年比${pct(w.c.yoyDay)}（1日${smanS(w.c.dayDiff)}）。`);
+      L.d(`　前年から最も落ちているのは「${DAYTYPES[w.ti]}×${BANDS[w.bi].name}」で、1日あたり前年比${pct(w.c.yoyDay)}（1日${smanS(w.c.dayDiff)}）。`);
   }
   const bands = hasPY ? [] : s.byBand.filter(b => b.budget > s.budget * 0.02);
   const bNeg = bands.filter(b => b.diff < 0).sort((a, b) => a.diff - b.diff);
@@ -2364,6 +2371,14 @@ function discRateLines(s, isArea) {
   out.push({ t: t + '。', d: !up });
   if (up && !s.discDetail) out.push({ t: '　※値引詳細（受取内訳）を入れると、どの値引が増えたか（クーポン・アプリなど）が出ます。', d: true });
   return out;
+}
+/** 値引の簡略版（店舗）：値引率と利用件数の、前年差・予算差だけ */
+function discSimple(s) {
+  if (!s.sales) return '';
+  const r = s.discRate, pr = s.hasPrev && s.pDiscRate != null ? s.pDiscRate : null, b = s.discBudget, d = s.discCmp, ps = [];
+  if (r != null && (pr != null || b != null)) ps.push(`値引率${pct2(r)}（${[pr != null ? `前年差${pt2(r - pr)}` : '', b != null ? `予算差${pt2(r - b)}` : ''].filter(Boolean).join('・')}）`);
+  if (d) ps.push(`利用${d.count.toLocaleString('ja-JP')}件（前年差${d.dCount >= 0 ? '+' : '▲'}${Math.abs(d.dCount).toLocaleString('ja-JP')}件）`);
+  return ps.length ? `・値引：${ps.join('、')}。` : '';
 }
 /** 値引の前年差（誘客の差と客単価への影響） */
 function discYoyLines(s) {
@@ -2648,6 +2663,7 @@ function companyLines(c, isFullMonth) {
   if (c.lossRate != null) L.push({ t: `・ロス：廃棄率${pct(c.lossRate)}。`, d: true });
   return L;
 }
-function commentText(lines, detail) { return lines.filter(l => detail || !l.d).map(l => l.t).join('\n'); }
+/** d:true は詳細版だけ、s:true は簡略版だけ */
+function commentText(lines, detail) { return lines.filter(l => detail ? !l.s : !l.d).map(l => l.t).join('\n'); }
 
 if (typeof module !== 'undefined') module.exports = { NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
