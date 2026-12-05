@@ -166,6 +166,9 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 /* コメントの表示（画面・訪問資料で共通） */
 .cm { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); font-size: .92rem; line-height: 1.7; }
 .cm-head { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px; background: var(--accent-soft); font-weight: 700; font-size: 1rem; }
+.cm-sum { margin: 0 0 8px; padding: 10px 14px; border: 2px solid var(--accent, #2a78d6); border-radius: 8px; background: #fff; }
+.cm-sum-h { font-size: .8rem; font-weight: 700; color: var(--accent, #2a78d6); margin-bottom: 4px; letter-spacing: .1em; }
+.cm-sum-l { padding: 2px 0; line-height: 1.6; } .cm-sum-l.top { font-weight: 700; }
 .cm-tag { flex: none; font-size: .78rem; font-weight: 700; border-radius: 4px; padding: 1px 8px; color: #fff; background: var(--accent); }
 .cm-tag.ng { background: var(--neg-ink); } .cm-tag.ok { background: var(--pos-ink); }
 .cm-sec { padding: 8px 14px 4px; font-family: var(--font-display); font-weight: 700; font-size: .86rem; color: var(--accent); border-top: 1px solid var(--line); background: color-mix(in oklab, var(--accent-soft) 45%, var(--panel)); letter-spacing: .04em; }
@@ -1135,6 +1138,58 @@ function salesActions(s, o) {
   acts.forEach((t, i) => push(t.startsWith('目標：') ? `・${t}` : `・対策${'①②③'[i]}：${t}`));
   return L;
 }
+/**
+ * 店舗の要約（簡潔版のいちばん上。6行まで）：①売上・着地 ②要因 ③課題 ④NPS か 値引 ⑤対策 ⑥目標。
+ * acts＝salesActions の結果（未達の店）。o は salesActions と同じ { D, ym, np, npAvg }。文字列の配列を返す
+ */
+function storeSummary(s, acts, o) {
+  if (!s || !s.budget) return [];
+  o = o || {};
+  const out = [], fc = s.fc, ok = s.diff >= 0, first = t => String(t || '').split('。')[0];
+  out.push(`【${s.name}】売上${man(s.sales)}・予算比${pct(s.rate)}（${sman(s.diff)}）${ok ? 'で達成' : ''}${s.yoy ? `、前年比${pct(s.yoy)}` : ''}。`
+    + (fc && fc.landing ? `着地見込み${man(fc.landing)}（月予算比${pct(fc.landRate)}・${sman(fc.landDiff)}）` : ''));
+  const M = o.D && o.D.months ? o.D.months[o.ym] : null, m = M && M.stores ? M.stores[s.code] : null;
+  if (ok) {
+    // 達成の店：満卓率に伸びしろ（土・日祝で85%未満）があれば1行だけ
+    const lo = m ? [['土', m.sat], ['日祝', m.sun]].filter(([, a]) => a && a[4] != null && a[4] < MT_GOAL).sort((x, y) => x[1][4] - y[1][4])[0] : null;
+    if (lo) out.push(`ただし${lo[0]}の満卓率${(lo[1][4] * 100).toFixed(1)}%（目標85%まで▲${((MT_GOAL - lo[1][4]) * 100).toFixed(1)}pt）、席はまだ空いている。`);
+    return out;
+  }
+  // ②要因：客数と単価のどちらが大きいか
+  if (s.custEff != null && s.upEff != null) {
+    const main = s.custEff < 0 && s.custEff <= s.upEff ? '客数' : s.upEff < 0 ? '客単価' : '客数';
+    out.push(`未達の主な要因は${main}：客数要因${sman(s.custEff)}、単価要因${sman(s.upEff)}${s.up ? `（客単価${yen(s.up)}${s.bUp ? `・予算${syen(s.up - s.bUp)}` : ''}）` : ''}。`);
+  }
+  // ③課題：一番の課題の最初の文＋（満卓率なら）いちばん低い時間、（客数なら）いちばん減ったところ
+  const T = (acts || []).map(x => x.t), head = T.find(t => /^【一番の課題】/.test(t));
+  if (head) {
+    let t = '課題：' + first(head.replace(/^【一番の課題】/, ''));
+    const hr = T.find(t => /^　時間帯別：/.test(t));
+    if (hr) { const hs = [...hr.matchAll(/(\d+時)([\d.]+)%/g)].map(x => [x[1], +x[2]]).sort((a, b) => a[1] - b[1]); if (hs.length && hs[0][1] < 85) t += `、特に${hs[0][0]}${hs[0][1].toFixed(1)}%`; }
+    const cw = T.find(t => /^　客数が最も減っているのは/.test(t));
+    if (cw) t += '。' + cw.trim().replace(/。$/, '');
+    out.push(t + '。');
+  }
+  // ④NPS（業態平均より低い・下がったQSCがあれば）、なければ値引
+  const weak = npsWeak(o.np, o.npAvg);
+  if (o.np && weak.length) out.push(`NPS${o.np.nps.toFixed(1)}${o.npAvg && o.npAvg.nps != null ? `（業態平均${o.npAvg.nps.toFixed(1)}）` : ''}、${weak.map(w => QSC_HEAD[w.k] || w.label).join('と')}が低い。`);
+  else { const ds = discSimple(s); if (ds) out.push(ds.replace(/^・/, '')); }
+  // ⑤⑥対策（2つまで）と目標
+  T.filter(t => /^・対策[①②]：/.test(t)).slice(0, 2).forEach(t => out.push(t.replace(/^・/, '').replace(/^(対策.)：([^：。]{1,24})：/, (_, a, l) => { const m = l.match(/^(.+)（(.+)）$/); return `${a}（${m ? m[2] + 'の' + m[1] : l}）：`; })));
+  const g = T.find(t => /^・目標：/.test(t)); if (g) out.push(g.replace(/^・/, ''));
+  return out;
+}
+/** エリアの要約：売上・着地、達成店数と未達の店、要因 */
+function areaSummary(a, stores, label) {
+  if (!a || !a.budget) return [];
+  const out = [], fc = a.fc, ng = stores.filter(x => x.budget && x.diff < 0).sort((x, y) => x.diff - y.diff);
+  out.push(`【${label}】売上${man(a.sales)}・予算比${pct(a.rate)}（${sman(a.diff)}）${a.yoy ? `、前年比${pct(a.yoy)}` : ''}。` + (fc && fc.landing ? `着地見込み${man(fc.landing)}（月予算比${pct(fc.landRate)}・${sman(fc.landDiff)}）` : ''));
+  out.push(`予算達成${stores.filter(x => x.budget && x.diff >= 0).length}店／${stores.filter(x => x.budget).length}店。` + (ng.length ? `未達：${ng.slice(0, 5).map(x => `${x.name}${sman(x.diff)}`).join('、')}${ng.length > 5 ? `ほか${ng.length - 5}店` : ''}。` : ''));
+  if (a.diff < 0 && a.custEff != null) out.push(`未達の主な要因は${a.custEff <= a.upEff ? '客数' : '客単価'}：客数要因${sman(a.custEff)}（客数予算比${pct(a.custRate)}）、単価要因${sman(a.upEff)}。`);
+  return out;
+}
+/** 要約を、簡潔版だけのコメント行にする（［要約］の行・本文・空行） */
+const summaryRows = L => L.length ? [{ t: '［要約］', d: false, s: true }, ...L.map(t => ({ t, d: false, s: true })), { t: '', d: false, s: true }] : [];
 /** 人の一番の課題と対策：標準比が予算標準比を超えている店だけ */
 function laborActions(s) {
   const x = s.std; if (!x || x.missing || x.budgetRate == null || !x.cutStd) return [];
@@ -3235,7 +3290,7 @@ function companyLines(c, isFullMonth) {
 /** d:true は詳細版だけ、s:true は簡略版だけ */
 function commentText(lines, detail) { return lines.filter(l => detail ? !l.s : !l.d).map(l => l.t).join('\n'); }
 
-if (typeof module !== 'undefined') module.exports = { NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
 
 </script>
 <script>
@@ -3751,7 +3806,12 @@ if (typeof module !== 'undefined') module.exports = { NPS_SHEETS, npsFromHist, n
     if (S && S.mantaku && !PLAN) { const D = S.mantaku.data; peakIdx = null; R.stores.forEach(st => { st.guestLines = st.guestLines.concat(mantakuLines(D, st.code, R.mtYm)).concat(peakLines(st, D)); }); R.area.guestLines = R.area.guestLines.concat(mantakuLines(D, null, R.mtYm, R.stores)); }
     // 売上の一番の課題と対策（下書き）：予算未達の店だけ。満卓率・平均滞在時間・NPSから
     if (!PLAN) R.stores.forEach(st => { const NP = S && S.nps ? S.nps.data : null, n = NP ? NP.stores[st.code] : null;
-      try { st.lines = st.lines.concat(salesActions(st, { D: S && S.mantaku ? S.mantaku.data : null, ym: R.mtYm, np: n, npAvg: n ? NP.brands[n.brand] : null })); } catch (e) { console.warn('対策の下書きに失敗', st.name, e); } });
+      const o = { D: S && S.mantaku ? S.mantaku.data : null, ym: R.mtYm, np: n, npAvg: n ? NP.brands[n.brand] : null };
+      let acts = [];
+      try { acts = salesActions(st, o); st.lines = st.lines.concat(acts); } catch (e) { console.warn('対策の下書きに失敗', st.name, e); }
+      // 要約（簡潔版のいちばん上）
+      try { st.lines = summaryRows(storeSummary(st, acts, o)).concat(st.lines); } catch (e) { console.warn('要約に失敗', st.name, e); } });
+    if (!PLAN) try { R.area.lines = summaryRows(areaSummary(R.area, R.stores, R.scopeLabel)).concat(R.area.lines); } catch (e) { console.warn('エリアの要約に失敗', e); }
     if (S && S.nps && !PLAN) { const NP = S.nps.data, ns = R.stores.map(st => ({ st, n: NP.stores[st.code] })).filter(o => o.n); if (ns.length) { const b = NP.brands[ns[0].n.brand]; ns.sort((x, y) => x.n.nps - y.n.nps);
       R.area.guestLines.unshift({ t: `・NPS（${NP.period.replace(/（.）/g, '')}・${ns.length}店）：${ns.map(o => `${o.st.name}${o.n.nps.toFixed(1)}`).join('、')}${b ? `（業態平均${b.nps.toFixed(1)}）` : ''}。`, d: false }); } }
     if (PLAN) planComments();
@@ -4057,6 +4117,10 @@ if (typeof module !== 'undefined') module.exports = { NPS_SHEETS, npsFromHist, n
     const ce = editable ? ' contenteditable="true"' : '';
     const mark = t => esc(t).replace(/(▲[\d.,]+(?:万円|円|pt|%|h|人|件|日)?)/g, '<b class="neg">$1</b>').replace(/(\+(?!0(?:\.0)?(?:万円|円))[\d.,]+(?:万円|円))/g, '<b class="pos">$1</b>');
     const items = []; let head = null; const headSubs = [];
+    // 要約（［要約］の行から空行まで）：枠で囲んで、いちばん上に出す
+    let sumHtml = '';
+    const sm = text.match(/^［要約］\n([\s\S]*?)(?:\n\s*\n|$)/);
+    if (sm) { const ls = sm[1].split('\n').filter(l => l.trim()); sumHtml = `<div class="cm-sum"><div class="cm-sum-h">要約</div>${ls.map((l, i) => `<div class="cm-sum-l${i ? '' : ' top'}"${ce}>${mark(l)}</div>`).join('')}</div>`; text = text.slice(sm[0].length); }
     text.split('\n').filter(l => l.trim()).forEach(l => {
       const h = l.match(/^【([^】]+)】(.*)$/);
       if (h) { if (!head) head = { tag: h[1], body: h[2] }; else items.push({ lbl: h[1], body: h[2], subs: [] }); return; }
@@ -4082,7 +4146,7 @@ if (typeof module !== 'undefined') module.exports = { NPS_SHEETS, npsFromHist, n
       const solo = !x.lbl || x.lbl === sname;
       html += `<div class="cm-item${solo ? ' solo' : ''}">${solo ? '' : `<div class="cm-lbl">${esc(x.lbl)}</div>`}<div class="cm-txt"><div${ce}>${body(x)}</div>${x.subs.map(t => `<div class="cm-sub${/^※/.test(t) ? ' note2' : ''}"${ce}>${splitOut(t, '。', true).map(mark).join('<br>')}</div>`).join('')}</div></div>`;
     }); });
-    return `<div class="cm">${html}</div>`;
+    return `<div class="cm">${sumHtml}${html}</div>`;
   }
   /* 訪問資料のグラフ（印刷用。文字を大きく、色は売上=青・未達=赤・比較=グレー） */
   const RPC = { pos: '#2a78d6', neg: '#d03b3b', cmp: '#b9b8b1', avg: '#eda100', ink: '#1d1f24', mut: '#5d6068', line: '#dddcd6' };
@@ -5648,7 +5712,7 @@ if (typeof module !== 'undefined') module.exports = { NPS_SHEETS, npsFromHist, n
       if (first) loadDrive();
     } catch (e) { console.error(e); setStatus('共有ドライブを読めませんでした：' + (e.message || e), true); }
   }
-  const APP_VERSION = '7ea652b'; // 版（build.py が書き込む）
+  const APP_VERSION = 'f57ec84'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない

@@ -164,6 +164,9 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 /* コメントの表示（画面・訪問資料で共通） */
 .cm { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); font-size: .92rem; line-height: 1.7; }
 .cm-head { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px; background: var(--accent-soft); font-weight: 700; font-size: 1rem; }
+.cm-sum { margin: 0 0 8px; padding: 10px 14px; border: 2px solid var(--accent, #2a78d6); border-radius: 8px; background: #fff; }
+.cm-sum-h { font-size: .8rem; font-weight: 700; color: var(--accent, #2a78d6); margin-bottom: 4px; letter-spacing: .1em; }
+.cm-sum-l { padding: 2px 0; line-height: 1.6; } .cm-sum-l.top { font-weight: 700; }
 .cm-tag { flex: none; font-size: .78rem; font-weight: 700; border-radius: 4px; padding: 1px 8px; color: #fff; background: var(--accent); }
 .cm-tag.ng { background: var(--neg-ink); } .cm-tag.ok { background: var(--pos-ink); }
 .cm-sec { padding: 8px 14px 4px; font-family: var(--font-display); font-weight: 700; font-size: .86rem; color: var(--accent); border-top: 1px solid var(--line); background: color-mix(in oklab, var(--accent-soft) 45%, var(--panel)); letter-spacing: .04em; }
@@ -1080,7 +1083,12 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     if (S && S.mantaku && !PLAN) { const D = S.mantaku.data; peakIdx = null; R.stores.forEach(st => { st.guestLines = st.guestLines.concat(mantakuLines(D, st.code, R.mtYm)).concat(peakLines(st, D)); }); R.area.guestLines = R.area.guestLines.concat(mantakuLines(D, null, R.mtYm, R.stores)); }
     // 売上の一番の課題と対策（下書き）：予算未達の店だけ。満卓率・平均滞在時間・NPSから
     if (!PLAN) R.stores.forEach(st => { const NP = S && S.nps ? S.nps.data : null, n = NP ? NP.stores[st.code] : null;
-      try { st.lines = st.lines.concat(salesActions(st, { D: S && S.mantaku ? S.mantaku.data : null, ym: R.mtYm, np: n, npAvg: n ? NP.brands[n.brand] : null })); } catch (e) { console.warn('対策の下書きに失敗', st.name, e); } });
+      const o = { D: S && S.mantaku ? S.mantaku.data : null, ym: R.mtYm, np: n, npAvg: n ? NP.brands[n.brand] : null };
+      let acts = [];
+      try { acts = salesActions(st, o); st.lines = st.lines.concat(acts); } catch (e) { console.warn('対策の下書きに失敗', st.name, e); }
+      // 要約（簡潔版のいちばん上）
+      try { st.lines = summaryRows(storeSummary(st, acts, o)).concat(st.lines); } catch (e) { console.warn('要約に失敗', st.name, e); } });
+    if (!PLAN) try { R.area.lines = summaryRows(areaSummary(R.area, R.stores, R.scopeLabel)).concat(R.area.lines); } catch (e) { console.warn('エリアの要約に失敗', e); }
     if (S && S.nps && !PLAN) { const NP = S.nps.data, ns = R.stores.map(st => ({ st, n: NP.stores[st.code] })).filter(o => o.n); if (ns.length) { const b = NP.brands[ns[0].n.brand]; ns.sort((x, y) => x.n.nps - y.n.nps);
       R.area.guestLines.unshift({ t: `・NPS（${NP.period.replace(/（.）/g, '')}・${ns.length}店）：${ns.map(o => `${o.st.name}${o.n.nps.toFixed(1)}`).join('、')}${b ? `（業態平均${b.nps.toFixed(1)}）` : ''}。`, d: false }); } }
     if (PLAN) planComments();
@@ -1386,6 +1394,10 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     const ce = editable ? ' contenteditable="true"' : '';
     const mark = t => esc(t).replace(/(▲[\d.,]+(?:万円|円|pt|%|h|人|件|日)?)/g, '<b class="neg">$1</b>').replace(/(\+(?!0(?:\.0)?(?:万円|円))[\d.,]+(?:万円|円))/g, '<b class="pos">$1</b>');
     const items = []; let head = null; const headSubs = [];
+    // 要約（［要約］の行から空行まで）：枠で囲んで、いちばん上に出す
+    let sumHtml = '';
+    const sm = text.match(/^［要約］\n([\s\S]*?)(?:\n\s*\n|$)/);
+    if (sm) { const ls = sm[1].split('\n').filter(l => l.trim()); sumHtml = `<div class="cm-sum"><div class="cm-sum-h">要約</div>${ls.map((l, i) => `<div class="cm-sum-l${i ? '' : ' top'}"${ce}>${mark(l)}</div>`).join('')}</div>`; text = text.slice(sm[0].length); }
     text.split('\n').filter(l => l.trim()).forEach(l => {
       const h = l.match(/^【([^】]+)】(.*)$/);
       if (h) { if (!head) head = { tag: h[1], body: h[2] }; else items.push({ lbl: h[1], body: h[2], subs: [] }); return; }
@@ -1411,7 +1423,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       const solo = !x.lbl || x.lbl === sname;
       html += `<div class="cm-item${solo ? ' solo' : ''}">${solo ? '' : `<div class="cm-lbl">${esc(x.lbl)}</div>`}<div class="cm-txt"><div${ce}>${body(x)}</div>${x.subs.map(t => `<div class="cm-sub${/^※/.test(t) ? ' note2' : ''}"${ce}>${splitOut(t, '。', true).map(mark).join('<br>')}</div>`).join('')}</div></div>`;
     }); });
-    return `<div class="cm">${html}</div>`;
+    return `<div class="cm">${sumHtml}${html}</div>`;
   }
   /* 訪問資料のグラフ（印刷用。文字を大きく、色は売上=青・未達=赤・比較=グレー） */
   const RPC = { pos: '#2a78d6', neg: '#d03b3b', cmp: '#b9b8b1', avg: '#eda100', ink: '#1d1f24', mut: '#5d6068', line: '#dddcd6' };

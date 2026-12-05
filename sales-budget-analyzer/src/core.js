@@ -566,6 +566,58 @@ function salesActions(s, o) {
   acts.forEach((t, i) => push(t.startsWith('目標：') ? `・${t}` : `・対策${'①②③'[i]}：${t}`));
   return L;
 }
+/**
+ * 店舗の要約（簡潔版のいちばん上。6行まで）：①売上・着地 ②要因 ③課題 ④NPS か 値引 ⑤対策 ⑥目標。
+ * acts＝salesActions の結果（未達の店）。o は salesActions と同じ { D, ym, np, npAvg }。文字列の配列を返す
+ */
+function storeSummary(s, acts, o) {
+  if (!s || !s.budget) return [];
+  o = o || {};
+  const out = [], fc = s.fc, ok = s.diff >= 0, first = t => String(t || '').split('。')[0];
+  out.push(`【${s.name}】売上${man(s.sales)}・予算比${pct(s.rate)}（${sman(s.diff)}）${ok ? 'で達成' : ''}${s.yoy ? `、前年比${pct(s.yoy)}` : ''}。`
+    + (fc && fc.landing ? `着地見込み${man(fc.landing)}（月予算比${pct(fc.landRate)}・${sman(fc.landDiff)}）` : ''));
+  const M = o.D && o.D.months ? o.D.months[o.ym] : null, m = M && M.stores ? M.stores[s.code] : null;
+  if (ok) {
+    // 達成の店：満卓率に伸びしろ（土・日祝で85%未満）があれば1行だけ
+    const lo = m ? [['土', m.sat], ['日祝', m.sun]].filter(([, a]) => a && a[4] != null && a[4] < MT_GOAL).sort((x, y) => x[1][4] - y[1][4])[0] : null;
+    if (lo) out.push(`ただし${lo[0]}の満卓率${(lo[1][4] * 100).toFixed(1)}%（目標85%まで▲${((MT_GOAL - lo[1][4]) * 100).toFixed(1)}pt）、席はまだ空いている。`);
+    return out;
+  }
+  // ②要因：客数と単価のどちらが大きいか
+  if (s.custEff != null && s.upEff != null) {
+    const main = s.custEff < 0 && s.custEff <= s.upEff ? '客数' : s.upEff < 0 ? '客単価' : '客数';
+    out.push(`未達の主な要因は${main}：客数要因${sman(s.custEff)}、単価要因${sman(s.upEff)}${s.up ? `（客単価${yen(s.up)}${s.bUp ? `・予算${syen(s.up - s.bUp)}` : ''}）` : ''}。`);
+  }
+  // ③課題：一番の課題の最初の文＋（満卓率なら）いちばん低い時間、（客数なら）いちばん減ったところ
+  const T = (acts || []).map(x => x.t), head = T.find(t => /^【一番の課題】/.test(t));
+  if (head) {
+    let t = '課題：' + first(head.replace(/^【一番の課題】/, ''));
+    const hr = T.find(t => /^　時間帯別：/.test(t));
+    if (hr) { const hs = [...hr.matchAll(/(\d+時)([\d.]+)%/g)].map(x => [x[1], +x[2]]).sort((a, b) => a[1] - b[1]); if (hs.length && hs[0][1] < 85) t += `、特に${hs[0][0]}${hs[0][1].toFixed(1)}%`; }
+    const cw = T.find(t => /^　客数が最も減っているのは/.test(t));
+    if (cw) t += '。' + cw.trim().replace(/。$/, '');
+    out.push(t + '。');
+  }
+  // ④NPS（業態平均より低い・下がったQSCがあれば）、なければ値引
+  const weak = npsWeak(o.np, o.npAvg);
+  if (o.np && weak.length) out.push(`NPS${o.np.nps.toFixed(1)}${o.npAvg && o.npAvg.nps != null ? `（業態平均${o.npAvg.nps.toFixed(1)}）` : ''}、${weak.map(w => QSC_HEAD[w.k] || w.label).join('と')}が低い。`);
+  else { const ds = discSimple(s); if (ds) out.push(ds.replace(/^・/, '')); }
+  // ⑤⑥対策（2つまで）と目標
+  T.filter(t => /^・対策[①②]：/.test(t)).slice(0, 2).forEach(t => out.push(t.replace(/^・/, '').replace(/^(対策.)：([^：。]{1,24})：/, (_, a, l) => { const m = l.match(/^(.+)（(.+)）$/); return `${a}（${m ? m[2] + 'の' + m[1] : l}）：`; })));
+  const g = T.find(t => /^・目標：/.test(t)); if (g) out.push(g.replace(/^・/, ''));
+  return out;
+}
+/** エリアの要約：売上・着地、達成店数と未達の店、要因 */
+function areaSummary(a, stores, label) {
+  if (!a || !a.budget) return [];
+  const out = [], fc = a.fc, ng = stores.filter(x => x.budget && x.diff < 0).sort((x, y) => x.diff - y.diff);
+  out.push(`【${label}】売上${man(a.sales)}・予算比${pct(a.rate)}（${sman(a.diff)}）${a.yoy ? `、前年比${pct(a.yoy)}` : ''}。` + (fc && fc.landing ? `着地見込み${man(fc.landing)}（月予算比${pct(fc.landRate)}・${sman(fc.landDiff)}）` : ''));
+  out.push(`予算達成${stores.filter(x => x.budget && x.diff >= 0).length}店／${stores.filter(x => x.budget).length}店。` + (ng.length ? `未達：${ng.slice(0, 5).map(x => `${x.name}${sman(x.diff)}`).join('、')}${ng.length > 5 ? `ほか${ng.length - 5}店` : ''}。` : ''));
+  if (a.diff < 0 && a.custEff != null) out.push(`未達の主な要因は${a.custEff <= a.upEff ? '客数' : '客単価'}：客数要因${sman(a.custEff)}（客数予算比${pct(a.custRate)}）、単価要因${sman(a.upEff)}。`);
+  return out;
+}
+/** 要約を、簡潔版だけのコメント行にする（［要約］の行・本文・空行） */
+const summaryRows = L => L.length ? [{ t: '［要約］', d: false, s: true }, ...L.map(t => ({ t, d: false, s: true })), { t: '', d: false, s: true }] : [];
 /** 人の一番の課題と対策：標準比が予算標準比を超えている店だけ */
 function laborActions(s) {
   const x = s.std; if (!x || x.missing || x.budgetRate == null || !x.cutStd) return [];
@@ -2666,4 +2718,4 @@ function companyLines(c, isFullMonth) {
 /** d:true は詳細版だけ、s:true は簡略版だけ */
 function commentText(lines, detail) { return lines.filter(l => detail ? !l.s : !l.d).map(l => l.t).join('\n'); }
 
-if (typeof module !== 'undefined') module.exports = { NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
