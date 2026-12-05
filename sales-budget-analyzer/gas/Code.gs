@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = '2b359b6';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '58f76cd';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -394,15 +394,40 @@ function moveOldPrefix_(common, prefix, keepIds) {
 function copyLatestNps() {
   const list = npsMonthFiles_(1);
   if (!list.length) { Logger.log('NPSのフォルダに月次サマリが見つかりません'); return; }
-  copyToCommon_(list[0].file, NPS_PREFIX, 'nps_copied', 'NPS（' + list[0].folder + '）');
+  copyToCommon_(list[0].file, NPS_PREFIX, 'nps_copied', 'NPS（' + list[0].folder + '）', slimNps_);
+}
+/**
+ * NPSの月次サマリは全業態のシートがあって重い（15MBほど）。「共通」には焼肉のシートだけのスプレッドシートにして置く
+ * （値だけにして、ほかのシートは消す）。読むシートを変えるときはスクリプト プロパティ NPS_SHEET。
+ * スプレッドシートの権限がない・変換に失敗したときは、そのままコピーする（アプリ側でも焼肉のシートだけ読む）
+ */
+function slimNps_(src, name, common) {
+  const sheet = PropertiesService.getScriptProperties().getProperty('NPS_SHEET') || '焼肉';
+  const res = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + src.getId() + '/copy?supportsAllDrives=true&fields=id', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    payload: JSON.stringify({ name: name.replace(/\.xls[xm]?$/i, ''), mimeType: MimeType.GOOGLE_SHEETS, parents: [common.getId()] }) });
+  if (res.getResponseCode() !== 200) throw new Error('スプレッドシートに変換できませんでした（' + res.getResponseCode() + '）');
+  const id = JSON.parse(res.getContentText()).id;
+  try {
+    const ss = SpreadsheetApp.openById(id), keep = ss.getSheetByName(sheet);
+    if (!keep) throw new Error('「' + sheet + '」のシートがありません');
+    const rg = keep.getDataRange(); rg.copyTo(rg, { contentsOnly: true });
+    ss.getSheets().forEach(sh => { if (sh.getSheetId() !== keep.getSheetId()) ss.deleteSheet(sh); });
+    SpreadsheetApp.flush();
+    return DriveApp.getFileById(id);
+  } catch (e) { DriveApp.getFileById(id).setTrashed(true); throw e; }
 }
 /** src を「共通」へ prefix＋元の名前でコピー。同じもの（ID・更新日時が同じ）がコピー済みなら何もしない。前のコピーは「共通/過去」へ */
-function copyToCommon_(src, prefix, propKey, label) {
+function copyToCommon_(src, prefix, propKey, label, slim) {
   const key = src.getId() + '@' + src.getLastUpdated().getTime();
   const props = PropertiesService.getScriptProperties(), common = commonFolder_();
   const name = prefix + src.getName();
-  if (props.getProperty(propKey) === key && common.getFilesByName(name).hasNext()) { Logger.log(label + 'は最新です'); return false; }
-  const copy = src.makeCopy(name, common);
+  const exists = common.getFilesByName(name).hasNext() || common.getFilesByName(name.replace(/\.xls[xm]?$/i, '')).hasNext();
+  if (props.getProperty(propKey) === key && exists) { Logger.log(label + 'は最新です'); return false; }
+  let copy = null;
+  if (slim) try { copy = slim(src, name, common); Logger.log(label + '：焼肉のシートだけにしました'); } catch (e) { Logger.log(label + '：軽くできなかったのでそのままコピーします（' + e.message + '）'); }
+  if (!copy) copy = src.makeCopy(name, common);
   const moved = moveOldPrefix_(common, prefix, [copy.getId()]);
   props.setProperty(propKey, key);
   Logger.log(label + 'をコピーしました：' + src.getName() + ' → 共通/' + name + (moved ? '（前の ' + moved + '件を 共通/過去 へ）' : ''));
@@ -444,7 +469,7 @@ function autoCopy_() {
 function backfillNps() {
   const n = 6, list = npsMonthFiles_(n), common = commonFolder_();
   moveOldNps_(common, []);
-  list.forEach(x => { x.file.makeCopy(NPS_PREFIX + x.file.getName(), common); Logger.log('コピー：' + x.folder + ' の ' + x.file.getName()); });
+  list.forEach(x => { const name = NPS_PREFIX + x.file.getName(); try { slimNps_(x.file, name, common); } catch (e) { x.file.makeCopy(name, common); } Logger.log('コピー：' + x.folder + ' の ' + x.file.getName()); });
   PropertiesService.getScriptProperties().deleteProperty('nps_copied');
   Logger.log(list.length + 'か月分を「共通」へコピーしました。ウェブアプリを「すべてのエリア」で1回開いてから、copyLatestNps を実行してください。');
 }
@@ -539,3 +564,9 @@ function uninstallMonthlyArchive() {
   Logger.log('自動整理を止めました（' + ts.length + '件）。');
 }
 function monthlyArchive_() { archiveOldFiles(false); }
+
+/** 今「共通」にあるNPSを、焼肉のシートだけのものに作り直す（1回だけ手で実行。次の月からは自動コピーで軽くなる） */
+function slimNpsNow() {
+  PropertiesService.getScriptProperties().deleteProperty('nps_copied');
+  copyLatestNps();
+}

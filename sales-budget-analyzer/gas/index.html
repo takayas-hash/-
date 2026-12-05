@@ -748,12 +748,15 @@ function npsHeader(aoa) {
   for (let i = 0; i < Math.min(aoa.length, 12); i++) { const r = (aoa[i] || []).map(x => String(x == null ? '' : x).trim()); if (r.includes('code') && r.includes('NPS') && r.includes('推奨') && r.includes('批判')) return i; }
   return -1;
 }
-function isNpsBook(XLSX, wb) { return wb.SheetNames.some(n => npsHeader(XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: null, sheetRows: 12 })) >= 0); }
+/** NPSの月次サマリで読むシート（ほかの業態のシートは読まない） */
+const NPS_SHEETS = ['焼肉'];
+function isNpsBook(XLSX, wb) { return wb.SheetNames.some(n => wb.Sheets[n] && npsHeader(XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: null, sheetRows: 12 })) >= 0); }
 function extractNps(XLSX, wb) {
   const out = { period: '', stores: {}, brands: {} };
   const pctv = v => typeof v === 'number' ? (Math.abs(v) <= 1.0001 ? v * 100 : v) : null; // 0.43 と 43 のどちらの書き方でも点に
   const numv = v => typeof v === 'number' ? v : null;
   wb.SheetNames.forEach(sn => {
+    if (!wb.Sheets[sn]) return;
     const aoa = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: null });
     const hr = npsHeader(aoa); if (hr < 0) return;
     const H = aoa[hr].map(x => String(x == null ? '' : x).trim()), G = (aoa[hr - 1] || []).map(x => x == null ? '' : String(x).trim());
@@ -813,12 +816,42 @@ function npsYm(period, refK) {
   if (y * 12 + mo - 1 > refK) y--; // NPSが売上集計表より先の月になることはないので、それより後なら前の年
   return `${y}-${String(mo).padStart(2, '0')}`;
 }
-/** NPSの履歴に残す分（対象の店だけ。1店あたり数十バイト）：NPS・回答数・推奨・批判・QSC5つ、と業態平均 */
+/**
+ * NPSの履歴に残す分（対象の店だけ）：NPS・回答数・推奨・批判・QSC4つ、と業態平均。
+ * v3 からは画面に出す中身（時間帯別・QSCの内訳・順位）も x に残す（1店あたり1〜2KB）。過去の月を選んだときに同じ画面を出すため
+ */
 function npsSnapshot(data, codes, ym) {
   if (!data || !ym) return null;
-  const recs = Object.values(data.stores).filter(x => !codes || codes.has(x.code)).map(x => ({ c: x.code, b: x.brand, nps: x.nps, n: x.n, pro: x.pro, crit: x.crit, q: Object.fromEntries(x.qsc.filter(q => q.v != null).map(q => [q.k, q.v])), v: 2 }));
-  const brands = {}; recs.forEach(r => { const a = data.brands[r.b]; if (a && !brands[r.b]) brands[r.b] = { nps: a.nps, q: Object.fromEntries(a.qsc.filter(q => q.v != null).map(q => [q.k, q.v])) }; });
-  return recs.length ? { ym, recs, brands, at: Date.now() } : null;
+  const recs = Object.values(data.stores).filter(x => !codes || codes.has(x.code)).map(x => ({ c: x.code, b: x.brand, nps: x.nps, n: x.n, pro: x.pro, crit: x.crit, q: Object.fromEntries(x.qsc.filter(q => q.v != null).map(q => [q.k, q.v])), v: 3, x }));
+  const brands = {}; recs.forEach(r => { const a = data.brands[r.b]; if (a && !brands[r.b]) brands[r.b] = { nps: a.nps, q: Object.fromEntries(a.qsc.filter(q => q.v != null).map(q => [q.k, q.v])), x: a }; });
+  return recs.length ? { ym, period: data.period || '', recs, brands, at: Date.now() } : null;
+}
+/** 履歴（エリアごと）から、その月のNPSを画面で使う形に戻す。古い履歴（v2）は QSC の内訳・時間帯別なし */
+function npsFromHist(H, ym) {
+  const snaps = Object.values((H || {}).nps || {}).filter(x => x && x.ym === ym); if (!snaps.length) return null;
+  const qscOf = q => NPS_QSC.map(([k, label, mean]) => ({ k, label, mean, v: q && q[k] != null ? q[k] : null, d: null, items: [] }));
+  const out = { period: '', ym, stores: {}, brands: {}, fromHist: true };
+  snaps.forEach(sn => {
+    if (!out.period && sn.period) out.period = sn.period;
+    sn.recs.forEach(r => { if (out.stores[r.c]) return; out.stores[r.c] = r.x ? { ...r.x } : { code: r.c, name: '', brand: r.b, am: '', nps: r.nps, n: r.n, pro: r.pro, crit: r.crit, neu: null, bands: null, bandsDiff: null, qsc: qscOf(r.q), grade: null, rank: null, rankN: 0, areaRank: null }; });
+    Object.entries(sn.brands || {}).forEach(([b, a]) => { if (!out.brands[b]) out.brands[b] = a.x ? { ...a.x } : { nps: a.nps, n: null, bands: null, qsc: qscOf(a.q) }; });
+  });
+  if (!out.period) { const [y, m] = ym.split('-').map(Number); out.period = `${m}/1～${m}/${new Date(y, m, 0).getDate()}`; }
+  return out;
+}
+/**
+ * 分析する月（k＝年*12+月-1）に使うNPS：その月のNPSがあればそれ、なければその月より前でいちばん新しい月（月の途中なら先月分）。
+ * 読み込んだファイル（nps）と、履歴（H）の両方から探す。その月より後のNPSは使わない
+ */
+function npsPick(nps, H, k, refK) {
+  const ymK = `${Math.floor(k / 12)}-${String(k % 12 + 1).padStart(2, '0')}`;
+  if (nps && nps.data && !nps.data.ym && refK != null) nps.data.ym = npsYm(nps.data.period, refK);
+  const fy = nps && nps.data ? nps.data.ym : null;
+  const hy = [...new Set(Object.values((H || {}).nps || {}).map(x => x && x.ym).filter(Boolean))];
+  const best = [...hy, ...(fy ? [fy] : [])].filter(y => y <= ymK).sort().pop();
+  if (!best) return null;
+  if (best === fy) return nps;
+  const d = npsFromHist(H, best); return d ? { name: `NPSの履歴（${+best.slice(5)}月）`, data: d, hist: true } : null;
 }
 /**
  * NPS・QSCsのコメント：QSCsの4つを業態平均と比べ、差の大きい順に内訳の項目まで掘り下げる。先月より下がったものも
@@ -847,9 +880,9 @@ function qscLines(np, avg) {
 }
 
 /** 店のNPSの推移（古い順。最大 n か月）：[{ym, nps, n, q, avg, avgQ}] */
-function npsSeries(H, code, n) {
+function npsSeries(H, code, n, maxYm) {
   const byYm = {};
-  Object.values((H || {}).nps || {}).forEach(x => { const r = x.recs.find(y => y.c === code); if (r) byYm[x.ym] = { ym: x.ym, nps: r.nps, n: r.n, q: r.q, avg: x.brands[r.b] ? x.brands[r.b].nps : null, avgQ: x.brands[r.b] ? x.brands[r.b].q : null }; });
+  Object.values((H || {}).nps || {}).forEach(x => { if (maxYm && x.ym > maxYm) return; const r = x.recs.find(y => y.c === code); if (r) byYm[x.ym] = { ym: x.ym, nps: r.nps, n: r.n, q: r.q, avg: x.brands[r.b] ? x.brands[r.b].nps : null, avgQ: x.brands[r.b] ? x.brands[r.b].q : null }; });
   return Object.values(byYm).sort((a, b) => a.ym < b.ym ? -1 : 1).slice(-(n || 6));
 }
 
@@ -3186,7 +3219,7 @@ function companyLines(c, isFullMonth) {
 }
 function commentText(lines, detail) { return lines.filter(l => detail || !l.d).map(l => l.t).join('\n'); }
 
-if (typeof module !== 'undefined') module.exports = { salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
 
 </script>
 <script>
@@ -3277,6 +3310,10 @@ if (typeof module !== 'undefined') module.exports = { salesActions, laborActions
       let text;
       try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { text = new TextDecoder('shift_jis').decode(buf); }
       wb = XLSX.read(text.replace(/^﻿/, ''), { type: 'string', cellDates: true, dense: true, raw: false });
+    } else if (/^NPS_|月次サマリ/.test(f.name)) {
+      // NPSの月次サマリ：ほかの業態のシートもあって重いので、焼肉のシートだけ読む（なければ全部）
+      wb = XLSX.read(buf, { type: 'array', cellDates: true, dense: true, sheets: NPS_SHEETS });
+      if (!isNpsBook(XLSX, wb)) wb = XLSX.read(buf, { type: 'array', cellDates: true, dense: true });
     } else {
       // 管理用の大きい .xlsm は必要シートだけ読む
       wb = XLSX.read(buf, { type: 'array', cellDates: true, dense: true, sheets: [SHEET_CUR, SHEET_PREV] });
@@ -3370,7 +3407,9 @@ if (typeof module !== 'undefined') module.exports = { salesActions, laborActions
   let STORE = null; // 保存データ {months:{月:{cur, prev, menu…}}, wage, stdBook, stdLane, active}
   const kYM = k => `${Math.floor(k / 12)}年${k % 12 + 1}月`;
   /** 表示する月のデータ（時給・標準比マスタは全部の月で共通） */
-  const viewOf = (ST, k) => ({ ...ST.months[k], nps: ST.nps, mantaku: ST.mantaku, master: ST.master, pl: ST.pl, wage: ST.wage, stdBook: ST.stdBook, stdLane: ST.stdLane, savedAt: ST.savedAt, v: ST.v, k });
+  // NPSは分析する月のもの（なければその前の月）。読み込んだファイルと履歴から選ぶ
+  const refKOf = ST => { const ks = Object.keys(ST.months || {}).map(Number).filter(k => ST.months[k].cur); return ks.length ? Math.max(...ks) : null; };
+  const viewOf = (ST, k) => ({ ...ST.months[k], nps: npsPick(ST.nps, HIST, k, refKOf(ST)), npsLatest: ST.nps, mantaku: ST.mantaku, master: ST.master, pl: ST.pl, wage: ST.wage, stdBook: ST.stdBook, stdLane: ST.stdLane, savedAt: ST.savedAt, v: ST.v, k });
   /** 以前の形式（1か月分だけ）の保存データを月ごとの形に直す */
   function toStore(v) {
     if (!v) return null;
@@ -3636,7 +3675,6 @@ if (typeof module !== 'undefined') module.exports = { salesActions, laborActions
         npsGot.forEach(x => { x.data.ym = npsYm(x.data.period, refK); });
         npsGot.sort((a, b) => (a.data.ym || '') < (b.data.ym || '') ? 1 : -1);
         if (!ST.nps || (npsGot[0].data.ym || '') >= (ST.nps.data.ym || '')) ST.nps = npsGot[0];
-        N.nps = ST.nps;
         const byArea = {}; gotRaw.filter(g => (g.raw || g.cur) && g.area).forEach(g => { (byArea[g.area] = byArea[g.area] || new Set()); (g.raw || g.cur).forEach(r => byArea[g.area].add(r.code)); });
         const areasN = Object.keys(byArea);
         npsGot.forEach(n => {
@@ -3646,6 +3684,7 @@ if (typeof module !== 'undefined') module.exports = { salesActions, laborActions
         if (npsGot.length > 1) notes.push(`NPS${npsGot.length}か月分を履歴に積み上げました`);
       }
       if (add.tc.length || add.wage.length || add.nps.length) { HIST = mergeHistory(HIST, add); saveHist(add); }
+      N.nps = npsPick(ST.nps, HIST, ST.active, refKOf(ST));
       if (add.tc.length > 1) notes.push(`タイムカード${add.tc.length}か月分を採用・定着の履歴に積み上げました`);
       S = N;
       runSaved();
@@ -4212,7 +4251,7 @@ if (typeof module !== 'undefined') module.exports = { salesActions, laborActions
     const mt = rpMantaku(s);
     const p1 = concl(salesConcl(s)) + `<div class="kpis">${k1}</div>` + grid([mt ? panel('満卓率（土日祝17〜21時）', mt.html, mt.note) : panel('曜日区分別の売上', typeChart),
       panel(`時間帯別の${yc ? '客数' : '売上'}前年比（1日あたり）`, rpHeat(s, yc), '青＝前年超え・赤＝前年割れ'),
-      np ? (() => { const ser = npsSeries(HIST, s.code, 6); return panel('NPS（お客様の推奨度）', rpNps(np, npA, ser), `${esc(NP.period.replace(/（.）/g, ''))}・回答${np.n}件`); })() : '', np ? panel('QSCの評価（100点満点）', rpQsc(np, npA), 'オレンジの線＝業態平均') : '']);
+      np ? (() => { const ser = npsSeries(HIST, s.code, 6, NP.ym); return panel('NPS（お客様の推奨度）', rpNps(np, npA, ser), `${esc(NP.period.replace(/（.）/g, ''))}・回答${np.n}件`); })() : '', np ? panel('QSCの評価（100点満点）', rpQsc(np, npA), 'オレンジの線＝業態平均') : '']);
     // 2ページ目：原価
     const A = R.area, many = false, I = s.inv, p2f = v => (v * 100).toFixed(2) + '%'; // オーナー資料では対象店の平均を出さない
     const k2 = (I ? kp('値引前原価率', pct2(I.preRate)) + kp('理論原価率', pct2(I.theory)) + kp('原価率理論差', pt2(I.gap), sman(I.gapAmt), I.gap > 0.01 ? 'neg' : '')
@@ -4355,7 +4394,7 @@ if (typeof module !== 'undefined') module.exports = { salesActions, laborActions
     const NPd = S && S.nps ? S.nps.data : null, nps = NPd ? r.stores.map(x => ({ x, n: NPd.stores[x.code] })).filter(y => y.n) : [];
     if (nps.length) { const av = NPd.brands[nps[0].n.brand]; nps.sort((a, b) => a.n.nps - b.n.nps);
       const many = nps.length > 4, hi = many ? nps[nps.length - 1] : null; // 店が多いときは低い3店と最高の店だけ（1行に収める）
-      res.push(li(`NPS（${esc(NPd.period.replace(/（.）/g, ''))}）：${(many ? nps.slice(0, 3) : nps).map(y => { const sr = npsSeries(HIST, y.x.code, 2), pv = sr.length === 2 ? sr[0].nps : null; return `${nm(y.x)} <b>${y.n.nps.toFixed(1)}</b>${pv != null ? `（先月${y.n.nps - pv >= 0 ? '+' : '▲'}${Math.abs(y.n.nps - pv).toFixed(1)}）` : ''}`; }).join('、')}${many ? `、ほか${nps.length - 3}店（最高 ${nm(hi.x)} <b>${hi.n.nps.toFixed(1)}</b>）` : ''}${av ? `（業態平均 ${av.nps.toFixed(1)}）` : ''}`, av && nps.some(y => y.n.nps < av.nps) ? 'ng' : 'ok')); }
+      res.push(li(`NPS（${esc(NPd.period.replace(/（.）/g, ''))}）：${(many ? nps.slice(0, 3) : nps).map(y => { const sr = npsSeries(HIST, y.x.code, 2, NPd.ym), pv = sr.length === 2 ? sr[0].nps : null; return `${nm(y.x)} <b>${y.n.nps.toFixed(1)}</b>${pv != null ? `（先月${y.n.nps - pv >= 0 ? '+' : '▲'}${Math.abs(y.n.nps - pv).toFixed(1)}）` : ''}`; }).join('、')}${many ? `、ほか${nps.length - 3}店（最高 ${nm(hi.x)} <b>${hi.n.nps.toFixed(1)}</b>）` : ''}${av ? `（業態平均 ${av.nps.toFixed(1)}）` : ''}`, av && nps.some(y => y.n.nps < av.nps) ? 'ng' : 'ok')); }
     // 2. 課題と当月途中の進捗
     let items = [];
     if (c0 && c1) items = followUp(c0, c1);
@@ -4895,7 +4934,7 @@ if (typeof module !== 'undefined') module.exports = { salesActions, laborActions
     const NPd = S && S.nps ? S.nps.data : null, npS = NPd && NPd.stores[s.code];
     $('npsBox').hidden = !npS;
     if (npS) { const av = NPd.brands[npS.brand]; $('npsPeriod').textContent = `${NPd.period}・回答${npS.n}件・${npS.brand}`; $('npsMain').innerHTML = rpNps(npS, av); $('npsQsc').innerHTML = rpQsc(npS, av);
-      const ser = npsSeries(HIST, s.code, 6);
+      const ser = npsSeries(HIST, s.code, 6, NPd.ym);
       $('npsTrend').innerHTML = ser.length >= 2 ? rpNpsTrend(ser, false) + `<div class="tbl"><table class="np-t"><thead><tr><th></th>${ser.map(x => `<th>${+x.ym.slice(5)}月</th>`).join('')}</tr></thead><tbody>`
         + [['NPS', x => x.nps], ...NPS_QSC.map(([k, l, m]) => [`${l}（${m}）`, x => x.q && (x.q[k] != null ? x.q[k] : k === 'S' && x.q.S1 != null && x.q.S2 != null ? (x.q.S1 + x.q.S2) / 2 : k === 's' ? x.q.sp : null)])].map(([l, f]) => `<tr><th>${l}</th>${ser.map(x => { const v = f(x); return `<td>${v == null ? '－' : v.toFixed(1)}</td>`; }).join('')}</tr>`).join('') + '</tbody></table></div>'
         : `<p class="small" style="color:#5d6068">まだ${ser.length ? '1か月分' : ''}しかありません。来月のNPSのファイルを入れると、ここに推移が出ます。</p>`; }
@@ -5573,7 +5612,7 @@ if (typeof module !== 'undefined') module.exports = { salesActions, laborActions
       if (first) loadDrive();
     } catch (e) { console.error(e); setStatus('共有ドライブを読めませんでした：' + (e.message || e), true); }
   }
-  const APP_VERSION = '2b359b6'; // 版（build.py が書き込む）
+  const APP_VERSION = '58f76cd'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
