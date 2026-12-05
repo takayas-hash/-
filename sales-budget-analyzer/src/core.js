@@ -382,15 +382,15 @@ function mtPattern(arr) {
   if (!arr) return null;
   const lo = [0, 1, 2, 3].filter(i => arr[i] != null && arr[i] < MT_GOAL), has = [0, 1, 2, 3].filter(i => arr[i] != null);
   if (has.length < 4) return null;
-  if (!lo.length) return { k: '達成', t: '全時間帯で目標85%以上' };
-  if (lo.length === 4) return { k: 'A', t: 'パターンA（全時間帯で目標未満）＝営業全体が円滑でない可能性' };
+  if (!lo.length) return { k: '達成', lb: '全時間帯で達成', t: '全時間帯で目標85%以上' };
+  if (lo.length === 4) return { k: 'A', lb: '全時間帯が低い', t: '全時間帯で目標未満＝営業全体が円滑でない可能性' };
   const j = lo.join('');
-  if (j === '0') return { k: 'B', t: 'パターンB（17時台のみ目標未満）＝営業の立ち上がりに課題がある可能性' };
-  if (j === '3') return { k: 'C', t: 'パターンC（20時台のみ目標未満）＝後段の集客に課題がある可能性' };
-  if (j === '03') return { k: 'B+C', t: '17時台と20時台が目標未満（パターンB＋C）＝立ち上がりと後段の集客の両方に課題がある可能性' };
+  if (j === '0') return { k: 'B', lb: '17時が低い', t: '17時台のみ目標未満＝営業の立ち上がりに課題がある可能性' };
+  if (j === '3') return { k: 'C', lb: '20時が低い', t: '20時台のみ目標未満＝後段の集客に課題がある可能性' };
+  if (j === '03') return { k: 'B+C', lb: '17時・20時が低い', t: '17時台と20時台が目標未満＝立ち上がりと後段の集客の両方に課題がある可能性' };
   const hs = lo.map(i => MT_HOURS[i] + '台').join('・');
-  if (!lo.includes(0) && !lo.includes(3)) return { k: '中盤', t: `${hs}が目標未満（参考：ピーク中盤に空き＝提供・会計・片付けの遅れや案内の止まりの可能性）` };
-  return { k: '一部', t: `${hs}が目標未満` };
+  if (!lo.includes(0) && !lo.includes(3)) return { k: '中盤', lb: `${hs.replace(/台/g, '')}が低い`, t: `${hs}が目標未満（参考：ピーク中盤に空き＝提供・会計・片付けの遅れや案内の止まりの可能性）` };
+  return { k: '一部', lb: `${hs.replace(/台/g, '')}が低い`, t: `${hs}が目標未満` };
 }
 /** 満卓率のコメント：土日祝のピーク（17〜21時）の4時間平均を目標85%・事業部平均・前月・前年同月と比べ、時間別パターン（A・B・C）と低い時間帯 */
 function mantakuLines(D, code, ym, stores) {
@@ -406,7 +406,7 @@ function mantakuLines(D, code, ym, stores) {
     const cmp = [a && a[4] != null ? `事業部平均${p1(a[4])}・${d1(s.all[4] - a[4])}` : '', p && p[4] != null ? `前月${p1(p[4])}・${d1(s.all[4] - p[4])}` : '', y && y[4] != null ? `前年同月${p1(y[4])}・${d1(s.all[4] - y[4])}` : ''].filter(Boolean);
     let t = `・満卓率（土日祝17〜21時の4時間平均）：${p1(s.all[4])}・目標85%${s.all[4] >= MT_GOAL ? '達成' : `まで${Math.abs((s.all[4] - MT_GOAL) * 100).toFixed(1)}pt`}${cmp.length ? `（${cmp.join('／')}）` : ''}`;
     const pt = mtPattern(s.all); if (pt && pt.k !== '達成') t += `。${pt.t}`;
-    [['土', s.sat], ['日祝', s.sun]].forEach(([k, arr]) => { const q = mtPattern(arr); if (q && pt && q.k !== pt.k && q.k !== '達成') t += `（${k}だけで見ると${/^[ABC]/.test(q.k) ? 'パターン' + q.k : [0, 1, 2, 3].filter(i => arr[i] < MT_GOAL).map(i => MT_HOURS[i] + '台').join('・') + 'が目標未満'}）`; });
+    [['土', s.sat], ['日祝', s.sun]].forEach(([k, arr]) => { const q = mtPattern(arr); if (q && pt && q.k !== pt.k && q.k !== '達成') t += `（${k}だけで見ると${[0, 1, 2, 3].filter(i => arr[i] < MT_GOAL).map(i => MT_HOURS[i] + '台').join('・') + 'が目標未満'}）`; });
     const cells = []; [['土', s.sat], ['日祝', s.sun]].forEach(([k, arr]) => (arr || []).slice(0, 4).forEach((v, i) => { if (v != null) cells.push({ n: `${k}${MT_HOURS[i]}`, v, a: M.avg && M.avg[k === '土' ? 'sat' : 'sun'] ? M.avg[k === '土' ? 'sat' : 'sun'][i] : null }); }));
     const lo = cells.filter(c => c.v < MT_GOAL).sort((x, y) => x.v - y.v).slice(0, 2), hi = cells.filter(c => c.v >= 0.95).sort((x, y) => y.v - x.v);
     if (lo.length) t += `。特に低い時間帯：${lo.map(c => `${c.n}台 ${p1(c.v)}${c.a != null ? `（事業部${p1(c.a)}）` : ''}`).join('、')}`;
@@ -432,9 +432,127 @@ function mantakuLines(D, code, ym, stores) {
     const stayT = sys.length ? (() => { const av2 = sys.reduce((t, q) => t + q.y.v, 0) / sys.length, A2 = sys[0].y.avg; sys.sort((p, q) => q.y.v - p.y.v);
       return `平均滞在時間は${sys.length}店平均${av2.toFixed(1)}分（全店平均${A2.toFixed(1)}分）、長い店：${sys.slice(0, 2).map(q => `${q.o.x.name}${q.y.v.toFixed(1)}分`).join('、')}。`; })() : '';
     const lowHi = xs.length > 1 ? `低い店：${xs.slice(0, 3).map(o => `${o.x.name}${p1(o.s.all[4])}`).join('、')}／高い店：${xs.slice(-2).reverse().map(o => `${o.x.name}${p1(o.s.all[4])}`).join('、')}。` : '';
-    out.push({ t: `・満卓率（土日祝17〜21時の4時間平均、${xs.length}店の平均）：${p1(av)}${a != null ? `（事業部平均${p1(a)}・${d1(av - a)}）` : ''}。目標85%以上は${ok}／${xs.length}店。${lowHi}${Object.keys(pc).length ? `パターン：${Object.entries(pc).map(([k, v]) => `${k}＝${v.join('・')}`).join('／')}。` : ''}${stayT}`, d: false });
+    out.push({ t: `・満卓率（土日祝17〜21時の4時間平均、${xs.length}店の平均）：${p1(av)}${a != null ? `（事業部平均${p1(a)}・${d1(av - a)}）` : ''}。目標85%以上は${ok}／${xs.length}店。${lowHi}${Object.keys(pc).length ? `低い時間帯：${Object.entries(pc).map(([k, v]) => `${mtPattern(xs.find(o => o.x.name === v[0]).s.all).lb}＝${v.join('・')}`).join('／')}。` : ''}${stayT}`, d: false });
   }
   return out;
+}
+
+/* ===== 一番の課題と対策（下書き）：予算未達の店だけ。売上は満卓率（目標85%）・平均滞在時間・NPS（QSCs）から、人は標準比から ===== */
+// NPSの項目ごとの対策（店でできる、店舗の状態の改善）
+const QSC_ACT = {
+  食器: '洗い場で食器の仕上がりを毎回確認', 店外: '店外・入口の清掃を16時・19時に実施', トイレ: 'トイレ点検を1時間ごとに実施', 床: 'ピーク後に床を拭き上げ',
+  席: '片付けのときにテーブル・椅子・ロースターまで拭き上げ', 匂い: '排煙・換気を開店前に確認', 服装清潔感: '出勤時に身だしなみを確認',
+  あいさつ: '入店・退店のあいさつを全員で', 入店時の声がけ: '入店時の声がけを案内担当が必ず行う', 待ち時間: '待ちのお客様に目安の時間を伝える', 案内順: '案内はウェイティング表の順番どおりに徹底',
+  感じの良さ: '朝礼で接客の重点を共有', 笑顔いきいき: '朝礼で笑顔・声出しを確認', 気が利く: '空いた皿の回収と追加注文の声がけを徹底',
+};
+const QSC_HEAD = { Q: '品質', S: 'サービス', C: 'クレンリネス', s: '提供スピード' };
+/** NPSの弱いところ：業態平均より低いQSCs（なければ先月から下がったもの）を最大2つ、それぞれ低い項目を2つまで */
+function npsWeak(np, avg) {
+  if (!np || !np.qsc) return [];
+  const A = k => avg && avg.qsc ? avg.qsc.find(x => x.k === k) : null;
+  const qs = np.qsc.filter(q => q.v != null).map(q => { const a = A(q.k); return { ...q, a: a && a.v != null ? a.v : null, ai: a ? a.items || [] : [] }; });
+  const gapOf = q => q.a != null ? q.v - q.a : null;
+  let pick = qs.filter(q => gapOf(q) != null && gapOf(q) < -0.5).sort((x, y) => gapOf(x) - gapOf(y));
+  qs.filter(q => q.d != null && q.d <= -0.5 && !pick.includes(q)).sort((x, y) => x.d - y.d).forEach(q => pick.push(q));
+  // どれも業態平均以上で、先月から下がってもいなければ、NPSの対策は出さない
+  return pick.slice(0, 2).map(q => {
+    const its = (q.items || []).filter(it => it.v != null).map(it => { const a = q.ai.find(x => x.label === it.label); return { ...it, gap: a && a.v != null ? it.v - a.v : null }; })
+      .sort((x, y) => (x.gap ?? x.v - 100) - (y.gap ?? y.v - 100)).slice(0, 2);
+    return { k: q.k, label: q.mean || QSC_HEAD[q.k], v: q.v, a: q.a, d: q.d, its };
+  });
+}
+function npsActText(w) {
+  const names = w.its.map(it => it.label);
+  if (w.k === 's') return `${QSC_HEAD.s}（${names.map(n => n + 'の提供').join('・') || '全体'}）：ピーク前の仕込み量と配置を見直し、遅れが出たら声をかけてフォロー。`;
+  if (w.k === 'Q') return `${QSC_HEAD.Q}（${names.join('・') || '全体'}）：ピーク前に盛り付け・温度・鮮度を責任者が確認。`;
+  const acts = names.map(n => QSC_ACT[n]).filter(Boolean);
+  return `${QSC_HEAD[w.k] || w.label}（${names.join('・') || '全体'}）：${acts.length ? acts.join('。') : 'ピーク時に責任者が重点項目を確認'}。`;
+}
+/** 売上の一番の課題と対策。o＝{ D: 満卓率, ym, np: NPS（その店）, npAvg: 業態平均 } */
+function salesActions(s, o) {
+  if (!s || !(s.diff < 0)) return []; // 予算達成の店は出さない
+  o = o || {};
+  const L = [], push = t => L.push({ t, d: false }), p1 = v => (v * 100).toFixed(1) + '%', pt = v => Math.abs(v * 100).toFixed(1) + 'pt';
+  const M = o.D && o.D.months ? o.D.months[o.ym] : null, m = M && M.stores[s.code];
+  const sy = o.D ? stayOf(o.D, s.code, o.ym) : null, weak = npsWeak(o.np, o.npAvg);
+  const tyOf = k => s.byType.find(t => t.key === k);
+  const negSum = sum(s.byType.filter(t => t.diff < 0), t => t.diff);
+  // 満卓率：土・日祝のうち、目標85%との差×日数がいちばん大きい方
+  const cand = m ? [['土', '土曜', m.sat], ['日祝', '日祝日', m.sun]].map(([k, dt, arr]) => { const t = tyOf(dt); return arr && arr[4] != null && t && t.days ? { k, dt, arr, t, imp: (MT_GOAL - arr[4]) * t.days } : null; })
+    .filter(x => x && x.arr[4] < MT_GOAL).sort((a, b) => b.imp - a.imp) : [];
+  const stayTxt = () => { if (!sy) return null; const da = sy.v - sy.avg;
+    const how = da <= -3 ? '平均より短い＝早く帰られている可能性（満足度・提供の問題）' : da >= 3 ? '平均より長いのに満卓率が低い＝来店組数そのものが少ない' : '平均並み＝空いている席の時間が長い（案内・片付けの遅れか、来店が少ない）';
+    return { da, t: `平均滞在時間${sy.v.toFixed(1)}分（${sy.prev != null ? `先月${sy.prev.toFixed(1)}分・` : ''}事業部平均${sy.avg.toFixed(1)}分）。滞在は${how}。` }; };
+  const npsTxt = () => weak.length ? `店舗の状態（NPS ${o.np.nps.toFixed(1)}${o.npAvg ? `、業態平均${o.npAvg.nps.toFixed(1)}` : ''}）：${weak.map(w => `${QSC_HEAD[w.k] || w.label}${w.v.toFixed(1)}（${[w.a != null ? `平均${(w.v - w.a >= 0 ? '+' : '▲') + Math.abs(w.v - w.a).toFixed(1)}` : '', w.d != null && w.d <= -0.5 ? `先月▲${Math.abs(w.d).toFixed(1)}` : '', w.its.length ? `低い項目：${w.its.map(it => `${it.label}${it.v.toFixed(1)}`).join('・')}` : ''].filter(Boolean).join('、')}）`).join('、')}。` : null;
+  const acts = [];
+  if (cand.length) {
+    const c = cand[0], v = c.arr[4], lo = [0, 1, 2, 3].filter(i => c.arr[i] != null && c.arr[i] < MT_GOAL), worst = [0, 1, 2, 3].filter(i => c.arr[i] != null).sort((a, b) => c.arr[a] - c.arr[b])[0];
+    const share = negSum < 0 && c.t.diff < 0 ? c.t.diff / negSum : null;
+    push(`【一番の課題】${c.k}の満卓率${p1(v)}（目標85%まで▲${pt(MT_GOAL - v)}）。${c.t.diff < 0 ? `${c.dt}は予算比${pct(c.t.rate)}・${sman(c.t.diff)}${share != null && share >= 0.3 ? `で未達額の${Math.round(share * 100)}%` : ''}` : `${c.dt}の売上は予算比${pct(c.t.rate)}だが、席はまだ空いている`}。`);
+    push(`　時間帯別：${[0, 1, 2, 3].map(i => `${MT_HOURS[i]}${c.arr[i] != null ? p1(c.arr[i]) : '－'}`).join('・')}。${lo.length === 4 ? '全時間帯が目標割れで、営業全体が円滑でない' : `${lo.map(i => MT_HOURS[i]).join('・')}が目標割れ`}${lo.length === 4 && c.arr[worst] <= c.arr[4] - 0.08 ? `。特に${MT_HOURS[worst]}が低い` : ''}。`);
+    const other = cand[1] || (() => { const k2 = c.k === '土' ? ['日祝', m.sun] : ['土', m.sat]; return k2[1] && k2[1][4] != null ? { k: k2[0], arr: k2[1] } : null; })();
+    if (other) push(`　${other.k}は${p1(other.arr[4])}${other.arr[4] >= MT_GOAL ? '（目標達成）' : `（${[0, 1, 2, 3].filter(i => other.arr[i] != null && other.arr[i] < MT_GOAL).map(i => MT_HOURS[i]).join('・')}が目標割れ）`}。`);
+    // 目標85%まで上げた場合の上積み（試算）：17〜21時の客数×(85%÷今の満卓率−1)
+    const ti = DAYTYPES.indexOf(c.dt), g = s.grid && s.grid[ti];
+    if (g && g[2].d) { const cpd = (g[2].cust + g[3].cust) / g[2].d, add = cpd * (MT_GOAL / v - 1), mon = add * c.t.days;
+      if (add >= 1) push(`　目標85%まで上げた場合の上積み（試算）：${c.k}1日あたり客数約+${Math.round(add)}人、月で約+${Math.round(mon)}人・売上約+${man(mon * s.up)}${c.t.diff < 0 && mon * s.up >= -c.t.diff * 0.8 ? `（${c.dt}の未達額${sman(c.t.diff)}を取り戻せる規模）` : ''}。`); }
+    const st = stayTxt(); if (st) push('　' + st.t);
+    const nt = npsTxt(); if (nt) push('　' + nt);
+    // 対策①：時間帯と滞在から
+    if (lo.length === 4) acts.push(`空席の時間を減らす：${c.k}のピークは片付け→セット→案内の担当を決め、空いた席を3分以内に案内。${lo.includes(3) && c.arr[3] <= c.arr[4] - 0.08 ? '20時以降は19時台の待ちのお客様を確実に案内。' : ''}`);
+    else {
+      const ps = [];
+      if (lo.includes(0)) ps.push('17時：16時台までに仕込み・セット・人員配置を終え、17時台の案内を止めない');
+      if (lo.includes(1) || lo.includes(2)) ps.push(`${[1, 2].filter(i => lo.includes(i)).map(i => MT_HOURS[i]).join('・')}：提供・会計・片付けの遅れで案内が止まっていないか確認`);
+      if (lo.includes(3)) ps.push('20時：19時台の待ちのお客様を確実に案内し、店外・入口の清掃と照明で20時以降の第一印象を整える');
+      acts.push(`満卓率の低い時間帯（${c.k}）：${ps.join('。')}。`);
+    }
+    if (st && st.da <= -3) acts.push('滞在が短い：追加注文の声がけと、品質・提供スピードで満足度を上げ、早く帰られるのを防ぐ。');
+    const wUse = weak.slice(0, Math.max(0, 3 - acts.length)); wUse.forEach(w => acts.push(npsActText(w)));
+    // 目標：85%との差の約3分の2を戻す
+    const tg = Math.round((v + (MT_GOAL - v) * 2 / 3) * 100), tw = c.arr[worst] != null && c.arr[worst] < MT_GOAL ? Math.round((c.arr[worst] + (MT_GOAL - c.arr[worst]) * 2 / 3) * 100) : null;
+    const goals = [`${c.k}の満卓率${tg}%${tw != null && lo.length < 4 || (tw != null && c.arr[worst] <= c.arr[4] - 0.08) ? `（${MT_HOURS[worst]}は${tw}%）` : ''}`];
+    if (sy && Math.abs(sy.v - sy.avg) < 3) goals.push(`平均滞在は${Math.round(sy.v)}分前後を維持`);
+    wUse.filter(w => w.a != null && w.v < w.a).forEach(w => goals.push(`${QSC_HEAD[w.k] || w.label}${Math.ceil(w.a * 10) / 10}以上`));
+    if (o.np && o.npAvg && o.np.nps < o.npAvg.nps) goals.push('NPS +5pt');
+    acts.splice(3); acts.push(`目標：${goals.join('、')}。`);
+  } else {
+    // 満卓率がない・達成している店：曜日区分の未達と、客数が最も減っている曜日区分×時間帯から
+    const neg = s.byType.filter(t => t.budget > 0 && t.diff < 0).sort((a, b) => a.diff - b.diff)[0];
+    let w = null; (s.grid || []).forEach((row, ti) => row.forEach((c, bi) => { if (c.custYoyDay == null || c.custDayDiff == null || c.same === false) return; const imp = c.custDayDiff * c.d; if (!w || imp < w.imp) w = { imp, ti, bi, c }; }));
+    push(`【一番の課題】${neg ? `${neg.key}の未達（予算比${pct(neg.rate)}・${sman(neg.diff)}${negSum < 0 ? `、未達額の${Math.round(neg.diff / negSum * 100)}%` : ''}）` : `客数不足（予算比${pct(s.custRate)}）`}。${m && m.all && m.all[4] >= MT_GOAL ? `満卓率は${p1(m.all[4])}で目標達成。` : ''}`);
+    if (w && w.imp < 0) push(`　客数が最も減っているのは${DAYTYPES[w.ti]}×${BANDS[w.bi].name}（1日あたり前年比${pct(w.c.custYoyDay)}・1日${sppl(w.c.custDayDiff)}）。`);
+    const st = stayTxt(); if (st) push('　' + st.t);
+    const nt = npsTxt(); if (nt) push('　' + nt);
+    if (w && w.imp < 0) acts.push(`${DAYTYPES[w.ti]}の${BANDS[w.bi].name}：その時間帯の人員配置と提供・案内の流れを確認し、待ちや取りこぼしがないかを見る。`);
+    const wUse = weak.slice(0, Math.max(0, 3 - acts.length)); wUse.forEach(x => acts.push(npsActText(x)));
+    const goals = []; if (w && w.imp < 0) goals.push(`${DAYTYPES[w.ti]}×${BANDS[w.bi].name}の客数を1日${Math.max(1, Math.round(-w.c.custDayDiff * 2 / 3))}人戻す`);
+    wUse.filter(x => x.a != null && x.v < x.a).forEach(x => goals.push(`${QSC_HEAD[x.k] || x.label}${Math.ceil(x.a * 10) / 10}以上`));
+    acts.splice(3); if (goals.length) acts.push(`目標：${goals.join('、')}。`);
+  }
+  acts.forEach((t, i) => push(t.startsWith('目標：') ? `・${t}` : `・対策${'①②③'[i]}：${t}`));
+  return L;
+}
+/** 人の一番の課題と対策：標準比が予算標準比を超えている店だけ */
+function laborActions(s) {
+  const x = s.std; if (!x || x.missing || x.budgetRate == null || !x.cutStd) return [];
+  const br = x.budgetRate, rate = x.cutRate; if (rate == null || rate <= br) return [];
+  const L = [], push = t => L.push({ t, d: false });
+  const over = x.cutHours - x.cutStd * br, bt = (x.byType || []).filter(b => b.cutStd > 0), top = [...bt].sort((a, b) => (b.cutHours - b.cutStd * br) - (a.cutHours - a.cutStd * br))[0];
+  const fc = x.fcAcc, fr = top && fc ? (top.type === 1 ? fc.wd : fc.we) : null;
+  const tr = s.tenure ? s.tenure.hires.length * TRAIN_H : 0, rateX = tr ? (x.cutHours - tr) / x.cutStd : null;
+  const fd = v => `${v >= 1 ? '+' : '▲'}${Math.abs((v - 1) * 100).toFixed(1)}%`;
+  push(`【一番の課題】標準比${p0(rate)}（予算標準比${p0(br)}を${hrs0(over * 60)}超過）。${top ? `${top.name}が${p0(top.cutRate)}で${bt.length === 2 ? `、${bt.find(b => b !== top).name}${p0(bt.find(b => b !== top).cutRate)}より高い` : '高い'}` : ''}。`);
+  if (fr != null && fr <= 0.97) push(`　原因：${top.name}の実際の客数が店長の予測より${Math.abs((fr - 1) * 100).toFixed(1)}%少なく（客数予測差${fd(fr)}）、計画の労働時間が多めになっている。`);
+  if (tr) push(`　新規採用のトレーニング${tr}hを除くと標準比${p0(rateX)}${rateX <= br ? '（予算標準比内。超過はトレーニングによるもの）' : ''}。`);
+  const acts = [];
+  if (fr != null && fr <= 0.97) acts.push(`予測の見直し：${top.name}の客数予測を直近の実績に合わせて約${Math.round((1 - fr) * 100)}%下げ、計画労働時間も合わせて減らす。`);
+  const rem = x.remDays || 0, perDay = rem ? Math.max(0, x.over || over) / rem : null;
+  acts.push(`当日の調整：${top ? top.name : ''}は客数が予測を下回ったら、アイドル・ナイトから早上がり${perDay ? `（目安：1日${perDay.toFixed(1)}h）` : ''}。`);
+  if (tr && rateX > br) acts.push(`トレーニング：新人の練習は客数の少ない時間帯に寄せ、ピークの人数に数えない計画にする。`);
+  acts.push(`目標：${top ? `${top.name}の` : ''}標準比${p0(br)}以下${x.over > 0 && rem ? `（残り${rem}日で${hrs0(x.over * 60)}削減）` : ''}。`);
+  acts.forEach((t, i) => push(t.startsWith('目標：') ? `・${t}` : `・対策${'①②③'[i]}：${t}`));
+  return L;
 }
 
 /* ===== 店舗情報（経営企業名・担当AM・ブロック）。見出しが「[10488] 経営企業名（表示）」のような形でも読む ===== */
@@ -1954,6 +2072,8 @@ function analyze(curRows, prevRows, extra) {
         s.laborLines.push({ t: `・新規採用${n}名（当月・前月入社）：トレーニング${tr}h（1人${TRAIN_H}h）。トレーニングを除く労働時間${hrs0(((x ? x.cutHours : s.labor.mins / 60) - tr) * 60)}${x ? `、標準比${p0((x.cutHours - tr) / x.cutStd)}${x.budgetRate != null ? `（予算標準比${p0(x.budgetRate)}）` : ''}` : ''}。`, d: false }); });
     }
   }
+  // 人の一番の課題と対策（標準比が予算標準比を超えている店だけ。トレーニング時間のため採用・定着のあと）
+  if (labor) stores.forEach(s => { if (s.laborLines && s.std) s.laborLines = s.laborLines.concat(laborActions(s)); });
   return { companies, direct, hasMaster: !!master, tenure, labor, stores, area, firstDate, lastDate, isFullMonth, commonWeak, areaLabor, scopeLabel, titleLabel, multiArea, areas, hasHourly: hourly.length > 0,  hasPays: pays.length > 0 };
 }
 
@@ -2497,4 +2617,4 @@ function companyLines(c, isFullMonth) {
 }
 function commentText(lines, detail) { return lines.filter(l => detail || !l.d).map(l => l.t).join('\n'); }
 
-if (typeof module !== 'undefined') module.exports = { mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
