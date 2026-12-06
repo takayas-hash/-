@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = '23014df';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '995ca80';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -599,3 +599,23 @@ function slimPastNps() {
 // 変えるときはスクリプト プロパティ EVENTS_SHEET_ID
 const EVENTS_SHEET_DEFAULT = '1kxibiYZ4kQ3lA0v3Ik6ZESkyuKON6lM4Q9NXk9-9ZSY';
 function getEventsFile() { return getFile(PropertiesService.getScriptProperties().getProperty('EVENTS_SHEET_ID') || EVENTS_SHEET_DEFAULT); }
+
+/* ===== シフト（パターンシフト基本線）：月ごとのフォルダ「2026年11月パターンシフト基本線」に、店ごとの .xlsx「02375_焼肉きんぐ_名古屋上飯田.xlsx」。アプリは読むだけ ===== */
+// 変えるときはスクリプト プロパティ SHIFT_FOLDER_ID
+const SHIFT_FOLDER_DEFAULT = '13QKC4aPxy7yiRvmz4cBur4sK-Q9n2x_4';
+/** 月のフォルダの一覧（新しい順）と、ym（'2026-11'。省略で最新）のフォルダにある店ごとのファイル */
+function listShiftFiles(ym) {
+  const root = DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('SHIFT_FOLDER_ID') || SHIFT_FOLDER_DEFAULT);
+  const months = [], it = root.getFolders();
+  while (it.hasNext()) {
+    const f = it.next(), m = f.getName().match(/(\d{4})\s*年\s*(\d{1,2})\s*月/);
+    if (m) months.push({ ym: m[1] + '-' + ('0' + m[2]).slice(-2), name: f.getName(), id: f.getId() });
+  }
+  months.sort((a, b) => a.ym < b.ym ? 1 : a.ym > b.ym ? -1 : 0);
+  const pick = months.filter(x => x.ym === ym)[0] || months[0];
+  const files = [];
+  const scan = folder => { const fi = folder.getFiles(); while (fi.hasNext()) { const f = fi.next(), name = f.getName(), m = name.match(/^(\d{3,6})_/);
+    if (m && (/\.xlsx$/i.test(name) || f.getMimeType() === MimeType.GOOGLE_SHEETS)) files.push({ id: f.getId(), name: name, code: m[1], updated: f.getLastUpdated().getTime() }); } };
+  if (pick) scan(DriveApp.getFolderById(pick.id)); else scan(root); // 月のフォルダがなければ直下のファイル
+  return { ym: pick ? pick.ym : '', folder: pick ? pick.name : root.getName(), months: months.map(x => ({ ym: x.ym, name: x.name })), files: files };
+}

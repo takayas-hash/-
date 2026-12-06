@@ -2807,4 +2807,134 @@ function commentText(lines, detail) {
   return lines.filter(l => !l.m && (detail ? !l.s : !l.d)).map(l => l.t).join('\n');
 }
 
-if (typeof module !== 'undefined') module.exports = { extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+/* ===== シフト（パターンシフト基本線：店ごとの .xlsx「<店番号>_焼肉きんぐ_<店名>.xlsx」）=====
+ * 「個人別週間」シート（1人1行・曜日ごとの勤務可能時間「17:00-21:30」）から、曜日×時間の出勤可能人数と登録人時を出す。
+ * 必要人数は、各曜日シートの「必要人数（入力）」行（なければ「週間充足」の「必要人数」行）に数字が入っていたときだけ使う。
+ */
+const SH_DAYS = ['月', '火', '水', '木', '金', '土', '日', '祝'];
+const SH_SLOTS = 60; // 30分ごと・0:00〜29:30（24時超えの「25:00」もそのまま）
+const isShiftBook = wb => !!(wb && wb.SheetNames && wb.SheetNames.includes('個人別週間'));
+const shTime = s => { const m = String(s == null ? '' : s).match(/(\d{1,2})\s*[:：]\s*(\d{2})/); return m ? +m[1] + +m[2] / 60 : null; };
+function shRange(v) {
+  const m = String(v == null ? '' : v).match(/(\d{1,2}\s*[:：]\s*\d{2})\s*[-－~〜～]\s*(\d{1,2}\s*[:：]\s*\d{2})/);
+  if (!m) return null;
+  const a = shTime(m[1]); let b = shTime(m[2]);
+  if (b <= a) b += 24;
+  return b > a ? [a, b] : null;
+}
+const shSlotTxt = s => `${Math.floor(s / 2)}:${s % 2 ? '30' : '00'}`;
+const shKey = c => String(c == null ? '' : c).trim().replace(/^0+/, '');
+function extractShift(XLSX, wb, fileName) {
+  if (!isShiftBook(wb)) return null;
+  const rows = n => wb.Sheets[n] ? XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false, defval: '' }) : [];
+  const t = v => String(v == null ? '' : v).trim();
+  const P = rows('個人別週間');
+  const title = t((P[0] || [])[0]), tm = title.match(/^(.*?)[（(](\d{3,6})[）)]/), fm = String(fileName || '').match(/^(\d{3,6})_(?:[^_]*_)?(.+?)\.[a-z]+$/i);
+  const h = P.findIndex(r => r.some(c => t(c) === '氏名') && r.some(c => /^月曜?$/.test(t(c))));
+  if (h < 0) return null;
+  const H = P[h].map(t), ci = re => H.findIndex(c => re.test(c));
+  const cName = ci(/^氏名$/), cPos = ci(/^ポジ/), cSt = ci(/^状態$/), cNo = ci(/^No$/i);
+  const dCols = SH_DAYS.map(d => ci(new RegExp(`^${d}(曜日?|日)?$`)));
+  const people = [];
+  for (let r = h + 1; r < P.length; r++) {
+    const x = P[r] || [], nm = t(x[cName]);
+    if (!nm || /^合計/.test(nm) || (cNo >= 0 && !t(x[cNo]))) continue;
+    people.push({ name: nm, pos: cPos >= 0 ? t(x[cPos]) : '', st: cSt >= 0 ? t(x[cSt]) : '', raw: dCols.map(c => c >= 0 ? t(x[c]) : ''), days: dCols.map(c => c >= 0 ? shRange(x[c]) : null) });
+  }
+  // 在籍・提出・未提出（「週間充足」の3行目の文）。なければ人数から
+  const W = rows('週間充足'), info = W.slice(0, 6).map(r => r.map(t).join(' ')).join(' ');
+  const num = re => { const m = info.match(re); return m ? +m[1] : null; };
+  const counts = { zai: num(/在籍\s*(\d+)\s*名/), sub: num(/(?:^|[^未])提出\s*(\d+)\s*名/), unsub: num(/未提出\s*(\d+)\s*名/), excl: num(/除外\s*(\d+)\s*名/) };
+  const U = rows('未提出者一覧'), uh = U.findIndex(r => r.some(c => t(c) === '氏名')), unsub = [];
+  if (uh >= 0) {
+    const UH = U[uh].map(t), un = UH.indexOf('氏名'), up = UH.findIndex(c => /^ポジ/.test(c)), uk = UH.indexOf('区分'), u0 = UH.findIndex(c => /^No$/i.test(c));
+    for (let r = uh + 1; r < U.length; r++) { const x = U[r] || [], nm = t(x[un]); if (!nm || /^合計/.test(nm) || (u0 >= 0 && !t(x[u0]))) continue; unsub.push({ name: nm, pos: up >= 0 ? t(x[up]) : '', kind: uk >= 0 ? t(x[uk]) : '' }); }
+  }
+  if (counts.unsub == null) counts.unsub = unsub.length + people.filter(p => !p.days.some(Boolean)).length;
+  if (counts.sub == null) counts.sub = people.filter(p => p.days.some(Boolean)).length;
+  if (counts.zai == null) counts.zai = counts.sub + counts.unsub;
+  // 必要人数：時刻の並んだ行（「8:00」「8:30」…）で列と時刻を合わせて読む
+  const need = {}; let hasNeed = false;
+  const readNeed = (V, dayOf) => {
+    const isT = c => /^\d{1,2}:\d{2}$/.test(t(c));
+    const tr = V.findIndex(r => r.filter(isT).length >= 4); if (tr < 0) return;
+    const tc = V[tr].map(c => isT(c) ? Math.round(shTime(c) * 2) : null);
+    V.forEach(r => { const d = dayOf(r); if (d == null || d < 0) return;
+      tc.forEach((s, c) => { if (s == null || s >= SH_SLOTS) return; const raw = t(r[c]); if (raw === '') return; const v = parseFloat(raw.replace(/[,，人名]/g, '')); if (!isFinite(v)) return; (need[d] = need[d] || {})[s] = v; hasNeed = true; }); });
+  };
+  SH_DAYS.slice(0, 7).forEach((d, j) => readNeed(rows(d + '曜'), r => r.slice(0, 8).some(c => /^必要人数/.test(t(c))) ? j : null));
+  if (!hasNeed) readNeed(W, r => /^必要人数/.test(t(r[1])) ? SH_DAYS.indexOf(t(r[0]).replace(/曜日?$/, '')) : null);
+  return { code: (tm && tm[2]) || (fm && fm[1]) || '', name: tm ? tm[1].replace(/^焼肉きんぐ\s*/, '').trim() : fm ? fm[2] : '', file: fileName || '', people, counts, unsub, need: hasNeed ? need : null };
+}
+/** ポジ：'' 全員／'H' ホール／'K' キッチン／'O' そのほか（兼務・店舗） */
+const shPosOk = (p, pos) => !pos || (pos === 'O' ? p.pos !== 'H' && p.pos !== 'K' : p.pos === pos);
+/** 曜日×30分の出勤可能人数（half[d][s]）と曜日ごとの登録人時（hrs[d]）、表示する時間の範囲（h0〜h1時） */
+function shiftGrid(sh, pos) {
+  const half = SH_DAYS.map(() => Array(SH_SLOTS).fill(0)), hrs = SH_DAYS.map(() => 0);
+  sh.people.filter(p => shPosOk(p, pos)).forEach(p => p.days.forEach((r, d) => {
+    if (!r) return; hrs[d] += r[1] - r[0];
+    for (let s = Math.floor(r[0] * 2); s < Math.ceil(r[1] * 2) && s < SH_SLOTS; s++) half[d][s] += Math.max(0, Math.min(r[1], (s + 1) / 2) - Math.max(r[0], s / 2)) * 2;
+  }));
+  let s0 = SH_SLOTS, s1 = 0;
+  sh.people.forEach(p => p.days.forEach(r => { if (r) { s0 = Math.min(s0, Math.floor(r[0] * 2)); s1 = Math.max(s1, Math.ceil(r[1] * 2)); } }));
+  if (sh.need) Object.values(sh.need).forEach(o => Object.keys(o).forEach(s => { s0 = Math.min(s0, +s); s1 = Math.max(s1, +s + 1); }));
+  if (s0 >= s1) { s0 = 16; s1 = 48; }
+  const h0 = Math.floor(s0 / 2), h1 = Math.ceil(s1 / 2);
+  // 1時間ごと：人数＝その1時間の平均、不足＝その1時間の30分2コマのうち少ない方（必要人数との差）
+  const hour = SH_DAYS.map((_, d) => { const o = []; for (let hh = h0; hh < h1; hh++) { const a = half[d][hh * 2], b = half[d][hh * 2 + 1], n = sh.need && !pos && sh.need[d] ? [sh.need[d][hh * 2], sh.need[d][hh * 2 + 1]] : [null, null];
+    const gaps = [n[0] != null ? a - n[0] : null, n[1] != null ? b - n[1] : null].filter(v => v != null);
+    o.push({ h: hh, n: (a + b) / 2, need: n.some(v => v != null) ? Math.max(...n.filter(v => v != null)) : null, gap: gaps.length ? Math.min(...gaps) : null }); } return o; });
+  return { half, hrs, week: hrs.slice(0, 7).reduce((x, y) => x + y, 0), h0, h1, hour };
+}
+/** 必要人数に足りない時間帯（続いている30分のコマをまとめる）。必要人数が入っていなければ null */
+function shiftShort(sh) {
+  if (!sh || !sh.need) return null;
+  const g = shiftGrid(sh, ''), out = [];
+  for (let d = 0; d < 7; d++) { let run = null; const nd = sh.need[d] || {};
+    for (let s = 0; s <= SH_SLOTS; s++) { const n = s < SH_SLOTS ? nd[s] : null, v = n != null ? g.half[d][s] - n : null;
+      if (v != null && v < -0.01) { if (!run) run = { d, s0: s, s1: s + 1, min: v, h: 0 }; else { run.s1 = s + 1; run.min = Math.min(run.min, v); } run.h += -v / 2; }
+      else if (run) { out.push(run); run = null; } } }
+  return out.map(r => ({ ...r, day: SH_DAYS[r.d], from: shSlotTxt(r.s0), to: shSlotTxt(r.s1), max: Math.ceil(-r.min - 1e-9) }));
+}
+const shH = v => `${v >= 100 ? Math.round(v) : Math.round(v * 10) / 10}h`;
+/** 店舗のコメント（シフトタブ） */
+function shiftLines(sh, o) {
+  if (!sh) return [{ t: 'この店舗のシフト表（パターンシフト基本線）がありません。' }];
+  const g = shiftGrid(sh, ''), gH = shiftGrid(sh, 'H'), gK = shiftGrid(sh, 'K'), L = [], c = sh.counts || {};
+  const wd = g.hrs.slice(0, 7).map((v, d) => ({ d: SH_DAYS[d], v })), wk = wd.slice(0, 5).reduce((t, x) => t + x.v, 0) / 5, we = (wd[5].v + wd[6].v) / 2;
+  L.push({ t: `・週の登録人時：${shH(g.week)}（ホール${shH(gH.week)}・キッチン${shH(gK.week)}）${o && o.label ? `　※${o.label}` : ''}` });
+  L.push({ t: `・曜日別の登録人時：${wd.map(x => `${x.d}${Math.round(x.v)}`).join('・')}（平日平均${Math.round(wk)}h・土日平均${Math.round(we)}h）` });
+  const mn = [...wd].sort((x, y) => x.v - y.v)[0];
+  L.push({ t: `　最も少ない曜日：${mn.d}曜 ${shH(mn.v)}`, d: true });
+  L.push({ t: `・提出状況：在籍${c.zai}名・提出${c.sub}名・未提出${c.unsub}名${sh.unsub && sh.unsub.length ? `（${sh.unsub.map(u => u.name).join('、')}）` : ''}` });
+  const sh2 = shiftShort(sh);
+  if (!sh2) L.push({ t: '・必要人数：シフト表の「必要人数（入力）」が空欄のため、不足は出していません（入力すると不足の時間帯が出ます）' });
+  else if (!sh2.length) L.push({ t: '・必要人数との比較：不足する時間帯はありません' });
+  else {
+    const tot = sh2.reduce((t, r) => t + r.h, 0), top = [...sh2].sort((x, y) => y.h - x.h);
+    L.push({ t: `・不足：${sh2.length}か所・計${shH(tot)}（${top.slice(0, 3).map(r => `${r.day}曜${r.from}〜${r.to}最大${r.max}名`).join('、')}${top.length > 3 ? ' ほか' : ''}）` });
+    if (top.length > 3) L.push({ t: `　すべて：${sh2.map(r => `${r.day}${r.from}〜${r.to}（−${r.max}）`).join('、')}`, d: true });
+  }
+  return L;
+}
+/** エリアのコメント（シフトタブ） */
+function shiftAreaLines(list, o) {
+  const xs = list.filter(x => x.sh);
+  if (!xs.length) return [{ t: 'シフト表（パターンシフト基本線）がまだ読めていません。' }];
+  const L = [], gs = xs.map(x => ({ ...x, g: shiftGrid(x.sh, ''), short: shiftShort(x.sh) }));
+  const avg = gs.reduce((t, x) => t + x.g.week, 0) / gs.length;
+  L.push({ t: `・シフト表${o && o.label ? `（${o.label}）` : ''}：${xs.length}／${list.length}店分` });
+  L.push({ t: `・登録人時（1店・週の平均）：${Math.round(avg)}h` });
+  const lo = [...gs].sort((x, y) => x.g.week - y.g.week).slice(0, 3);
+  if (gs.length > 1) L.push({ t: `・登録人時が少ない店：${lo.map(x => `${x.name} ${Math.round(x.g.week)}h`).join('、')}` });
+  const un = gs.filter(x => (x.sh.counts.unsub || 0) > 0);
+  L.push({ t: un.length ? `・未提出：計${un.reduce((t, x) => t + x.sh.counts.unsub, 0)}名（${un.map(x => `${x.name}${x.sh.counts.unsub}名`).join('、')}）` : '・未提出：なし' });
+  const withNeed = gs.filter(x => x.short);
+  if (withNeed.length) {
+    const ng = withNeed.filter(x => x.short.length);
+    L.push({ t: `・必要人数：入力あり${withNeed.length}店${ng.length ? `。不足あり：${ng.map(x => `${x.name}（${x.short.length}か所）`).join('、')}` : '。不足なし'}` });
+  } else L.push({ t: '・必要人数：どの店も未入力のため、人数の多い少ないで見てください（各店のシフト表の黄色の行に入れると不足が出ます）', d: true });
+  return L;
+}
+
+if (typeof module !== 'undefined') module.exports = { SH_DAYS, isShiftBook, extractShift, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };

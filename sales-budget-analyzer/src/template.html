@@ -126,6 +126,18 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 .heat .h { color: var(--muted); font-weight: 700; font-size: .72rem; padding: 4px; line-height: 1.3; }
 .heat .c { border-radius: 4px; padding: 8px 6px; text-align: center; font-variant-numeric: tabular-nums; line-height: 1.3; cursor: default; }
 .heat .c b { display: block; font-size: .95rem; }
+.sh-heat { display: grid; gap: 2px; font-size: .78rem; min-width: 560px; }
+.sh-heat .h { color: var(--muted); font-weight: 700; font-size: .72rem; padding: 2px; text-align: center; }
+.sh-heat .h.d { text-align: left; padding-left: 4px; align-self: center; }
+.sh-heat .c { border-radius: 4px; padding: 6px 2px; text-align: center; font-variant-numeric: tabular-nums; line-height: 1.2; background: var(--panel); cursor: default; min-height: 2.2em; }
+.sh-heat .c.dk { color: #fff; }
+.sh-heat .c.ng { background: color-mix(in srgb, var(--neg) 22%, var(--panel)); outline: 2px solid var(--neg); outline-offset: -2px; font-weight: 700; }
+.sh-heat .c small { display: block; color: var(--neg-ink); font-size: .7rem; }
+.sh-heat .c.sum { background: transparent; font-weight: 700; text-align: right; }
+.sh-bar { display: grid; grid-template-columns: 1.6em 1fr 4em; align-items: center; gap: 6px; font-size: .82rem; margin: 3px 0; }
+.sh-bar .b { display: flex; height: 14px; background: var(--mid); border-radius: 3px; overflow: hidden; }
+.sh-bar .b i { display: block; height: 100%; }
+.sh-bar .v { text-align: right; font-variant-numeric: tabular-nums; }
 .legend { display: flex; align-items: center; gap: 8px; font-size: .75rem; color: var(--muted); flex-wrap: wrap; }
 .legend .ramp { width: 160px; height: 10px; border-radius: 3px; background: linear-gradient(90deg, color-mix(in oklab, var(--neg) 75%, var(--mid)), var(--mid), color-mix(in oklab, var(--pos) 75%, var(--mid))); }
 
@@ -360,6 +372,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     <button type="button" role="tab" id="tabSales" aria-selected="true">売上分析</button>
     <button type="button" role="tab" id="tabCost" aria-selected="false">原価分析</button>
     <button type="button" role="tab" id="tabLabor" aria-selected="false">人（労働時間・雑給）</button>
+    <button type="button" role="tab" id="tabShift" aria-selected="false">シフト</button>
     <button type="button" role="tab" id="tabGuest" aria-selected="false">NPS・満卓率</button>
     <button type="button" role="tab" id="tabTenure" aria-selected="false">採用・定着</button>
     <button type="button" role="tab" id="tabCompany" aria-selected="false">FC企業別</button>
@@ -478,6 +491,20 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       <p class="small muted" style="margin:2px 0 8px">各卓が使われていた時間（注文〜会計）の割合を1時間ごとに出したもの（1分＝1コマ。「全卓が同時に埋まっていた時間」ではない）。<b>事業部目標は4時間平均で85%以上</b>。赤字＝85%未満。どの時間帯が低いかで、A：全時間帯が低い＝営業全体が円滑でない／B：17時台だけ低い＝立ち上がり／C：20時台だけ低い＝後段の集客、と推察します。色が濃いほど高い。</p>
       <div class="grid2"><div class="tbl"><table id="mtTbl"></table></div><div class="tbl"><table id="mtWeekTbl"></table></div></div>
       <div class="tbl" id="stayWrap" hidden style="margin-top:10px"><table id="stayTbl"></table></div>
+    </div>
+    </div>
+    <div class="stack" data-tab="shift" hidden>
+    <div id="shBox" hidden>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
+        <h3>曜日 × 時間の出勤可能人数<span class="small muted" id="shSrc" style="font-weight:400;margin-left:8px"></span></h3>
+        <div class="seg" role="group" aria-label="ポジション"><button type="button" id="shPosA" aria-pressed="true">全員</button><button type="button" id="shPosH" aria-pressed="false">ホール</button><button type="button" id="shPosK" aria-pressed="false">キッチン</button></div>
+      </div>
+      <p class="small muted" style="margin:2px 0 8px">パターンシフト（本人が「この時間なら出られる」と登録した時間）から、1時間ごとの平均人数を出しています。実際のシフトではありません。色が濃いほど人が多く、薄いところが手薄な時間。<span id="shNote"></span></p>
+      <div class="tbl"><div id="shHeat"></div></div>
+      <h3 style="margin-top:14px">曜日別の登録人時</h3>
+      <div class="lg"><span><i style="background:var(--c1)"></i>ホール</span><span><i style="background:var(--c2)"></i>キッチン</span><span><i style="background:var(--c0)"></i>そのほか（兼務・店舗）</span></div>
+      <div id="shBars"></div>
+      <details style="margin-top:12px"><summary id="shPeopleSum">個人別の登録</summary><div class="tbl"><table id="shPeople"></table></div></details>
     </div>
     </div>
     <div class="stack" data-tab="tenure" hidden>
@@ -670,6 +697,8 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       wb = XLSX.read(buf, { type: 'array', cellDates: true, dense: true, sheets: [SHEET_CUR, SHEET_PREV] });
       if (!findSheet(wb, SHEET_CUR)) wb = XLSX.read(buf, { type: 'array', cellDates: true, dense: true });
     }
+    // シフト表（パターンシフト基本線）
+    if (isShiftBook(wb)) return { name: f.name, shift: extractShift(XLSX, wb, f.name) };
     // 標準比マスタ（見込君）
     if (isStdBook(wb)) return { name: f.name, std: extractStd(XLSX, wb) };
     // NPS（お客様アンケート）
@@ -825,6 +854,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       + (HIST && HIST.nps && Object.keys(HIST.nps).length ? `<li><span class="label">NPSの履歴</span> ${[...new Set(Object.values(HIST.nps).map(x => x.ym))].sort().map(ymTxt).join('・')}</li>` : '')
       + (HIST && Object.keys(HIST.tc).length ? `<li><span class="label">採用・定着の履歴</span> タイムカード ${[...new Set(Object.values(HIST.tc).map(x => x.ym))].sort().map(ymTxt).join('・')}<span class="muted">／時給データ ${[...new Set(Object.values(HIST.wage).map(x => x.ym))].sort().map(ymTxt).join('・') || 'なし'}</span></li>` : '')
       + item('タイムカード', S.tc) + item('勤務スケジュール', S.ws) + (S.wage ? `<li><span class="label">時給データ</span> ${esc(S.wage.name)} <span class="muted">${S.wage.rows.length.toLocaleString('ja-JP')}名</span></li>` : '<li class="muted"><span class="label">時給データ</span> なし</li>')
+      + (GAS && SHIFT && (SHIFT.folder || SHIFT.err) ? `<li><span class="label">シフト表</span> ${SHIFT.err ? `<span class="neg">読めませんでした（${esc(SHIFT.err)}）</span>` : `${esc(SHIFT.folder)} <span class="muted">${Object.keys(SHIFT.files || {}).length}店分（シフトタブを開くと表示中の店の分を読みます）</span>`}</li>` : '')
       + (GAS && (EV || EV_ERR) ? `<li><span class="label">出来事表</span> ${EV ? `読み込み済み <span class="muted">${Object.keys(EV.stores || {}).length}店・期間限定${(EV.fairs || []).length}件・販促${(EV.promos || []).length}件</span>` : `<span class="neg">読めませんでした（${esc(EV_ERR)}）</span>`}</li>` : '')
       + (S.nps ? `<li><span class="label">NPS</span> ${esc(S.nps.name)} <span class="muted">${esc(S.nps.data.period)}・${Object.keys(S.nps.data.stores).length}店</span></li>` : '<li class="muted"><span class="label">NPS（訪問資料に使う）</span> なし</li>')
       + (S.mantaku ? `<li><span class="label">満卓率</span> ${esc(S.mantaku.name)} <span class="muted">${S.mantaku.data.latest ? ymTxt(S.mantaku.data.latest) + 'まで' : ''}・${Object.keys(S.mantaku.data.months).length}か月分</span></li>` : '<li class="muted"><span class="label">満卓率</span> なし</li>')
@@ -991,6 +1021,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       const M = k => { touched.push(k); return (ST.months[k] = ST.months[k] ? { ...ST.months[k] } : {}); };
       const loadedCur = [], npsGot = [];
       for (const g of got) {
+        if (g.shift) { shiftLocal(g.shift); continue; }
         const k = kOf(g);
         if (g.cur) { const m = M(k); m.cur = { name: g.name, rows: g.cur, file: g.file }; m.prev = g.prev.length ? { name: g.name + '（前年シート）', rows: g.prev, file: g.file, sheet: 'prev' } : (m.prev || null); loadedCur.push(k); }
         else if (g.raw) { if (isPrevRaw(k)) M(k + 12).prev = { name: g.name, rows: g.raw, file: g.file }; else { M(k).cur = { name: g.name, rows: g.raw, file: g.file }; loadedCur.push(k); } }
@@ -1174,7 +1205,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 
   function render() {
     const a = R.area;
-    $('tabSales').setAttribute('aria-selected', tab === 'sales'); $('tabCost').setAttribute('aria-selected', tab === 'cost'); $('tabLabor').setAttribute('aria-selected', tab === 'labor'); $('tabTenure').setAttribute('aria-selected', tab === 'tenure'); $('tabGuest').setAttribute('aria-selected', tab === 'guest'); $('tabCompany').setAttribute('aria-selected', tab === 'company'); $('tabPerf').setAttribute('aria-selected', tab === 'perf');
+    $('tabSales').setAttribute('aria-selected', tab === 'sales'); $('tabCost').setAttribute('aria-selected', tab === 'cost'); $('tabLabor').setAttribute('aria-selected', tab === 'labor'); $('tabShift').setAttribute('aria-selected', tab === 'shift'); $('tabTenure').setAttribute('aria-selected', tab === 'tenure'); $('tabGuest').setAttribute('aria-selected', tab === 'guest'); $('tabCompany').setAttribute('aria-selected', tab === 'company'); $('tabPerf').setAttribute('aria-selected', tab === 'perf');
     $('tabPerf').hidden = !perfOn();
     if (tab === 'perf' && !perfOn()) { tab = 'sales'; document.querySelectorAll('[data-tab]').forEach(el => { el.hidden = el.dataset.tab !== tab; }); $('tabSales').setAttribute('aria-selected', true); $('tabPerf').setAttribute('aria-selected', false); }
     $('storeCard').hidden = tab === 'company' || tab === 'perf'; $('storeSelWrap').hidden = $('storeCard').hidden;
@@ -1199,6 +1230,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     $('areaTitle').textContent = `${R.titleLabel}（${R.stores.length}店）`;
     if (tab === 'cost') { renderCost(); return; }
     if (tab === 'labor') { renderLabor(); return; }
+    if (tab === 'shift') { renderShift(); return; }
     if (tab === 'tenure') { renderTenure(); return; }
     if (tab === 'guest') { renderGuest(); return; }
     if (tab === 'company') { renderCompany(); return; }
@@ -1233,6 +1265,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     if (!s) return;
     if (tab === 'cost') { renderStoreCost(s); return; }
     if (tab === 'labor') { renderStoreLabor(s); return; }
+    if (tab === 'shift') { renderStoreShift(s); return; }
     if (tab === 'tenure') { renderStoreTenure(s); return; }
     if (tab === 'guest') { renderStoreGuest(s); return; }
     $('storeName').innerHTML = `${esc(s.name)} <span class="pill ${s.diff >= 0 ? 'ok' : 'ng'}">${s.diff >= 0 ? '予算達成' : '予算未達'}</span>`;
@@ -1388,6 +1421,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
    * 「　」で始まる補足は直前の項目の下に小さく。▲の金額は赤、＋の金額は青。前月の課題は状況ごとに1行
    */
   const CM_SECTIONS = [
+    ['シフト（パターンシフト）', /^(シフト表|登録人時|週の登録人時|曜日別の登録人時|最も少ない曜日|提出状況|未提出|必要人数|不足)/],
     ['課題と対策（下書き）', /^一番の課題|^対策|^目標/],
     ['出来事・販促', /^(今月|前年同月)の(出来事|全体出来事|店舗販促)|^期間限定メニュー|^販促/],
     ['NPS・QSCs', /^NPS|QSC/],
@@ -2334,6 +2368,99 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   }
   /* ---------- NPS・満卓率タブ ---------- */
   const npsOf = code => S && S.nps ? S.nps.data.stores[code] || null : null;
+  /* ===== シフト（パターンシフト基本線）：共有ドライブのシフトフォルダから、表示中の店の分だけ読む ===== */
+  let SHIFT = null, shPos = '';
+  const shOf = code => SHIFT && SHIFT.data ? SHIFT.data[shKey(code)] || null : null;
+  const shLabel = () => SHIFT && SHIFT.folder ? SHIFT.folder.replace(/パターンシフト基本線.*/, '') + 'パターン' : '';
+  function shiftLocal(sh) { if (!sh) return; SHIFT = SHIFT || { files: {}, data: {}, folder: '', err: '' }; SHIFT.data[shKey(sh.code)] = sh; }
+  async function ensureShift() {
+    if (!GAS || !SHIFT || !SHIFT.files || !R) return;
+    SHIFT.loading = SHIFT.loading || new Set();
+    const need = R.stores.map(s => shKey(s.code)).filter(k => SHIFT.files[k] && !SHIFT.data[k] && !SHIFT.loading.has(k) && !(SHIFT.bad || {})[k]);
+    if (!need.length) return;
+    need.forEach(k => SHIFT.loading.add(k));
+    for (let i = 0; i < need.length; i += 4) {
+      await Promise.all(need.slice(i, i + 4).map(k => call('getFile', SHIFT.files[k].id).then(r => {
+        const bin = atob(r.b64), u = new Uint8Array(bin.length); for (let j = 0; j < bin.length; j++) u[j] = bin.charCodeAt(j);
+        const sh = extractShift(XLSX, XLSX.read(u, { type: 'array', dense: true }), r.name);
+        if (sh) SHIFT.data[k] = sh; else (SHIFT.bad = SHIFT.bad || {})[k] = '形式が違います';
+      }).catch(e => { (SHIFT.bad = SHIFT.bad || {})[k] = e.message || String(e); }).finally(() => SHIFT.loading.delete(k))));
+      if (tab === 'shift') render();
+    }
+  }
+  const shNum = v => Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1);
+  function renderShift() {
+    $('storeTblTitle').textContent = '店舗別 シフトの登録状況（パターンシフト基本線）';
+    ensureShift();
+    const list = R.stores.map(s => ({ s, name: s.name, sh: shOf(s.code) })), xs = list.filter(x => x.sh), lbl = shLabel();
+    const loading = SHIFT && SHIFT.loading && SHIFT.loading.size, gs = xs.map(x => ({ ...x, g: shiftGrid(x.sh, ''), short: shiftShort(x.sh) }));
+    const avg = gs.length ? gs.reduce((t, x) => t + x.g.week, 0) / gs.length : null, un = gs.reduce((t, x) => t + (x.sh.counts.unsub || 0), 0), wn = gs.filter(x => x.short);
+    $('kpis').innerHTML = kpi('シフト表', `${xs.length}／${list.length}店`, loading ? `読み込み中…（残り${loading}店）` : lbl || (GAS ? '' : 'シフト表の .xlsx を入れると出ます'))
+      + (avg != null ? kpi('登録人時（1店・週）', `${Math.round(avg)}h`, '本人が出られると登録した時間の合計') : '')
+      + (gs.length ? kpi('未提出', `${un}名`, `${gs.filter(x => x.sh.counts.unsub > 0).length}店`, un ? 'neg' : 'pos') : '')
+      + (wn.length ? kpi('必要人数に足りない店', `${wn.filter(x => x.short.length).length}／${wn.length}店`, '必要人数の入っている店のうち', wn.some(x => x.short.length) ? 'neg' : 'pos') : '');
+    R.area.shiftLines = shiftAreaLines(list, { label: lbl });
+    const why = !GAS ? '' : !SHIFT ? 'シフトのフォルダを読み込み中です…' : SHIFT.err ? `シフトのフォルダを読めませんでした（${SHIFT.err}）` : '';
+    setCmt('areaComment', why || commentText(R.area.shiftLines, detail));
+    list.forEach(x => { x.s.shiftLines = shiftLines(x.sh, { label: lbl }); });
+    const rows = [...list].sort((x, y) => (x.sh ? shiftGrid(x.sh, '').week : 1e9) - (y.sh ? shiftGrid(y.sh, '').week : 1e9));
+    const mx = Math.max(1, ...gs.flatMap(x => x.g.hrs.slice(0, 7)));
+    $('storeTbl').innerHTML = `<thead><tr><th>店舗</th>${R.multiArea ? '<th>営業部</th>' : ''}<th class="n">在籍</th><th class="n">提出</th><th class="n">未提出</th><th class="n">登録人時<br><small>週</small></th>${SH_DAYS.slice(0, 7).map(d => `<th class="n">${d}</th>`).join('')}<th class="n">ホール</th><th class="n">キッチン</th><th class="n">不足<br><small>必要人数比</small></th></tr></thead><tbody>`
+      + rows.map(({ s, sh }) => {
+        const head = `<tr class="pick" tabindex="0" data-code="${esc(s.code)}" aria-selected="${s.code === cur}"><td>${esc(s.name)}</td>${R.multiArea ? `<td class="muted">${esc(s.area)}</td>` : ''}`;
+        if (!sh) { const k = shKey(s.code), st = SHIFT && SHIFT.loading && SHIFT.loading.has(k) ? '読み込み中…' : SHIFT && SHIFT.bad && SHIFT.bad[k] ? `読めませんでした（${esc(SHIFT.bad[k])}）` : 'シフト表なし'; return head + `<td class="muted" colspan="13">${st}</td></tr>`; }
+        const g = shiftGrid(sh, ''), c = sh.counts, sr = shiftShort(sh);
+        return head + `<td class="n">${c.zai}</td><td class="n">${c.sub}</td><td class="n ${c.unsub ? 'neg' : ''}">${c.unsub ? `<b>${c.unsub}</b>` : 0}</td><td class="n"><b>${Math.round(g.week)}</b></td>`
+          + g.hrs.slice(0, 7).map(v => `<td class="n" style="background:color-mix(in srgb, var(--c1) ${Math.round(v / mx * 45)}%, transparent)">${Math.round(v)}</td>`).join('')
+          + `<td class="n muted">${Math.round(shiftGrid(sh, 'H').week)}</td><td class="n muted">${Math.round(shiftGrid(sh, 'K').week)}</td>`
+          + `<td class="n">${!sr ? '<span class="muted">未入力</span>' : sr.length ? `<span class="neg"><b>${sr.length}か所</b></span>` : '<span class="pos">なし</span>'}</td></tr>`;
+      }).join('') + '</tbody>';
+    $('storeTbl').querySelectorAll('tr.pick').forEach(tr => {
+      const go = () => { cur = tr.dataset.code; render(); $('storeCard').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); };
+      tr.addEventListener('click', go); tr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+    });
+    $('storeSel').innerHTML = R.stores.map(s => `<option value="${esc(s.code)}"${s.code === cur ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
+    renderStore();
+  }
+  function renderStoreShift(s) {
+    $('storeName').textContent = s.name;
+    const sh = shOf(s.code), lbl = shLabel();
+    $('shBox').hidden = !sh;
+    if (!sh) { $('sKpis').innerHTML = ''; setCmt('storeComment', commentText(shiftLines(null), detail)); return; }
+    const g = shiftGrid(sh, ''), c = sh.counts, sr = shiftShort(sh), wk = g.hrs.slice(0, 5).reduce((t, v) => t + v, 0) / 5, we = (g.hrs[5] + g.hrs[6]) / 2;
+    $('sKpis').innerHTML = kpi('登録人時（週）', `${Math.round(g.week)}h`, `ホール ${Math.round(shiftGrid(sh, 'H').week)}h・キッチン ${Math.round(shiftGrid(sh, 'K').week)}h`)
+      + kpi('平日平均／土日平均', `${Math.round(wk)}h／${Math.round(we)}h`, '1日あたりの登録人時')
+      + kpi('提出', `${c.sub}／${c.zai}名`, c.unsub ? `未提出 ${c.unsub}名` : '全員提出', c.unsub ? 'neg' : 'pos')
+      + kpi('必要人数との比較', !sr ? '未入力' : sr.length ? `不足${sr.length}か所` : '不足なし', !sr ? 'シフト表の黄色の行に入れると出ます' : sr.length ? `計${Math.round(sr.reduce((t, r) => t + r.h, 0))}人時` : '', sr && sr.length ? 'neg' : sr ? 'pos' : '');
+    setCmt('storeComment', commentText(shiftLines(sh, { label: lbl }), detail));
+    $('shSrc').textContent = `${lbl ? lbl + '・' : ''}${sh.file || ''}`;
+    ['', 'H', 'K'].forEach(p => $('shPos' + (p || 'A')).setAttribute('aria-pressed', shPos === p));
+    // ヒートマップ：曜日×1時間。数字＝その1時間の平均人数、色が濃いほど多い。赤＝必要人数より少ない
+    const G = shiftGrid(sh, shPos), gH = shiftGrid(sh, 'H'), gK = shiftGrid(sh, 'K'), hours = []; for (let h = g.h0; h < g.h1; h++) hours.push(h);
+    const hasHol = sh.people.some(p => p.days[7]), days = SH_DAYS.map((d, i) => i).filter(i => i < 7 || hasHol);
+    const mx = Math.max(1, ...days.flatMap(d => G.hour[d].map(x => x.n)));
+    let h = `<div class="sh-heat" style="grid-template-columns:2.6em repeat(${hours.length}, minmax(30px, 1fr)) 3.8em"><div class="h"></div>${hours.map(x => `<div class="h">${x}</div>`).join('')}<div class="h">人時</div>`;
+    days.forEach(d => {
+      h += `<div class="h d">${SH_DAYS[d]}</div>`;
+      G.hour[d].forEach((x, i) => {
+        const gap = shPos ? null : x.gap, p = Math.round(x.n / mx * 85), ng = gap != null && gap < -0.01;
+        const tip = `${SH_DAYS[d]}${d < 7 ? '曜' : '日'} ${x.h}時台|平均 ${shNum(x.n)}人（ホール ${shNum(gH.hour[d][i].n)}・キッチン ${shNum(gK.hour[d][i].n)}）${x.need != null && !shPos ? `|必要 ${shNum(x.need)}人・${ng ? `不足 ${shNum(-gap)}人` : '足りています'}` : ''}`;
+        h += `<div class="c${ng ? ' ng' : ''}${p > 50 ? ' dk' : ''}" style="${ng ? '' : `background:color-mix(in srgb, var(--c1) ${p}%, var(--panel))`}" data-tip="${esc(tip)}">${x.n > 0.05 ? shNum(x.n) : ''}${ng ? `<small>−${shNum(-gap)}</small>` : ''}</div>`;
+      });
+      h += `<div class="c sum">${Math.round(G.hrs[d])}</div>`;
+    });
+    $('shHeat').innerHTML = h + '</div>';
+    $('shNote').textContent = sh.need ? (shPos ? '不足（赤）は「全員」のときだけ出します（必要人数はホール・キッチンを分けずに入っているため）。' : '赤＝シフト表の「必要人数（入力）」より少ない時間（小さい数字＝足りない人数。30分ごとに比べて少ない方）。') : '必要人数がシフト表に入っていないため、不足は出していません。色の薄いところが手薄な時間です。';
+    // 曜日別の登録人時（ホール／キッチン／そのほか）
+    const gO = shiftGrid(sh, 'O'), bm = Math.max(1, ...days.map(d => g.hrs[d]));
+    $('shBars').innerHTML = days.map(d => `<div class="sh-bar"><span class="d">${SH_DAYS[d]}</span><span class="b">${[[gH, 'var(--c1)', 'ホール'], [gK, 'var(--c2)', 'キッチン'], [gO, 'var(--c0)', 'そのほか']].map(([x, col, n]) => x.hrs[d] > 0 ? `<i style="width:${x.hrs[d] / bm * 100}%;background:${col}" data-tip="${esc(`${SH_DAYS[d]} ${n} ${Math.round(x.hrs[d])}h`)}"></i>` : '').join('')}</span><span class="v">${Math.round(g.hrs[d])}h</span></div>`).join('');
+    // 個人別（シフト表の「個人別週間」）
+    const ps = sh.people.filter(p => shPosOk(p, shPos));
+    $('shPeopleSum').textContent = `個人別の登録（${ps.length}名${shPos ? `・${shPos === 'H' ? 'ホール' : 'キッチン'}` : ''}）`;
+    $('shPeople').innerHTML = `<thead><tr><th>氏名</th><th>ポジ</th>${SH_DAYS.map(d => `<th>${d}</th>`).join('')}<th class="n">週h</th></tr></thead><tbody>`
+      + ps.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.pos)}</td>${p.raw.map(v => `<td class="small">${esc(v)}</td>`).join('')}<td class="n">${shNum(p.days.slice(0, 7).reduce((t, r) => t + (r ? r[1] - r[0] : 0), 0))}</td></tr>`).join('')
+      + (sh.unsub || []).map(u => `<tr class="muted"><td>${esc(u.name)}</td><td>${esc(u.pos)}</td><td colspan="${SH_DAYS.length + 1}">未提出（${esc(u.kind || '')}）</td></tr>`).join('') + '</tbody>';
+  }
   function renderGuest() {
     $('storeTblTitle').textContent = '店舗別 NPS・QSC・満卓率';
     const A = R.area, M = S && S.mantaku ? S.mantaku.data.months[R.mtYm] : null, NP = S && S.nps ? S.nps.data : null;
@@ -2936,6 +3063,8 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   $('tabSales').addEventListener('click', () => setTab('sales'));
   $('tabCost').addEventListener('click', () => setTab('cost'));
   $('tabLabor').addEventListener('click', () => setTab('labor'));
+  $('tabShift').addEventListener('click', () => setTab('shift'));
+  [['shPosA', ''], ['shPosH', 'H'], ['shPosK', 'K']].forEach(([id, p]) => $(id).addEventListener('click', () => { shPos = p; renderStore(); }));
   $('tabTenure').addEventListener('click', () => setTab('tenure'));
   $('tabGuest').addEventListener('click', () => setTab('guest'));
   $('tabCompany').addEventListener('click', () => setTab('company'));
@@ -2951,7 +3080,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   });
   $('copyAll').addEventListener('click', e => {
     const q = t => '"' + t.replace(/"/g, '""') + '"';
-    const key = tab === 'cost' ? 'costLines' : tab === 'labor' ? 'laborLines' : tab === 'tenure' ? 'tenureLines' : tab === 'guest' ? 'guestLines' : 'lines';
+    const key = tab === 'cost' ? 'costLines' : tab === 'labor' ? 'laborLines' : tab === 'shift' ? 'shiftLines' : tab === 'tenure' ? 'tenureLines' : tab === 'guest' ? 'guestLines' : 'lines';
     const lines = [[R.scopeLabel, $('areaComment').value], ...R.stores.map(s => [s.name, s.code === cur ? $('storeComment').value : commentText(s[key] || [], detail)])];
     copy(lines.map(([n, c]) => `${n}\t${q(c)}`).join('\n'), e.currentTarget);
   });
@@ -3037,6 +3166,8 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       // 出来事表（スプレッドシート）：ファイルのダウンロードと並行して読む。読めなくても分析は続ける
       const evP = call('getEventsFile').then(r => { const bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
         EV = extractEvents(XLSX, XLSX.read(u, { type: 'array', cellDates: true, dense: true })); EV_ERR = ''; }).catch(e => { EV = null; EV_ERR = e.message || String(e); console.warn('出来事表を読めませんでした', e); });
+      // シフト表（パターンシフト基本線）：最新の月のフォルダのファイル一覧だけ。中身はシフトタブを開いたときに表示中の店の分を読む
+      const shP = call('listShiftFiles').then(r => { SHIFT = { ...r, files: Object.fromEntries((r.files || []).map(f => [shKey(f.code), f])), data: {}, err: '' }; }).catch(e => { SHIFT = { files: {}, data: {}, folder: '', err: e.message || String(e) }; console.warn('シフトのフォルダを読めませんでした', e); });
       // 採用・定着の履歴（各エリアの「履歴データ」フォルダ）
       let hist = null; try { const h = await call('getHistory', ids); hist = mergeHistory(null, { tc: h.tc.map(x => JSON.parse(x)), wage: h.wage.map(x => JSON.parse(x)), nps: (h.nps || []).map(x => JSON.parse(x)) }); } catch (e) { console.warn(e); }
       const files = []; let n = 0;
@@ -3057,7 +3188,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       const took = Math.round((Date.now() - t0) / 1000);
       if (stale()) return;
       HIST = hist;
-      await evP;
+      await evP; await shP;
       const ok = await handleFiles(files, { fresh: true, nosave: true, label: `${files.length}件のファイルを分析しています…`, done: `共有ドライブ「${label}」の最新ファイルで分析しています（${files.length}件中${hit}件は前に読んだものを使用・${need.length}件をダウンロード、${took}秒）。`, fail: e => { throw e; } });
       if (ok) {
         shownLabel = label; setTimeout(() => parseCache.prune().catch(() => {}), 5000);
