@@ -2833,13 +2833,13 @@ function extractShift(XLSX, wb, fileName) {
   const h = P.findIndex(r => r.some(c => t(c) === '氏名') && r.some(c => /^月曜?$/.test(t(c))));
   if (h < 0) return null;
   const H = P[h].map(t), ci = re => H.findIndex(c => re.test(c));
-  const cName = ci(/^氏名$/), cPos = ci(/^ポジ/), cSt = ci(/^状態$/), cNo = ci(/^No$/i);
+  const cName = ci(/^氏名$/), cPos = ci(/^ポジ/), cSt = ci(/^状態$/), cNo = ci(/^No$/i), cId = ci(/^従業員(番号|コード)/);
   const dCols = SH_DAYS.map(d => ci(new RegExp(`^${d}(曜日?|日)?$`)));
   const people = [];
   for (let r = h + 1; r < P.length; r++) {
     const x = P[r] || [], nm = t(x[cName]);
     if (!nm || /^合計/.test(nm) || (cNo >= 0 && !t(x[cNo]))) continue;
-    people.push({ name: nm, pos: cPos >= 0 ? t(x[cPos]) : '', st: cSt >= 0 ? t(x[cSt]) : '', raw: dCols.map(c => c >= 0 ? t(x[c]) : ''), days: dCols.map(c => c >= 0 ? shRange(x[c]) : null) });
+    people.push({ id: cId >= 0 ? t(x[cId]) : '', name: nm, pos: cPos >= 0 ? t(x[cPos]) : '', st: cSt >= 0 ? t(x[cSt]) : '', raw: dCols.map(c => c >= 0 ? t(x[c]) : ''), days: dCols.map(c => c >= 0 ? shRange(x[c]) : null) });
   }
   // 在籍・提出・未提出（「週間充足」の3行目の文）。なければ人数から
   const W = rows('週間充足'), info = W.slice(0, 6).map(r => r.map(t).join(' ')).join(' ');
@@ -2896,6 +2896,32 @@ function shiftShort(sh) {
       else if (run) { out.push(run); run = null; } } }
   return out.map(r => ({ ...r, day: SH_DAYS[r.d], from: shSlotTxt(r.s0), to: shSlotTxt(r.s1), max: Math.ceil(-r.min - 1e-9) }));
 }
+/** 前月との比較：曜日別の人時の差、1時間ごとの平均人数の差、いなくなった人・新しく登録した人（従業員番号、なければ氏名で照合） */
+function shiftDiff(sh, prev, pos) {
+  if (!sh || !prev) return null;
+  const a = shiftGrid(sh, pos || ''), b = shiftGrid(prev, pos || ''), h0 = Math.min(a.h0, b.h0), h1 = Math.max(a.h1, b.h1);
+  const hour = SH_DAYS.map((_, d) => { const o = []; for (let hh = h0; hh < h1; hh++) { const n = (a.half[d][hh * 2] + a.half[d][hh * 2 + 1]) / 2, p = (b.half[d][hh * 2] + b.half[d][hh * 2 + 1]) / 2; o.push({ h: hh, n, p, diff: n - p }); } return o; });
+  const key = p => p.id || p.name, act = x => x.people.filter(p => p.days.some(Boolean) && shPosOk(p, pos || ''));
+  const ka = new Set(act(sh).map(key)), kb = new Set(act(prev).map(key));
+  return { week: a.week - b.week, wCur: a.week, wPrev: b.week, hrs: a.hrs.map((v, d) => v - b.hrs[d]), hour, h0, h1,
+    gone: act(prev).filter(p => !ka.has(key(p))), added: act(sh).filter(p => !kb.has(key(p))), unsub: (sh.counts.unsub || 0) - (prev.counts.unsub || 0) };
+}
+/** 月ごとの推移：[{ym, week, hall, kitchen, unsub, zai}] */
+const shiftTrend = list => list.filter(x => x && x.sh).map(x => ({ ym: x.ym, week: shiftGrid(x.sh, '').week, hall: shiftGrid(x.sh, 'H').week, kitchen: shiftGrid(x.sh, 'K').week, unsub: x.sh.counts.unsub || 0, zai: x.sh.counts.zai || 0 }));
+const shSgn = (v, u) => `${v >= 0 ? '+' : '▲'}${Math.abs(v) >= 10 ? Math.abs(Math.round(v)) : Math.abs(Math.round(v * 10) / 10)}${u || ''}`;
+/** 前月比のコメント */
+function shiftDiffLines(D, o) {
+  if (!D) return [];
+  const L = [], days = D.hrs.slice(0, 7).map((v, d) => ({ d: SH_DAYS[d], v })).filter(x => Math.abs(x.v) >= 0.5).sort((x, y) => x.v - y.v);
+  const down = days.filter(x => x.v < 0);
+  L.push({ t: `・前月比（${o && o.prevLabel ? o.prevLabel : '前月'}）：週の登録人時 ${shSgn(D.week, 'h')}（${Math.round(D.wPrev)}h→${Math.round(D.wCur)}h）${down.length ? `。減った曜日：${down.slice(0, 3).map(x => `${x.d}${shSgn(x.v, 'h')}`).join('・')}` : ''}` });
+  const cells = []; D.hour.slice(0, 7).forEach((r, d) => r.forEach(c => { if (c.diff <= -1) cells.push({ d, ...c }); }));
+  cells.sort((x, y) => x.diff - y.diff);
+  if (cells.length) L.push({ t: `　人数が減った時間：${cells.slice(0, 3).map(c => `${SH_DAYS[c.d]}曜${c.h}時台${shSgn(c.diff, '人')}`).join('、')}${cells.length > 3 ? ` ほか${cells.length - 3}か所` : ''}`, d: true });
+  if (D.gone.length) L.push({ t: `・前月にいて今月の登録がない人：${D.gone.length}名（${D.gone.slice(0, 8).map(p => `${p.name}${p.pos ? `・${p.pos}` : ''}`).join('、')}${D.gone.length > 8 ? ' ほか' : ''}）` });
+  if (D.added.length) L.push({ t: `・新しく登録した人：${D.added.length}名（${D.added.slice(0, 8).map(p => `${p.name}${p.pos ? `・${p.pos}` : ''}`).join('、')}${D.added.length > 8 ? ' ほか' : ''}）`, d: !D.gone.length });
+  return L;
+}
 const shH = v => `${v >= 100 ? Math.round(v) : Math.round(v * 10) / 10}h`;
 /** 店舗のコメント（シフトタブ） */
 function shiftLines(sh, o) {
@@ -2907,6 +2933,7 @@ function shiftLines(sh, o) {
   const mn = [...wd].sort((x, y) => x.v - y.v)[0];
   L.push({ t: `　最も少ない曜日：${mn.d}曜 ${shH(mn.v)}`, d: true });
   L.push({ t: `・提出状況：在籍${c.zai}名・提出${c.sub}名・未提出${c.unsub}名${sh.unsub && sh.unsub.length ? `（${sh.unsub.map(u => u.name).join('、')}）` : ''}` });
+  if (o && o.prev) L.push(...shiftDiffLines(shiftDiff(sh, o.prev), o));
   const sh2 = shiftShort(sh);
   if (!sh2) L.push({ t: '・必要人数：シフト表の「必要人数（入力）」が空欄のため、不足は出していません（入力すると不足の時間帯が出ます）' });
   else if (!sh2.length) L.push({ t: '・必要人数との比較：不足する時間帯はありません' });
@@ -2923,10 +2950,14 @@ function shiftAreaLines(list, o) {
   if (!xs.length) return [{ t: 'シフト表（パターンシフト基本線）がまだ読めていません。' }];
   const L = [], gs = xs.map(x => ({ ...x, g: shiftGrid(x.sh, ''), short: shiftShort(x.sh) }));
   const avg = gs.reduce((t, x) => t + x.g.week, 0) / gs.length;
-  L.push({ t: `・シフト表${o && o.label ? `（${o.label}）` : ''}：${xs.length}／${list.length}店分` });
+  L.push({ t: `・シフト表：${o && o.label ? `${o.label}・` : ''}${xs.length}／${list.length}店分` });
   L.push({ t: `・登録人時（1店・週の平均）：${Math.round(avg)}h` });
   const lo = [...gs].sort((x, y) => x.g.week - y.g.week).slice(0, 3);
   if (gs.length > 1) L.push({ t: `・登録人時が少ない店：${lo.map(x => `${x.name} ${Math.round(x.g.week)}h`).join('、')}` });
+  const ds = xs.filter(x => x.prev).map(x => ({ name: x.name, D: shiftDiff(x.sh, x.prev) }));
+  if (ds.length) { const dn = ds.filter(x => x.D.week <= -1).sort((x, y) => x.D.week - y.D.week);
+    L.push({ t: `・前月比${o && o.prevLabel ? `（${o.prevLabel}）` : ''}：${dn.length ? `登録人時が減った店 ${dn.length}店（${dn.slice(0, 4).map(x => `${x.name}${shSgn(x.D.week, 'h')}`).join('、')}${dn.length > 4 ? ' ほか' : ''}）` : '登録人時が減った店はありません'}` });
+    const gone = ds.reduce((t, x) => t + x.D.gone.length, 0); if (gone) L.push({ t: `　前月にいて今月の登録がない人：計${gone}名（${ds.filter(x => x.D.gone.length).map(x => `${x.name}${x.D.gone.length}名`).join('、')}）`, d: true }); }
   const un = gs.filter(x => (x.sh.counts.unsub || 0) > 0);
   L.push({ t: un.length ? `・未提出：計${un.reduce((t, x) => t + x.sh.counts.unsub, 0)}名（${un.map(x => `${x.name}${x.sh.counts.unsub}名`).join('、')}）` : '・未提出：なし' });
   const withNeed = gs.filter(x => x.short);
@@ -2937,4 +2968,4 @@ function shiftAreaLines(list, o) {
   return L;
 }
 
-if (typeof module !== 'undefined') module.exports = { SH_DAYS, isShiftBook, extractShift, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };

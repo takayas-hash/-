@@ -497,13 +497,18 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     <div id="shBox" hidden>
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
         <h3>曜日 × 時間の出勤可能人数<span class="small muted" id="shSrc" style="font-weight:400;margin-left:8px"></span></h3>
-        <div class="seg" role="group" aria-label="ポジション"><button type="button" id="shPosA" aria-pressed="true">全員</button><button type="button" id="shPosH" aria-pressed="false">ホール</button><button type="button" id="shPosK" aria-pressed="false">キッチン</button></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><div class="seg" role="group" aria-label="表示"><button type="button" id="shViewN" aria-pressed="true">人数</button><button type="button" id="shViewD" aria-pressed="false">前月差</button></div><div class="seg" role="group" aria-label="ポジション"><button type="button" id="shPosA" aria-pressed="true">全員</button><button type="button" id="shPosH" aria-pressed="false">ホール</button><button type="button" id="shPosK" aria-pressed="false">キッチン</button></div></div>
       </div>
       <p class="small muted" style="margin:2px 0 8px">パターンシフト（本人が「この時間なら出られる」と登録した時間）から、1時間ごとの平均人数を出しています。実際のシフトではありません。色が濃いほど人が多く、薄いところが手薄な時間。<span id="shNote"></span></p>
       <div class="tbl"><div id="shHeat"></div></div>
       <h3 style="margin-top:14px">曜日別の登録人時</h3>
       <div class="lg"><span><i style="background:var(--c1)"></i>ホール</span><span><i style="background:var(--c2)"></i>キッチン</span><span><i style="background:var(--c0)"></i>そのほか（兼務・店舗）</span></div>
       <div id="shBars"></div>
+      <div id="shTrendBox">
+        <h3 style="margin-top:14px">月ごとの推移</h3>
+        <p class="small muted" style="margin:2px 0 8px">月ごとのフォルダ（パターンシフト基本線）の、週の登録人時。太線＝全員、青の点線＝ホール、オレンジの点線＝キッチン。下は在籍と未提出の人数。採用・定着タブの新規採用と並べると、採用が登録人時に表れているかがわかります。</p>
+        <div class="chart" id="shTrend"></div>
+      </div>
       <details style="margin-top:12px"><summary id="shPeopleSum">個人別の登録</summary><div class="tbl"><table id="shPeople"></table></div></details>
     </div>
     </div>
@@ -854,7 +859,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       + (HIST && HIST.nps && Object.keys(HIST.nps).length ? `<li><span class="label">NPSの履歴</span> ${[...new Set(Object.values(HIST.nps).map(x => x.ym))].sort().map(ymTxt).join('・')}</li>` : '')
       + (HIST && Object.keys(HIST.tc).length ? `<li><span class="label">採用・定着の履歴</span> タイムカード ${[...new Set(Object.values(HIST.tc).map(x => x.ym))].sort().map(ymTxt).join('・')}<span class="muted">／時給データ ${[...new Set(Object.values(HIST.wage).map(x => x.ym))].sort().map(ymTxt).join('・') || 'なし'}</span></li>` : '')
       + item('タイムカード', S.tc) + item('勤務スケジュール', S.ws) + (S.wage ? `<li><span class="label">時給データ</span> ${esc(S.wage.name)} <span class="muted">${S.wage.rows.length.toLocaleString('ja-JP')}名</span></li>` : '<li class="muted"><span class="label">時給データ</span> なし</li>')
-      + (GAS && SHIFT && (SHIFT.folder || SHIFT.err) ? `<li><span class="label">シフト表</span> ${SHIFT.err ? `<span class="neg">読めませんでした（${esc(SHIFT.err)}）</span>` : `${esc(SHIFT.folder)} <span class="muted">${Object.keys(SHIFT.files || {}).length}店分（シフトタブを開くと表示中の店の分を読みます）</span>`}</li>` : '')
+      + (GAS && (SHM || SH_ERR) ? `<li><span class="label">シフト表</span> ${SH_ERR ? `<span class="neg">読めませんでした（${esc(SH_ERR)}）</span>` : `${SHM.length}か月分 <span class="muted">${SHM.filter(m => m.ym).map(m => shYmTxt(m.ym)).join('・')}（分析する月のフォルダを使います。シフトタブを開くと表示中の店の分を読みます）</span>`}</li>` : '')
       + (GAS && (EV || EV_ERR) ? `<li><span class="label">出来事表</span> ${EV ? `読み込み済み <span class="muted">${Object.keys(EV.stores || {}).length}店・期間限定${(EV.fairs || []).length}件・販促${(EV.promos || []).length}件</span>` : `<span class="neg">読めませんでした（${esc(EV_ERR)}）</span>`}</li>` : '')
       + (S.nps ? `<li><span class="label">NPS</span> ${esc(S.nps.name)} <span class="muted">${esc(S.nps.data.period)}・${Object.keys(S.nps.data.stores).length}店</span></li>` : '<li class="muted"><span class="label">NPS（訪問資料に使う）</span> なし</li>')
       + (S.mantaku ? `<li><span class="label">満卓率</span> ${esc(S.mantaku.name)} <span class="muted">${S.mantaku.data.latest ? ymTxt(S.mantaku.data.latest) + 'まで' : ''}・${Object.keys(S.mantaku.data.months).length}か月分</span></li>` : '<li class="muted"><span class="label">満卓率</span> なし</li>')
@@ -2369,48 +2374,93 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   /* ---------- NPS・満卓率タブ ---------- */
   const npsOf = code => S && S.nps ? S.nps.data.stores[code] || null : null;
   /* ===== シフト（パターンシフト基本線）：共有ドライブのシフトフォルダから、表示中の店の分だけ読む ===== */
-  let SHIFT = null, shPos = '';
-  const shOf = code => SHIFT && SHIFT.data ? SHIFT.data[shKey(code)] || null : null;
-  const shLabel = () => SHIFT && SHIFT.folder ? SHIFT.folder.replace(/パターンシフト基本線.*/, '') + 'パターン' : '';
-  function shiftLocal(sh) { if (!sh) return; SHIFT = SHIFT || { files: {}, data: {}, folder: '', err: '' }; SHIFT.data[shKey(sh.code)] = sh; }
-  async function ensureShift() {
-    if (!GAS || !SHIFT || !SHIFT.files || !R) return;
-    SHIFT.loading = SHIFT.loading || new Set();
-    const need = R.stores.map(s => shKey(s.code)).filter(k => SHIFT.files[k] && !SHIFT.data[k] && !SHIFT.loading.has(k) && !(SHIFT.bad || {})[k]);
+  // SHM：月のフォルダの一覧（[{ym, name}]）。SHC：月ごとの読み込み状況（ファイル一覧・読んだ中身）。SH_LOCAL：画面に直接入れたシフト表
+  let SHM = null, SH_ERR = '', SHC = {}, SH_LOCAL = {}, shPos = '', shView = 'n';
+  /** 分析している月（予測月はその月） */
+  const shTarget = () => !R ? '' : R.plan ? `${Math.floor(R.plan.k / 12)}-${String(R.plan.k % 12 + 1).padStart(2, '0')}` : plYm(R.lastDate);
+  const shYmTxt = ym => { const [y, m] = String(ym).split('-').map(Number); return y && m ? `${y}年${m}月` : ''; };
+  /** 分析している月のフォルダ（フォルダ名の月）。なければそれより前でいちばん近い月 */
+  /** 月（フォルダ名の月）の読み込み状況。まだならファイル一覧を取りに行く */
+  function shGet(ym) {
+    let e = SHC[ym];
+    if (!e) {
+      const m = (SHM || []).find(x => x.ym === ym) || { ym, name: '' };
+      e = SHC[ym] = { ym, folder: m.name, files: null, data: {}, loading: new Set(), bad: {}, err: '' };
+      call('listShiftFiles', ym).then(r => { e.files = Object.fromEntries((r.files || []).map(f => [shKey(f.code), f])); }).catch(x => { e.err = x.message || String(x); }).finally(() => { if (tab === 'shift') render(); });
+    }
+    return e;
+  }
+  function shEntry() {
+    if (!GAS || !SHM) return null;
+    const t = shTarget(), m = SHM.filter(x => !x.ym || x.ym <= t).sort((a, b) => a.ym < b.ym ? 1 : -1)[0];
+    if (!m) return { none: true, target: t };
+    const e = shGet(m.ym); e.target = t;
+    return e;
+  }
+  /** 表示中の月の、ひとつ前の月のフォルダ（前月との比較用） */
+  function shPrevEntry() {
+    const e = shEntry(); if (!e || e.none || !e.ym) return null;
+    const m = SHM.filter(x => x.ym && x.ym < e.ym).sort((a, b) => a.ym < b.ym ? 1 : -1)[0];
+    return m ? shGet(m.ym) : null;
+  }
+  /** 推移用：表示中の月までの月（古い順・最大12か月） */
+  const shTrendMonths = () => { const e = shEntry(); if (!e || e.none || !e.ym) return []; return SHM.filter(x => x.ym && x.ym <= e.ym).sort((a, b) => a.ym < b.ym ? -1 : 1).slice(-12).map(x => x.ym); };
+  /** 指定した月の、指定した店のシフト表を読む（読み終わったら描き直す） */
+  async function shLoad(e, keys) {
+    if (!e || e.none || !e.files) return;
+    const need = keys.filter(k => e.files[k] && !e.data[k] && !e.loading.has(k) && !e.bad[k]);
     if (!need.length) return;
-    need.forEach(k => SHIFT.loading.add(k));
+    need.forEach(k => e.loading.add(k));
     for (let i = 0; i < need.length; i += 4) {
-      await Promise.all(need.slice(i, i + 4).map(k => call('getFile', SHIFT.files[k].id).then(r => {
+      await Promise.all(need.slice(i, i + 4).map(k => call('getFile', e.files[k].id).then(r => {
         const bin = atob(r.b64), u = new Uint8Array(bin.length); for (let j = 0; j < bin.length; j++) u[j] = bin.charCodeAt(j);
         const sh = extractShift(XLSX, XLSX.read(u, { type: 'array', dense: true }), r.name);
-        if (sh) SHIFT.data[k] = sh; else (SHIFT.bad = SHIFT.bad || {})[k] = '形式が違います';
-      }).catch(e => { (SHIFT.bad = SHIFT.bad || {})[k] = e.message || String(e); }).finally(() => SHIFT.loading.delete(k))));
+        if (sh) e.data[k] = sh; else e.bad[k] = '形式が違います';
+      }).catch(x => { e.bad[k] = x.message || String(x); }).finally(() => e.loading.delete(k))));
       if (tab === 'shift') render();
     }
   }
+  /** 表示中の月と前月は表示中の全店、推移は選んでいる店だけ読む */
+  function ensureShift() {
+    if (!R) return;
+    const keys = R.stores.map(s => shKey(s.code));
+    shLoad(shEntry(), keys); shLoad(shPrevEntry(), keys);
+    const cs = R.stores.find(x => x.code === cur) || R.stores[0];
+    if (cs) shTrendMonths().forEach(ym => shLoad(shGet(ym), [shKey(cs.code)]));
+  }
+  const shPrevLabel = () => { const p = shPrevEntry(); return p ? shYmTxt(p.ym) + 'パターン' : ''; };
+  const shPrevOf = code => { const p = shPrevEntry(); return p ? p.data[shKey(code)] || null : null; };
+  const shOf = code => { if (!GAS) return SH_LOCAL[shKey(code)] || null; const e = shEntry(); return e && !e.none ? e.data[shKey(code)] || SH_LOCAL[shKey(code)] || null : SH_LOCAL[shKey(code)] || null; };
+  /** 「2026年11月パターン」。分析の月と違う月のときは「※10月のシフトを表示」 */
+  /** 「2026年11月パターン」。分析の月のフォルダがないときは「2026年10月パターン・11月分なし」 */
+  const shLabel = () => { const e = shEntry(); if (!e || e.none || !e.ym) return e && e.folder ? e.folder : ''; const [, tm] = (e.target || '').split('-').map(Number);
+    return `${shYmTxt(e.ym)}パターン${e.ym !== e.target && tm ? `・${tm}月分なし` : ''}`; };
+  function shiftLocal(sh) { if (sh) SH_LOCAL[shKey(sh.code)] = sh; }
   const shNum = v => Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1);
   function renderShift() {
     $('storeTblTitle').textContent = '店舗別 シフトの登録状況（パターンシフト基本線）';
     ensureShift();
-    const list = R.stores.map(s => ({ s, name: s.name, sh: shOf(s.code) })), xs = list.filter(x => x.sh), lbl = shLabel();
-    const loading = SHIFT && SHIFT.loading && SHIFT.loading.size, gs = xs.map(x => ({ ...x, g: shiftGrid(x.sh, ''), short: shiftShort(x.sh) }));
+    const E = shEntry();
+    const list = R.stores.map(s => ({ s, name: s.name, sh: shOf(s.code), prev: shPrevOf(s.code) })), xs = list.filter(x => x.sh), lbl = shLabel(), plbl = shPrevLabel();
+    const loading = E && E.loading ? E.loading.size : 0, gs = xs.map(x => ({ ...x, g: shiftGrid(x.sh, ''), short: shiftShort(x.sh) }));
     const avg = gs.length ? gs.reduce((t, x) => t + x.g.week, 0) / gs.length : null, un = gs.reduce((t, x) => t + (x.sh.counts.unsub || 0), 0), wn = gs.filter(x => x.short);
     $('kpis').innerHTML = kpi('シフト表', `${xs.length}／${list.length}店`, loading ? `読み込み中…（残り${loading}店）` : lbl || (GAS ? '' : 'シフト表の .xlsx を入れると出ます'))
       + (avg != null ? kpi('登録人時（1店・週）', `${Math.round(avg)}h`, '本人が出られると登録した時間の合計') : '')
       + (gs.length ? kpi('未提出', `${un}名`, `${gs.filter(x => x.sh.counts.unsub > 0).length}店`, un ? 'neg' : 'pos') : '')
+      + (xs.some(x => x.prev) ? (dn => kpi('前月より登録人時が減った店', `${dn}／${xs.filter(x => x.prev).length}店`, plbl ? `${plbl}と比べて` : '', dn ? 'neg' : 'pos'))(xs.filter(x => x.prev && shiftDiff(x.sh, x.prev).week <= -1).length) : '')
       + (wn.length ? kpi('必要人数に足りない店', `${wn.filter(x => x.short.length).length}／${wn.length}店`, '必要人数の入っている店のうち', wn.some(x => x.short.length) ? 'neg' : 'pos') : '');
-    R.area.shiftLines = shiftAreaLines(list, { label: lbl });
-    const why = !GAS ? '' : !SHIFT ? 'シフトのフォルダを読み込み中です…' : SHIFT.err ? `シフトのフォルダを読めませんでした（${SHIFT.err}）` : '';
+    R.area.shiftLines = shiftAreaLines(list, { label: lbl, prevLabel: plbl });
+    const why = !GAS || xs.length ? '' : SH_ERR ? `シフトのフォルダを読めませんでした（${SH_ERR}）` : !SHM ? 'シフトのフォルダを読み込み中です…' : E && E.none ? `${shYmTxt(E.target)}以前のシフト表（パターンシフト基本線）のフォルダがありません。` : E && E.err ? `「${E.folder}」を読めませんでした（${E.err}）` : E && !E.files ? `「${E.folder}」のファイルを探しています…` : '';
     setCmt('areaComment', why || commentText(R.area.shiftLines, detail));
-    list.forEach(x => { x.s.shiftLines = shiftLines(x.sh, { label: lbl }); });
+    list.forEach(x => { x.s.shiftLines = shiftLines(x.sh, { label: lbl, prev: x.prev, prevLabel: plbl }); });
     const rows = [...list].sort((x, y) => (x.sh ? shiftGrid(x.sh, '').week : 1e9) - (y.sh ? shiftGrid(y.sh, '').week : 1e9));
     const mx = Math.max(1, ...gs.flatMap(x => x.g.hrs.slice(0, 7)));
-    $('storeTbl').innerHTML = `<thead><tr><th>店舗</th>${R.multiArea ? '<th>営業部</th>' : ''}<th class="n">在籍</th><th class="n">提出</th><th class="n">未提出</th><th class="n">登録人時<br><small>週</small></th>${SH_DAYS.slice(0, 7).map(d => `<th class="n">${d}</th>`).join('')}<th class="n">ホール</th><th class="n">キッチン</th><th class="n">不足<br><small>必要人数比</small></th></tr></thead><tbody>`
+    $('storeTbl').innerHTML = `<thead><tr><th>店舗</th>${R.multiArea ? '<th>営業部</th>' : ''}<th class="n">在籍</th><th class="n">提出</th><th class="n">未提出</th><th class="n">登録人時<br><small>週</small></th><th class="n">前月差</th>${SH_DAYS.slice(0, 7).map(d => `<th class="n">${d}</th>`).join('')}<th class="n">ホール</th><th class="n">キッチン</th><th class="n">不足<br><small>必要人数比</small></th></tr></thead><tbody>`
       + rows.map(({ s, sh }) => {
         const head = `<tr class="pick" tabindex="0" data-code="${esc(s.code)}" aria-selected="${s.code === cur}"><td>${esc(s.name)}</td>${R.multiArea ? `<td class="muted">${esc(s.area)}</td>` : ''}`;
-        if (!sh) { const k = shKey(s.code), st = SHIFT && SHIFT.loading && SHIFT.loading.has(k) ? '読み込み中…' : SHIFT && SHIFT.bad && SHIFT.bad[k] ? `読めませんでした（${esc(SHIFT.bad[k])}）` : 'シフト表なし'; return head + `<td class="muted" colspan="13">${st}</td></tr>`; }
-        const g = shiftGrid(sh, ''), c = sh.counts, sr = shiftShort(sh);
-        return head + `<td class="n">${c.zai}</td><td class="n">${c.sub}</td><td class="n ${c.unsub ? 'neg' : ''}">${c.unsub ? `<b>${c.unsub}</b>` : 0}</td><td class="n"><b>${Math.round(g.week)}</b></td>`
+        if (!sh) { const k = shKey(s.code), st = E && E.loading && E.loading.has(k) ? '読み込み中…' : E && E.bad && E.bad[k] ? `読めませんでした（${esc(E.bad[k])}）` : 'シフト表なし'; return head + `<td class="muted" colspan="14">${st}</td></tr>`; }
+        const g = shiftGrid(sh, ''), c = sh.counts, sr = shiftShort(sh), pv = list.find(x => x.s === s).prev, dw = pv ? g.week - shiftGrid(pv, '').week : null;
+        return head + `<td class="n">${c.zai}</td><td class="n">${c.sub}</td><td class="n ${c.unsub ? 'neg' : ''}">${c.unsub ? `<b>${c.unsub}</b>` : 0}</td><td class="n"><b>${Math.round(g.week)}</b></td><td class="n ${dw == null ? 'muted' : dw <= -1 ? 'neg' : dw >= 1 ? 'pos' : ''}">${dw == null ? '－' : (dw >= 0 ? '+' : '▲') + Math.abs(Math.round(dw))}</td>`
           + g.hrs.slice(0, 7).map(v => `<td class="n" style="background:color-mix(in srgb, var(--c1) ${Math.round(v / mx * 45)}%, transparent)">${Math.round(v)}</td>`).join('')
           + `<td class="n muted">${Math.round(shiftGrid(sh, 'H').week)}</td><td class="n muted">${Math.round(shiftGrid(sh, 'K').week)}</td>`
           + `<td class="n">${!sr ? '<span class="muted">未入力</span>' : sr.length ? `<span class="neg"><b>${sr.length}か所</b></span>` : '<span class="pos">なし</span>'}</td></tr>`;
@@ -2424,20 +2474,38 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   }
   function renderStoreShift(s) {
     $('storeName').textContent = s.name;
-    const sh = shOf(s.code), lbl = shLabel();
+    ensureShift();
+    const sh = shOf(s.code), lbl = shLabel(), prev = shPrevOf(s.code), plbl = shPrevLabel(), D = prev && sh ? shiftDiff(sh, prev, shPos) : null;
     $('shBox').hidden = !sh;
     if (!sh) { $('sKpis').innerHTML = ''; setCmt('storeComment', commentText(shiftLines(null), detail)); return; }
     const g = shiftGrid(sh, ''), c = sh.counts, sr = shiftShort(sh), wk = g.hrs.slice(0, 5).reduce((t, v) => t + v, 0) / 5, we = (g.hrs[5] + g.hrs[6]) / 2;
     $('sKpis').innerHTML = kpi('登録人時（週）', `${Math.round(g.week)}h`, `ホール ${Math.round(shiftGrid(sh, 'H').week)}h・キッチン ${Math.round(shiftGrid(sh, 'K').week)}h`)
       + kpi('平日平均／土日平均', `${Math.round(wk)}h／${Math.round(we)}h`, '1日あたりの登録人時')
+      + (D ? (d0 => kpi('前月比（登録人時）', `${d0.week >= 0 ? '+' : '▲'}${Math.abs(Math.round(d0.week))}h`, `${plbl}：${Math.round(d0.wPrev)}h${d0.gone.length ? `・登録がなくなった人 ${d0.gone.length}名` : ''}`, d0.week <= -1 ? 'neg' : 'pos'))(shiftDiff(sh, prev, '')) : '')
       + kpi('提出', `${c.sub}／${c.zai}名`, c.unsub ? `未提出 ${c.unsub}名` : '全員提出', c.unsub ? 'neg' : 'pos')
       + kpi('必要人数との比較', !sr ? '未入力' : sr.length ? `不足${sr.length}か所` : '不足なし', !sr ? 'シフト表の黄色の行に入れると出ます' : sr.length ? `計${Math.round(sr.reduce((t, r) => t + r.h, 0))}人時` : '', sr && sr.length ? 'neg' : sr ? 'pos' : '');
-    setCmt('storeComment', commentText(shiftLines(sh, { label: lbl }), detail));
+    setCmt('storeComment', commentText(shiftLines(sh, { label: lbl, prev, prevLabel: plbl }), detail));
     $('shSrc').textContent = `${lbl ? lbl + '・' : ''}${sh.file || ''}`;
     ['', 'H', 'K'].forEach(p => $('shPos' + (p || 'A')).setAttribute('aria-pressed', shPos === p));
+    if (!D && shView === 'd') shView = 'n';
+    $('shViewN').setAttribute('aria-pressed', shView === 'n'); $('shViewD').setAttribute('aria-pressed', shView === 'd'); $('shViewD').disabled = !D;
+    $('shViewD').title = D ? `${plbl}との差` : '前の月のシフト表がないため比べられません';
     // ヒートマップ：曜日×1時間。数字＝その1時間の平均人数、色が濃いほど多い。赤＝必要人数より少ない
     const G = shiftGrid(sh, shPos), gH = shiftGrid(sh, 'H'), gK = shiftGrid(sh, 'K'), hours = []; for (let h = g.h0; h < g.h1; h++) hours.push(h);
     const hasHol = sh.people.some(p => p.days[7]), days = SH_DAYS.map((d, i) => i).filter(i => i < 7 || hasHol);
+    if (shView === 'd' && D) {
+      // 前月差：その1時間の平均人数の差。赤＝減った、青＝増えた（±3人で最も濃く）
+      const hs = []; for (let x = D.h0; x < D.h1; x++) hs.push(x);
+      let hd = `<div class="sh-heat" style="grid-template-columns:2.6em repeat(${hs.length}, minmax(30px, 1fr)) 3.8em"><div class="h"></div>${hs.map(x => `<div class="h">${x}</div>`).join('')}<div class="h">人時</div>`;
+      days.forEach(d => {
+        hd += `<div class="h d">${SH_DAYS[d]}</div>`;
+        D.hour[d].forEach(x => { const v = x.diff, a = Math.min(1, Math.abs(v) / 3), z = Math.abs(v) < 0.05;
+          hd += `<div class="c${a > 0.6 ? ' dk' : ''}" style="background:${z ? 'var(--panel)' : `color-mix(in srgb, var(${v < 0 ? '--neg' : '--pos'}) ${Math.round(a * 80)}%, var(--panel))`}" data-tip="${esc(`${SH_DAYS[d]}${d < 7 ? '曜' : '日'} ${x.h}時台|今月 ${shNum(x.n)}人・${plbl} ${shNum(x.p)}人|差 ${v >= 0 ? '+' : '▲'}${shNum(Math.abs(v))}人`)}">${z ? '' : (v > 0 ? '+' : '−') + shNum(Math.abs(v))}</div>`; });
+        hd += `<div class="c sum ${D.hrs[d] <= -0.5 ? 'neg' : D.hrs[d] >= 0.5 ? 'pos' : ''}">${D.hrs[d] >= 0 ? '+' : '▲'}${Math.abs(Math.round(D.hrs[d]))}</div>`;
+      });
+      $('shHeat').innerHTML = hd + '</div>';
+      $('shNote').textContent = `前月差＝${plbl}と比べた、その1時間の平均人数の増減（赤＝減った・青＝増えた）。右端は曜日の登録人時の差。`;
+    } else {
     const mx = Math.max(1, ...days.flatMap(d => G.hour[d].map(x => x.n)));
     let h = `<div class="sh-heat" style="grid-template-columns:2.6em repeat(${hours.length}, minmax(30px, 1fr)) 3.8em"><div class="h"></div>${hours.map(x => `<div class="h">${x}</div>`).join('')}<div class="h">人時</div>`;
     days.forEach(d => {
@@ -2451,6 +2519,8 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     });
     $('shHeat').innerHTML = h + '</div>';
     $('shNote').textContent = sh.need ? (shPos ? '不足（赤）は「全員」のときだけ出します（必要人数はホール・キッチンを分けずに入っているため）。' : '赤＝シフト表の「必要人数（入力）」より少ない時間（小さい数字＝足りない人数。30分ごとに比べて少ない方）。') : '必要人数がシフト表に入っていないため、不足は出していません。色の薄いところが手薄な時間です。';
+    }
+    renderShiftTrend(s);
     // 曜日別の登録人時（ホール／キッチン／そのほか）
     const gO = shiftGrid(sh, 'O'), bm = Math.max(1, ...days.map(d => g.hrs[d]));
     $('shBars').innerHTML = days.map(d => `<div class="sh-bar"><span class="d">${SH_DAYS[d]}</span><span class="b">${[[gH, 'var(--c1)', 'ホール'], [gK, 'var(--c2)', 'キッチン'], [gO, 'var(--c0)', 'そのほか']].map(([x, col, n]) => x.hrs[d] > 0 ? `<i style="width:${x.hrs[d] / bm * 100}%;background:${col}" data-tip="${esc(`${SH_DAYS[d]} ${n} ${Math.round(x.hrs[d])}h`)}"></i>` : '').join('')}</span><span class="v">${Math.round(g.hrs[d])}h</span></div>`).join('');
@@ -2460,6 +2530,25 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     $('shPeople').innerHTML = `<thead><tr><th>氏名</th><th>ポジ</th>${SH_DAYS.map(d => `<th>${d}</th>`).join('')}<th class="n">週h</th></tr></thead><tbody>`
       + ps.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.pos)}</td>${p.raw.map(v => `<td class="small">${esc(v)}</td>`).join('')}<td class="n">${shNum(p.days.slice(0, 7).reduce((t, r) => t + (r ? r[1] - r[0] : 0), 0))}</td></tr>`).join('')
       + (sh.unsub || []).map(u => `<tr class="muted"><td>${esc(u.name)}</td><td>${esc(u.pos)}</td><td colspan="${SH_DAYS.length + 1}">未提出（${esc(u.kind || '')}）</td></tr>`).join('') + '</tbody>';
+  }
+  /** 月ごとの推移（選んでいる店）：週の登録人時（全員・ホール・キッチン）の折れ線と、在籍・未提出の人数 */
+  function renderShiftTrend(s) {
+    const k = shKey(s.code), ms = shTrendMonths();
+    const pts = shiftTrend(ms.map(ym => ({ ym, sh: SHC[ym] && SHC[ym].data[k] })));
+    const waiting = ms.some(ym => { const e = SHC[ym]; return !e || !e.files || e.loading.has(k) || (e.files[k] && !e.data[k] && !e.bad[k]); });
+    $('shTrendBox').hidden = !GAS && pts.length < 2;
+    if (pts.length < 2) { $('shTrend').innerHTML = `<p class="small muted">${waiting ? '前の月のシフト表を読み込み中です…' : '月のフォルダが2か月分以上そろうと、推移が出ます。'}</p>`; return; }
+    const W = 640, H = 220, L = 56, Rr = 34, T = 20, B = 52, n = pts.length, xs = i => L + (n === 1 ? 0 : i * (W - L - Rr) / (n - 1));
+    const mx = Math.max(...pts.map(p => p.week)) * 1.12, ys = v => T + (H - T - B) * (1 - v / mx);
+    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="週の登録人時の推移" style="width:100%;max-width:${W}px;height:auto">`;
+    [0, 0.5, 1].forEach(f => { const v = Math.round(mx * f / 1.12 / 10) * 10, y = ys(v); svg += `<line x1="${L}" x2="${W - Rr}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${L - 6}" y="${y + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${v}</text>`; });
+    const line = (key, col, w, dash) => `<polyline fill="none" stroke="${col}" stroke-width="${w}"${dash ? ` stroke-dasharray="${dash}"` : ''} points="${pts.map((p, i) => `${xs(i)},${ys(p[key])}`).join(' ')}"/>`;
+    svg += line('hall', 'var(--c1)', 1.5, '4 3') + line('kitchen', 'var(--c2)', 1.5, '4 3') + line('week', 'var(--fg)', 2.5);
+    pts.forEach((p, i) => { const [, m] = p.ym.split('-').map(Number), x = xs(i);
+      svg += `<circle cx="${x}" cy="${ys(p.week)}" r="4" fill="var(--fg)"/><text x="${x}" y="${ys(p.week) - 8}" text-anchor="middle" font-size="12" font-weight="700" fill="var(--fg)">${Math.round(p.week)}</text>`
+        + `<text x="${x}" y="${H - B + 18}" text-anchor="middle" font-size="12" fill="var(--fg)">${m}月</text><text x="${x}" y="${H - B + 34}" text-anchor="middle" font-size="11" fill="var(--muted)">在籍${p.zai}</text><text x="${x}" y="${H - B + 48}" text-anchor="middle" font-size="11" fill="${p.unsub ? 'var(--neg-ink)' : 'var(--muted)'}">未提出${p.unsub}</text>`
+        + `<rect x="${x - 20}" y="${T}" width="40" height="${H - T - B}" fill="transparent" data-tip="${esc(`${shYmTxt(p.ym)}パターン|週の登録人時 ${Math.round(p.week)}h（ホール ${Math.round(p.hall)}・キッチン ${Math.round(p.kitchen)}）|在籍 ${p.zai}名・未提出 ${p.unsub}名`)}"/>`; });
+    $('shTrend').innerHTML = svg + '</svg>' + (waiting ? '<p class="small muted">ほかの月を読み込み中です…</p>' : '');
   }
   function renderGuest() {
     $('storeTblTitle').textContent = '店舗別 NPS・QSC・満卓率';
@@ -3065,6 +3154,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   $('tabLabor').addEventListener('click', () => setTab('labor'));
   $('tabShift').addEventListener('click', () => setTab('shift'));
   [['shPosA', ''], ['shPosH', 'H'], ['shPosK', 'K']].forEach(([id, p]) => $(id).addEventListener('click', () => { shPos = p; renderStore(); }));
+  [['shViewN', 'n'], ['shViewD', 'd']].forEach(([id, v]) => $(id).addEventListener('click', () => { shView = v; renderStore(); }));
   $('tabTenure').addEventListener('click', () => setTab('tenure'));
   $('tabGuest').addEventListener('click', () => setTab('guest'));
   $('tabCompany').addEventListener('click', () => setTab('company'));
@@ -3167,7 +3257,9 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       const evP = call('getEventsFile').then(r => { const bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
         EV = extractEvents(XLSX, XLSX.read(u, { type: 'array', cellDates: true, dense: true })); EV_ERR = ''; }).catch(e => { EV = null; EV_ERR = e.message || String(e); console.warn('出来事表を読めませんでした', e); });
       // シフト表（パターンシフト基本線）：最新の月のフォルダのファイル一覧だけ。中身はシフトタブを開いたときに表示中の店の分を読む
-      const shP = call('listShiftFiles').then(r => { SHIFT = { ...r, files: Object.fromEntries((r.files || []).map(f => [shKey(f.code), f])), data: {}, err: '' }; }).catch(e => { SHIFT = { files: {}, data: {}, folder: '', err: e.message || String(e) }; console.warn('シフトのフォルダを読めませんでした', e); });
+      const shP = call('listShiftFiles').then(r => { SHC = {}; SH_ERR = ''; const ms = (r.months || []).length ? r.months : [{ ym: r.ym || '', name: r.folder }]; SHM = ms;
+        // いちばん新しい月のファイル一覧は最初の呼び出しで来ているので、そのまま使う
+        SHC[r.ym || ''] = { ym: r.ym || '', folder: r.folder, files: Object.fromEntries((r.files || []).map(f => [shKey(f.code), f])), data: {}, loading: new Set(), bad: {}, err: '' }; }).catch(e => { SHM = null; SH_ERR = e.message || String(e); console.warn('シフトのフォルダを読めませんでした', e); });
       // 採用・定着の履歴（各エリアの「履歴データ」フォルダ）
       let hist = null; try { const h = await call('getHistory', ids); hist = mergeHistory(null, { tc: h.tc.map(x => JSON.parse(x)), wage: h.wage.map(x => JSON.parse(x)), nps: (h.nps || []).map(x => JSON.parse(x)) }); } catch (e) { console.warn(e); }
       const files = []; let n = 0;
