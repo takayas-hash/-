@@ -23,6 +23,10 @@ ver = hashlib.sha1((t + c + VER_RE.sub('', gs)).encode('utf-8')).hexdigest()[:7]
 gs2 = VER_RE.sub(f"const APP_VERSION = '{ver}';", gs)
 if gs2 != gs: open(gs_path, 'w', encoding='utf-8').write(gs2)
 t = t.replace('/*VER*/', ver)
+# 読み取り方の版：core.js と readOneInner（ファイルを読む部分）から作る。画面だけの変更では変わらないので、共有の読み取り結果を使い続けられる
+_i = t.index('async function readOneInner'); _j = t.index('\n  }\n', _i)
+pver = hashlib.sha1((c + t[_i:_j]).encode('utf-8')).hexdigest()[:7]
+t = t.replace('/*PVER*/', pver)
 page = t.replace('/*CORE*/', c)
 os.makedirs(os.path.join(root, 'dist'), exist_ok=True)
 open(os.path.join(root, 'dist', 'app.html'), 'w', encoding='utf-8').write(page)

@@ -663,6 +663,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     if (f.__parsed) { const r = { ...f.__parsed, file: { name: f.name, raw: null }, area: f.__area || null, id: f.__id || null, mtime: f.lastModified || 0 }; return r; }
     const r = await readOneInner(f);
     if (f.__cacheKey) parseCache.put(f.__cacheKey, f.name, r);
+    if (f.__pcKey && f.__pcWhere && PC_OK && GAS && !pcNoWrite.has(f.__pcWhere)) pcPut(f.__pcWhere, f.__pcKey, pcJson(r));
     r.file = { name: f.name, raw: await f.arrayBuffer() };
     r.area = f.__area || null; // ウェブアプリ：どのエリアのフォルダのファイルか
     r.id = f.__id || null;
@@ -673,8 +674,52 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
    * 読み取り結果の保存（ウェブアプリ用）。キー＝ファイルID＋更新日時＋版。ファイルを差し替える（更新日時が変わる）か、ツールを更新すると読み直す。
    * このブラウザの IndexedDB に置き、45日使わなかったものは消す
    */
+  /* ---------- 読み取り結果の共有（共有ドライブの「読み取り結果」フォルダ）：使う項目だけを JSON にして gzip 圧縮 ---------- */
+  const PC_VER = '/*PVER*/'; // 読み取り方の版（build.py が core.js と readOneInner から作る。画面だけの変更では変わらない）
+  const PC_OK = typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined';
+  // 日付・NaN などは JSON にすると壊れるので印を付けて残す
+  const pcRep = function (k, v) { const raw = this[k]; if (raw instanceof Date) return { $d: isNaN(raw) ? null : raw.getTime() }; if (typeof raw === 'number' && !isFinite(raw)) return { $n: String(raw) }; if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw) || (typeof File !== 'undefined' && raw instanceof File)) return undefined; return v; };
+  const pcRev = (k, v) => { if (v && typeof v === 'object' && !Array.isArray(v)) { const ks = Object.keys(v); if (ks.length === 1 && ks[0] === '$d') return new Date(v.$d == null ? NaN : v.$d); if (ks.length === 1 && ks[0] === '$n') return Number(v.$n); } return v; };
+  const pcJson = g => { const { file, area, id, mtime, ...rest } = g; return JSON.stringify(rest, pcRep); };
+  async function pcEnc(json) {
+    const buf = new Uint8Array(await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+    let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+  async function pcDec(b64) {
+    const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return JSON.parse(await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).text(), pcRev);
+  }
+  const pcKey = m => `${PC_VER}~${m.id}~${m.updated || 0}`;
+  // 置けなかった場所（編集権限がない）は、この画面を開いている間はもう試さない
+  const pcNoWrite = new Set(), pcQueue = [];
+  function pcPut(where, key, json) { if (!GAS || !PC_OK || !where || pcNoWrite.has(where)) return; pcQueue.push({ where, key, json }); }
+  /** 分析が終わってから、たまった読み取り結果を1件ずつ置く（画面は待たせない） */
+  async function pcFlush() {
+    while (pcQueue.length) { const x = pcQueue.shift(); if (pcNoWrite.has(x.where)) continue;
+      try { await call('putParsed', x.where, x.key, await pcEnc(x.json)); } catch (e) { pcNoWrite.add(x.where); console.warn('読み取り結果を置けませんでした（編集権限がない場合）', x.where, e); } }
+  }
+  /** 共有ドライブに置いてある読み取り結果を受け取る（keys の配列 → {key: 中身}）。8件ずつ */
+  async function pcGet(wheres, keys) {
+    const out = {}; if (!GAS || !PC_OK || !keys.length) return out;
+    for (let i = 0; i < keys.length; i += 8) {
+      try { const r = await call('getParsed', wheres, keys.slice(i, i + 8)); for (const [k, b] of Object.entries(r || {})) { try { out[k] = await pcDec(b); } catch (e) { console.warn('読み取り結果を開けませんでした', k, e); } } }
+      catch (e) { console.warn('読み取り結果を受け取れませんでした（古い Code.gs の場合）', e); break; }
+    }
+    return out;
+  }
+  /** 共通のスプレッドシート（会員数・曜日差・出来事表）：端末の保存 → 共有ドライブの読み取り結果 → ダウンロードして読む、の順 */
+  async function sharedLoad(kind, info, produce) {
+    const lk = parseCache.key({ id: kind + ':' + info.id, updated: info.updated }), g = await parseCache.get(lk);
+    if (g && g.v) return g.v;
+    const rk = pcKey(info), r = await pcGet(['common'], [rk]);
+    if (r[rk] && r[rk].v) { parseCache.put(lk, kind, r[rk]); return r[rk].v; }
+    const v = await produce();
+    parseCache.put(lk, kind, { v }); pcPut('common', rk, JSON.stringify({ v }, pcRep)); pcFlush();
+    return v;
+  }
   const parseCache = {
-    key: m => `pc:${APP_VERSION}:${m.id}@${m.updated || 0}`,
+    key: m => `pc:${PC_VER}:${m.id}@${m.updated || 0}`,
     async get(k) { const v = await store.getK(k); if (v && v.g) this.touch(k); return v && v.g ? v.g : null; },
     put(k, name, g) { const { file, ...rest } = g; store.putK(k, { name, g: rest, at: Date.now() }, 30000).then(() => this.touch(k)).catch(() => {}); },
     used: {},
@@ -682,7 +727,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     async prune() {
       const idx = (await store.getK('pcIndex')) || {}; Object.assign(idx, this.used); this.used = {};
       const limit = Date.now() - 45 * 864e5;
-      for (const [k, t] of Object.entries(idx)) if (t < limit || !k.startsWith(`pc:${APP_VERSION}:`)) { await store.delK(k); delete idx[k]; }
+      for (const [k, t] of Object.entries(idx)) if (t < limit || !k.startsWith(`pc:${PC_VER}:`)) { await store.delK(k); delete idx[k]; }
       store.putK('pcIndex', idx).catch(() => {});
     },
   };
@@ -1179,15 +1224,13 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     if (!GAS || MEM_LOADING) return;
     MEM_LOADING = true; MEM_ERR = '';
     try {
-      const info = await call('getMemberInfo'), k = parseCache.key({ id: 'mem:' + info.id, updated: info.updated }), g = await parseCache.get(k);
-      if (g && g.members) MEM = g.members;
-      else {
+      const info = await call('getMemberInfo');
+      MEM = await sharedLoad('mem', info, async () => {
         const r = await call('getMemberFile'), bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
         // 月のシート（「2026.11」）だけ読む（ほかの大きいシートは読まない）
         const names = XLSX.read(u, { type: 'array', bookSheets: true }).SheetNames.filter(n => memSheetYm(n));
-        MEM = extractMembers(XLSX, XLSX.read(u, { type: 'array', dense: true, sheets: names }));
-        parseCache.put(k, r.name, { members: MEM });
-      }
+        return extractMembers(XLSX, XLSX.read(u, { type: 'array', dense: true, sheets: names }));
+      });
     } catch (e) { MEM_ERR = e.message || String(e); console.warn('アプリ会員数を読めませんでした', e); }
     MEM_LOADING = false;
     if (R && tab === 'sales') renderStore();
@@ -3329,16 +3372,18 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       if (stale()) return;
       if (!list.length) throw new Error('フォルダにファイルがありません');
       // 出来事表（スプレッドシート）：ファイルのダウンロードと並行して読む。読めなくても分析は続ける
-      const evP = call('getEventsFile').then(r => { const bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
-        EV = extractEvents(XLSX, XLSX.read(u, { type: 'array', cellDates: true, dense: true })); EV_ERR = ''; }).catch(e => { EV = null; EV_ERR = e.message || String(e); console.warn('出来事表を読めませんでした', e); });
+      const evRead = async () => { const r = await call('getEventsFile'), bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        return extractEvents(XLSX, XLSX.read(u, { type: 'array', cellDates: true, dense: true })); };
+      // 更新日時が取れれば（新しい Code.gs）、置いてある読み取り結果を使う
+      const evP = call('getEventsInfo').then(info => sharedLoad('ev', info, evRead), () => evRead()).then(v => { EV = v; EV_ERR = ''; }).catch(e => { EV = null; EV_ERR = e.message || String(e); console.warn('出来事表を読めませんでした', e); });
       // シフト表（パターンシフト基本線）：最新の月のフォルダのファイル一覧だけ。中身はシフトタブを開いたときに表示中の店の分を読む
       const shP = call('listShiftFiles').then(r => { SHC = {}; SH_ERR = ''; const ms = (r.months || []).length ? r.months : [{ ym: r.ym || '', name: r.folder }]; SHM = ms;
         // いちばん新しい月のファイル一覧は最初の呼び出しで来ているので、そのまま使う
         SHC[r.ym || ''] = { ym: r.ym || '', folder: r.folder, files: Object.fromEntries((r.files || []).map(f => [shKey(f.code), f])), data: {}, loading: new Set(), bad: {}, err: '' }; }).catch(e => { SHM = null; SH_ERR = e.message || String(e); console.warn('シフトのフォルダを読めませんでした', e); });
       // 曜日差（共有のスプレッドシート）：更新日時が同じなら前に読んだ結果を使う。分析の前にそろえる
-      const wdP = (async () => { try { const info = await call('getWeekdayInfo'), k = parseCache.key({ id: 'wd:' + info.id, updated: info.updated }), g = await parseCache.get(k);
-        if (g && g.wd) WD = g.wd; else { const r = await call('getWeekdayFile'), bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
-          const names = XLSX.read(u, { type: 'array', bookSheets: true }).SheetNames.filter(n => wdSheetYm(n)); WD = extractWeekdayDiff(XLSX, XLSX.read(u, { type: 'array', dense: true, sheets: names })); parseCache.put(k, r.name, { wd: WD }); }
+      const wdP = (async () => { try { const info = await call('getWeekdayInfo');
+        WD = await sharedLoad('wd', info, async () => { const r = await call('getWeekdayFile'), bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+          const names = XLSX.read(u, { type: 'array', bookSheets: true }).SheetNames.filter(n => wdSheetYm(n)); return extractWeekdayDiff(XLSX, XLSX.read(u, { type: 'array', dense: true, sheets: names })); });
         WD_ERR = ''; } catch (e) { WD_ERR = e.message || String(e); console.warn('曜日差を読めませんでした', e); } })();
       // アプリ会員数（共有のスプレッドシート）：分析を待たせずに裏で読み、読めたら店舗のグラフを描き直す
       if (!MEM) loadMembers();
@@ -3353,9 +3398,18 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
         if (g) { hit++; files.push({ name: m.name, lastModified: m.updated || 0, __area: m.common ? null : m.folderId, __id: m.id, __parsed: g }); }
         else need.push({ m, k });
       }
+      // 端末にないものは、共有ドライブの「読み取り結果」（だれかが前に読んだもの）を受け取る
+      let shared = 0;
+      if (need.length && PC_OK) {
+        if (!stale()) setStatus(`「${label}」の読み取り結果を受け取っています…`);
+        const wheres = [...new Set(need.map(({ m }) => m.common ? 'common' : m.folderId))], got = await pcGet(wheres, need.map(({ m }) => pcKey(m)));
+        if (stale()) return;
+        for (let i = need.length - 1; i >= 0; i--) { const { m, k } = need[i], g = got[pcKey(m)]; if (!g) continue;
+          shared++; parseCache.put(k, m.name, g); files.push({ name: m.name, lastModified: m.updated || 0, __area: m.common ? null : m.folderId, __id: m.id, __parsed: g }); need.splice(i, 1); }
+      }
       // 4件ずつ並行して取得
       for (let i = 0; i < need.length; i += 4) {
-        const part = await Promise.all(need.slice(i, i + 4).map(({ m, k }) => call('getFile', m.id).then(r => { n++; if (!stale()) setStatus(`「${label}」を読み込み中… ${n}／${need.length}件をダウンロード（${m.name}）${hit ? `・${hit}件は保存済みを使用` : ''}`); const f = b64ToFile(r, m); f.__cacheKey = k; return f; })));
+        const part = await Promise.all(need.slice(i, i + 4).map(({ m, k }) => call('getFile', m.id).then(r => { n++; if (!stale()) setStatus(`「${label}」を読み込み中… ${n}／${need.length}件をダウンロード（${m.name}）${hit ? `・${hit}件は保存済みを使用` : ''}`); const f = b64ToFile(r, m); f.__cacheKey = k; f.__pcKey = pcKey(m); f.__pcWhere = m.common ? 'common' : (DRIVE_AREAS.find(a => a.id === m.folderId) || {}).mine === false ? null : m.folderId; return f; })));
         if (stale()) return;
         files.push(...part);
       }
@@ -3363,9 +3417,11 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       if (stale()) return;
       HIST = hist;
       await evP; await shP; await wdP;
-      const ok = await handleFiles(files, { fresh: true, nosave: true, label: `${files.length}件のファイルを分析しています…`, done: `共有ドライブ「${label}」の最新ファイルで分析しています（${files.length}件中${hit}件は前に読んだものを使用・${need.length}件をダウンロード、${took}秒）。`, fail: e => { throw e; } });
+      const ok = await handleFiles(files, { fresh: true, nosave: true, label: `${files.length}件のファイルを分析しています…`, done: `共有ドライブ「${label}」の最新ファイルで分析しています（${files.length}件中${hit}件はこの端末に保存済み・${shared}件は共有の読み取り結果・${need.length}件をダウンロード、${took}秒）。`, fail: e => { throw e; } });
       if (ok) {
         shownLabel = label; setTimeout(() => parseCache.prune().catch(() => {}), 5000);
+        // 今回ダウンロードして読んだファイルの読み取り結果を、共有ドライブに置く（次からほかの人・ほかの端末が使う）
+        setTimeout(() => pcFlush().catch(() => {}), 1500);
         // 使わなかった古いファイル（同じ月・同じ種類で新しい方がある）を、そのエリアの「過去/YYYY-MM/置き換え済み」へ移す（エリアの編集者のときだけ）
         // 自分が編集者のエリアは移すものがなくても呼ぶ（サーバー側で、そのAMが持ち主の古い「置き換え済み」を6時間に1回までゴミ箱へ）
         const byArea = {}; DRIVE_AREAS.filter(a => a.mine && ids.includes(a.id)).forEach(a => { byArea[a.id] = []; }); superseded.filter(g => g.id && g.area).forEach(g => { (byArea[g.area] = byArea[g.area] || []).push(g.id); });

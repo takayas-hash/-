@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = 'b3bc6d8';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '76189f9';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -634,3 +634,58 @@ const WEEKDAY_SHEET_DEFAULT = '1sMU47rPKyaOK4HpFczWZXboncwTWq1SYzlIyYKp0ya8';
 const weekdayId_ = () => PropertiesService.getScriptProperties().getProperty('WEEKDAY_SHEET_ID') || WEEKDAY_SHEET_DEFAULT;
 function getWeekdayInfo() { const f = DriveApp.getFileById(weekdayId_()); return { id: f.getId(), name: f.getName(), updated: f.getLastUpdated().getTime() }; }
 function getWeekdayFile() { return getFile(weekdayId_()); }
+
+/* ===== 読み取り結果の共有（共有ドライブに置く）=====
+ * 画面側で読み取った結果（使う項目だけ・gzip圧縮）を、元ファイルごとに1つ置く。ほかの人・ほかの端末は、元ファイルが変わっていなければこれを受け取るだけで済む
+ * （iPhoneはウェブアプリの中の保存が閉じると消えるため、端末に保存しておく仕組みが効かない）
+ * 置き場所：エリアのファイル＝エリア/履歴データ/読み取り結果、共通のファイル＝共通/読み取り結果
+ * ファイル名：「<読み取り方の版>~<元ファイルID>~<元ファイルの更新日時>.json.gz」
+ */
+const PARSED_NAME = '読み取り結果';
+const PARSED_RE = /^([0-9a-f]{4,12})~([\w-]+)~(\d+)\.json\.gz$/;
+/** 共通フォルダのID（毎回ルートをたどると遅いので、覚えてある一覧を使う） */
+function commonId_() { const s = PropertiesService.getScriptProperties().getProperty(TREE_KEY); const t = s ? JSON.parse(s) : folderTree_(); return t.common; }
+/** 置き場所のフォルダ（where＝エリアのフォルダID か 'common'）。create のときはなければ作る */
+function parsedFolders_(where, create) {
+  const out = [];
+  const sub = (parent) => { const it = parent.getFoldersByName(PARSED_NAME); let n = 0; while (it.hasNext()) { out.push(it.next()); n++; } if (!n && create) out.push(parent.createFolder(PARSED_NAME)); };
+  if (where === 'common') { const id = commonId_(); if (id) sub(DriveApp.getFolderById(id)); return out; }
+  const area = DriveApp.getFolderById(where), it = area.getFoldersByName(HISTORY_NAME); let n = 0;
+  while (it.hasNext()) { sub(it.next()); n++; }
+  if (!n && create) sub(area.createFolder(HISTORY_NAME));
+  return out;
+}
+/** keys（「版~ID~更新日時」）のうち、置いてあるものの中身（base64）。where の一覧（エリアのフォルダID・'common'）から探す */
+function getParsed(wheres, keys) {
+  const want = {}; (keys || []).forEach(k => { want[k + '.json.gz'] = k; });
+  const out = {}; let total = 0;
+  (wheres || []).forEach(w => {
+    let fs = []; try { fs = parsedFolders_(w, false); } catch (e) { return; }
+    fs.forEach(fo => { const it = fo.getFiles(); while (it.hasNext()) { const f = it.next(), k = want[f.getName()];
+      if (!k || out[k] || total > 30e6) continue;
+      try { const b = Utilities.base64Encode(f.getBlob().getBytes()); out[k] = b; total += b.length; } catch (e) { /* 読めないものは飛ばす */ } } });
+  });
+  return out;
+}
+/** 読み取り結果を置く（同じ元ファイルの古い結果は消す）。フォルダの編集権限がない人は置けない（読むことはできる） */
+function putParsed(where, key, b64) {
+  const m = String(key || '').match(/^([0-9a-f]{4,12})~([\w-]+)~(\d+)$/);
+  if (!m || (where !== 'common' && !/^[\w-]+$/.test(String(where)))) throw new Error('保存する内容が不正です');
+  if (String(b64 || '').length > 40e6) throw new Error('大きすぎます');
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const fs = parsedFolders_(where, true), name = key + '.json.gz';
+    let exists = false;
+    fs.forEach(fo => { const it = fo.getFiles(); while (it.hasNext()) { const f = it.next(), n = f.getName(), x = n.match(PARSED_RE);
+      if (n === name) { exists = true; continue; }
+      if (x && x[2] === m[2]) { try { f.setTrashed(true); } catch (e) { /* 消せなくても続ける */ } } } });
+    if (!exists) fs[0].createFile(Utilities.newBlob(Utilities.base64Decode(b64), 'application/gzip', name));
+    // 6時間に1回：60日使われていない（作り直されていない）結果を消す
+    const cache = CacheService.getScriptCache(), ck = 'pclean_' + where;
+    if (!cache.get(ck)) { cache.put(ck, '1', 21600); const limit = Date.now() - 60 * 864e5;
+      fs.forEach(fo => { const it = fo.getFiles(); while (it.hasNext()) { const f = it.next(); if (PARSED_RE.test(f.getName()) && f.getLastUpdated().getTime() < limit) { try { f.setTrashed(true); } catch (e) { /* 続ける */ } } } }); }
+  } finally { lock.releaseLock(); }
+  return true;
+}
+/** 出来事表の更新日時（変わっていなければ、置いてある読み取り結果を使う） */
+function getEventsInfo() { const f = DriveApp.getFileById(PropertiesService.getScriptProperties().getProperty('EVENTS_SHEET_ID') || EVENTS_SHEET_DEFAULT); return { id: f.getId(), name: f.getName(), updated: f.getLastUpdated().getTime() }; }
