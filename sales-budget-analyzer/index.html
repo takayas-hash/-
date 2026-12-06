@@ -3610,7 +3610,52 @@ function memberSeries(D, codes, n, maxYm) {
     return hit ? { ym, acq, cum, cust, first, rate: cust ? acq / cust : null } : null;
   }).filter(Boolean);
 }
-if (typeof module !== 'undefined') module.exports = { extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+/* ===== 曜日差（スプレッドシート「曜日差（2025.3～）」：月ごとのシート「2611」に店ごとの売上・客数の曜日差と曜日差込みの前年比）===== */
+const wdSheetYm = n => { const m = String(n).trim().match(/^(\d{2})(\d{2})$/); return m && +m[2] >= 1 && +m[2] <= 12 ? `20${m[1]}-${m[2]}` : null; };
+/** → { months: { '2026-11': { note: '休前日+1・休日▲1', s: { code: [曜日差, 曜日差込み前年比, 前年比] }, c: {…客数} } } } */
+function extractWeekdayDiff(XLSX, wb) {
+  const out = { months: {} }, num = v => { if (typeof v === 'number') return v; const t = String(v == null ? '' : v).replace(/[,\s]/g, ''); if (!t) return null; const x = parseFloat(t.replace('%', '').replace('▲', '-')); return isFinite(x) ? (/%/.test(t) ? x / 100 : x) : null; };
+  const z2h = t => String(t).replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/＋/g, '+');
+  wb.SheetNames.forEach(n => {
+    const ym = wdSheetYm(n); if (!ym || !wb.Sheets[n]) return;
+    const v = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' });
+    const h = v.findIndex(r => r.some(c => String(c).trim() === '売上曜日差')); if (h < 0) return;
+    const H = v[h].map(c => String(c).trim()), cs = H.indexOf('売上曜日差'), cc = H.indexOf('客数曜日差');
+    const blk = c0 => { const M = {}; if (c0 < 0) return M; for (let r = h + 1; r < v.length; r++) { const code = String(v[r][c0 - 2] == null ? '' : v[r][c0 - 2]).trim().replace(/^0+/, ''); if (!/^\d+$/.test(code)) continue; const d = num(v[r][c0]), a = num(v[r][c0 + 1]), y = num(v[r][c0 + 2]); if (d == null || a == null) continue; M[code] = [d, a, y]; } return M; };
+    const top = z2h(v.slice(0, h).map(r => r.join(' ')).join(' ')), days = top.match(/(平日|休前日|休日)\s*[+▲-]\s*\d+/g);
+    out.months[ym] = { note: days ? [...new Set(days.map(x => x.replace(/\s/g, '')))].join('・') : '', s: blk(cs), c: blk(cc) };
+  });
+  return out;
+}
+const spc = v => `${v >= 0 ? '+' : '▲'}${Math.abs(v * 100).toFixed(1)}%`;
+/** 店の曜日差：{ sDiff, sAdj, cDiff, cAdj, note }（シートにない店は null） */
+function wdOf(W, ym, code) {
+  const M = W && W.months && W.months[ym], k = String(code).trim().replace(/^0+/, '');
+  if (!M || (!M.s[k] && !M.c[k])) return null;
+  const s = M.s[k], c = M.c[k];
+  return { sDiff: s ? s[0] : null, sAdj: s ? s[1] : null, cDiff: c ? c[0] : null, cAdj: c ? c[1] : null, note: M.note };
+}
+/** エリア（複数店）の曜日差：前年の売上・客数で重みづけした曜日差で、エリアの前年比を割る（概算） */
+function wdArea(W, ym, stores, a) {
+  const xs = stores.map(s => ({ s, w: wdOf(W, ym, s.code) })).filter(x => x.w);
+  if (!xs.length || !a) return null;
+  const avg = (key, wt) => { let t = 0, n = 0; xs.forEach(x => { const d = x.w[key], ww = wt(x.s); if (d != null && ww > 0) { t += d * ww; n += ww; } }); return n ? t / n : null; };
+  const sD = avg('sDiff', s => s.yoy ? s.sales / s.yoy : 0), cD = avg('cDiff', s => s.pCust || 0);
+  return { sDiff: sD, sAdj: sD != null && a.yoy ? a.yoy / (1 + sD) : null, cDiff: cD, cAdj: cD != null && a.custYoy ? a.custYoy / (1 + cD) : null, note: xs[0].w.note, n: xs.length };
+}
+/** コメントに入れる：客数前年比の行のすぐ下に1行、要約の「前年比」に（曜日差込み…）を添える */
+function wdLines(lines, w) {
+  if (!w || !lines) return lines;
+  const t = `　曜日差込みの前年比：${w.sAdj != null ? `売上${pct(w.sAdj)}` : ''}${w.sAdj != null && w.cAdj != null ? '・' : ''}${w.cAdj != null ? `客数${pct(w.cAdj)}` : ''}（曜日差${w.sDiff != null ? `：売上${spc(w.sDiff)}` : ''}${w.cDiff != null ? `・客数${spc(w.cDiff)}` : ''}${w.note ? `／${w.note}` : w.sDiff === 0 ? '／曜日の数は前年と同じ' : ''}${w.n ? '・前年の売上・客数で重みづけした概算' : ''}${w.part ? '・月間の値' : ''}）`;
+  const out = [];
+  lines.forEach(l => {
+    if (l.m && w.sAdj != null && /^売上/.test(l.t)) { out.push({ ...l, t: l.t.replace(/(、前年比[\d.]+%)/, `$1（曜日差込み${pct(w.sAdj)}）`) }); return; }
+    out.push(l);
+    if (!l.m && /^・客数前年比/.test(l.t)) out.push({ t, d: l.d, s: l.s });
+  });
+  return out;
+}
+if (typeof module !== 'undefined') module.exports = { extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
 
 </script>
 <script>
@@ -3794,6 +3839,7 @@ if (typeof module !== 'undefined') module.exports = { extractMembers, memberSeri
     if (GAS) { stdMem = all; call('saveStdSetting', code, v).catch(e => setStatus('店舗設定を保存できませんでした：' + (e.message || e), true)); }
     else pref.set('stdSettings', all);
   }
+  let WD = null, WD_ERR = ''; // 曜日差（共有のスプレッドシート）
   let EV = null, EV_ERR = ''; // 出来事表（getEvents の結果）
   let HIST = null; // 採用・定着の履歴 {tc:{年月:{recs}}, wage:{年月:{recs}}}
   function saveHist(add) {
@@ -3869,6 +3915,7 @@ if (typeof module !== 'undefined') module.exports = { extractMembers, memberSeri
       + (HIST && HIST.nps && Object.keys(HIST.nps).length ? `<li><span class="label">NPSの履歴</span> ${[...new Set(Object.values(HIST.nps).map(x => x.ym))].sort().map(ymTxt).join('・')}</li>` : '')
       + (HIST && Object.keys(HIST.tc).length ? `<li><span class="label">採用・定着の履歴</span> タイムカード ${[...new Set(Object.values(HIST.tc).map(x => x.ym))].sort().map(ymTxt).join('・')}<span class="muted">／時給データ ${[...new Set(Object.values(HIST.wage).map(x => x.ym))].sort().map(ymTxt).join('・') || 'なし'}</span></li>` : '')
       + item('タイムカード', S.tc) + item('勤務スケジュール', S.ws) + (S.wage ? `<li><span class="label">時給データ</span> ${esc(S.wage.name)} <span class="muted">${S.wage.rows.length.toLocaleString('ja-JP')}名</span></li>` : '<li class="muted"><span class="label">時給データ</span> なし</li>')
+      + (GAS && (WD || WD_ERR) ? `<li><span class="label">曜日差</span> ${WD ? `読み込み済み <span class="muted">${(ks => ks.length ? `${shYmTxt(ks[0])}〜${shYmTxt(ks[ks.length - 1])}（月が終わった月だけ使います）` : '')(Object.keys(WD.months).sort())}</span>` : `<span class="neg">読めませんでした（${esc(WD_ERR)}）</span>`}</li>` : '')
       + (GAS && (MEM || MEM_ERR) ? `<li><span class="label">アプリ会員数</span> ${MEM ? `読み込み済み <span class="muted">${(ks => ks.length ? `${shYmTxt(ks[0])}〜${shYmTxt(ks[ks.length - 1])}` : '')(Object.keys(MEM.months).sort())}</span>` : `<span class="neg">読めませんでした（${esc(MEM_ERR)}）</span>`}</li>` : '')
       + (GAS && (SHM || SH_ERR) ? `<li><span class="label">シフト表</span> ${SH_ERR ? `<span class="neg">読めませんでした（${esc(SH_ERR)}）</span>` : `${SHM.length}か月分 <span class="muted">${SHM.filter(m => m.ym).map(m => shYmTxt(m.ym)).join('・')}（分析する月のフォルダを使います。シフトタブを開くと表示中の店の分を読みます）</span>`}</li>` : '')
       + (GAS && (EV || EV_ERR) ? `<li><span class="label">出来事表</span> ${EV ? `読み込み済み <span class="muted">${Object.keys(EV.stores || {}).length}店・期間限定${(EV.fairs || []).length}件・販促${(EV.promos || []).length}件</span>` : `<span class="neg">読めませんでした（${esc(EV_ERR)}）</span>`}</li>` : '')
@@ -4145,6 +4192,12 @@ if (typeof module !== 'undefined') module.exports = { extractMembers, memberSeri
     if (!PLAN && EV && S && S.k != null) { const ym = `${Math.floor(S.k / 12)}-${String(S.k % 12 + 1).padStart(2, '0')}`;
       try { R.stores.forEach(st => { st.lines = st.lines.concat(storeEventLines(EV, st.code, ym)); }); R.area.lines = R.area.lines.concat(areaEventLines(EV, ym)); } catch (e) { console.warn('出来事の表示に失敗', e); } }
     if (!PLAN) try { R.area.lines = summaryRows(areaSummary(R.area, R.stores)).concat(R.area.lines); } catch (e) { console.warn('エリアの要約に失敗', e); }
+    // 曜日差込みの前年比（曜日差のスプレッドシート。月間の値なので、月が終わって全日そろったときだけ）
+    R.stores.forEach(st => { st.wd = null; }); R.area.wd = null;
+    // 月の途中でも、月末まで3日以内なら月間の値を参考に出す（シートは月が終わってから作られるため、月の前半はシートがない）
+    const wdNear = R.lastDate && (new Date(R.lastDate.getFullYear(), R.lastDate.getMonth() + 1, 0).getDate() - R.lastDate.getDate()) <= 3;
+    if (!PLAN && WD && (R.isFullMonth || wdNear) && S && S.k != null) { const ym = `${Math.floor(S.k / 12)}-${String(S.k % 12 + 1).padStart(2, '0')}`, part = !R.isFullMonth;
+      try { R.stores.forEach(st => { st.wd = wdOf(WD, ym, st.code); if (st.wd) st.wd.part = part; st.lines = wdLines(st.lines, st.wd); }); R.area.wd = wdArea(WD, ym, R.stores, R.area); if (R.area.wd) R.area.wd.part = part; R.area.lines = wdLines(R.area.lines, R.area.wd); } catch (e) { console.warn('曜日差の表示に失敗', e); } }
     if (S && S.nps && !PLAN) { const NP = S.nps.data, ns = R.stores.map(st => ({ st, n: NP.stores[st.code] })).filter(o => o.n); if (ns.length) { const b = NP.brands[ns[0].n.brand]; ns.sort((x, y) => x.n.nps - y.n.nps);
       R.area.guestLines.unshift({ t: `・NPS（${NP.period.replace(/（.）/g, '')}・${ns.length}店）：${ns.map(o => `${o.st.name}${o.n.nps.toFixed(1)}`).join('、')}${b ? `（業態平均${b.nps.toFixed(1)}）` : ''}。`, d: false }); } }
     if (PLAN) planComments();
@@ -4320,7 +4373,7 @@ if (typeof module !== 'undefined') module.exports = { extractMembers, memberSeri
     $('kpis').innerHTML = kpi('売上', man(a.sales), `予算 ${man(a.budget)}`) + kpi('予算比', pct(a.rate), `差額 ${sman(a.diff)}`, cls(a.diff))
       + kpi('客数要因', sman(a.custEff), `客数予算比 ${pct(a.custRate)}`, cls(a.custEff)) + kpi('単価要因', sman(a.upEff), `客単価 ${yen(a.up)}`, cls(a.upEff))
       + kpi('達成店舗', `${okN}／${R.stores.length}店`, a.yoy ? `売上前年比 ${pct(a.yoy)}` : '')
-      + (a.custYoy ? kpi('客数前年比', pct(a.custYoy), `前年差 ${sppl(a.cust - a.pCust)}・売上前年比 ${pct(a.yoy)}`, a.custYoy >= 1 ? 'pos' : 'neg') : '')
+      + (a.custYoy ? kpi('客数前年比', pct(a.custYoy), `前年差 ${sppl(a.cust - a.pCust)}・売上前年比 ${pct(a.yoy)}${a.wd && a.wd.cAdj != null ? `・曜日差込み ${pct(a.wd.cAdj)}` : ''}`, a.custYoy >= 1 ? 'pos' : 'neg') : '')
       + fcKpis(a.fc, `達成見込み ${R.stores.filter(s => s.fc && s.fc.landDiff >= 0).length}／${R.stores.filter(s => s.fc).length}店`);
     setCmt('areaComment', commentText(a.lines, detail), detail === 'sum' && a.lines.some(l => l.m));
 
@@ -4351,8 +4404,8 @@ if (typeof module !== 'undefined') module.exports = { extractMembers, memberSeri
     $('sKpis').innerHTML = kpi('売上', man(s.sales), `予算 ${man(s.budget)}`) + kpi('予算比', pct(s.rate), `差額 ${sman(s.diff)}`, cls(s.diff))
       + kpi('客数要因', sman(s.custEff), `客数 ${s.cust.toLocaleString('ja-JP')}人（予算比${pct(s.custRate)}）`, cls(s.custEff))
       + kpi('単価要因', sman(s.upEff), `客単価 ${yen(s.up)}（予算${syen(s.up - s.bUp)}）`, cls(s.upEff))
-      + (s.hasPrev && s.pCust ? kpi('客数前年比', pct(s.custYoy), `${Math.round(s.cust).toLocaleString('ja-JP')}人・前年差 ${sppl(s.cust - s.pCust)}`, s.custYoy >= 1 ? 'pos' : 'neg') : '')
-      + kpi('売上前年比', pct(s.yoy), s.hasPrev ? `客単価前年比 ${s.pUp ? pct(s.up / s.pUp) : '－'}` : '前年データなし')
+      + (s.hasPrev && s.pCust ? kpi('客数前年比', pct(s.custYoy), `${Math.round(s.cust).toLocaleString('ja-JP')}人・前年差 ${sppl(s.cust - s.pCust)}${s.wd && s.wd.cAdj != null ? `・曜日差込み ${pct(s.wd.cAdj)}` : ''}`, s.custYoy >= 1 ? 'pos' : 'neg') : '')
+      + kpi('売上前年比', pct(s.yoy), s.hasPrev ? `客単価前年比 ${s.pUp ? pct(s.up / s.pUp) : '－'}${s.wd && s.wd.sAdj != null ? `・曜日差込み ${pct(s.wd.sAdj)}` : ''}` : '前年データなし')
       + fcKpis(s.fc);
     setCmt('storeComment', commentText(s.lines, detail), detail === 'sum' && s.lines.some(l => l.m));
     const fu = R.follow && R.follow.stores[s.code];
@@ -6310,7 +6363,7 @@ if (typeof module !== 'undefined') module.exports = { extractMembers, memberSeri
       if (first) loadDrive();
     } catch (e) { console.error(e); setStatus('共有ドライブを読めませんでした：' + (e.message || e), true); }
   }
-  const APP_VERSION = '814a9ff'; // 版（build.py が書き込む）
+  const APP_VERSION = 'b3bc6d8'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
@@ -6334,6 +6387,11 @@ if (typeof module !== 'undefined') module.exports = { extractMembers, memberSeri
       const shP = call('listShiftFiles').then(r => { SHC = {}; SH_ERR = ''; const ms = (r.months || []).length ? r.months : [{ ym: r.ym || '', name: r.folder }]; SHM = ms;
         // いちばん新しい月のファイル一覧は最初の呼び出しで来ているので、そのまま使う
         SHC[r.ym || ''] = { ym: r.ym || '', folder: r.folder, files: Object.fromEntries((r.files || []).map(f => [shKey(f.code), f])), data: {}, loading: new Set(), bad: {}, err: '' }; }).catch(e => { SHM = null; SH_ERR = e.message || String(e); console.warn('シフトのフォルダを読めませんでした', e); });
+      // 曜日差（共有のスプレッドシート）：更新日時が同じなら前に読んだ結果を使う。分析の前にそろえる
+      const wdP = (async () => { try { const info = await call('getWeekdayInfo'), k = parseCache.key({ id: 'wd:' + info.id, updated: info.updated }), g = await parseCache.get(k);
+        if (g && g.wd) WD = g.wd; else { const r = await call('getWeekdayFile'), bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+          const names = XLSX.read(u, { type: 'array', bookSheets: true }).SheetNames.filter(n => wdSheetYm(n)); WD = extractWeekdayDiff(XLSX, XLSX.read(u, { type: 'array', dense: true, sheets: names })); parseCache.put(k, r.name, { wd: WD }); }
+        WD_ERR = ''; } catch (e) { WD_ERR = e.message || String(e); console.warn('曜日差を読めませんでした', e); } })();
       // アプリ会員数（共有のスプレッドシート）：分析を待たせずに裏で読み、読めたら店舗のグラフを描き直す
       if (!MEM) loadMembers();
       // 採用・定着の履歴（各エリアの「履歴データ」フォルダ）
@@ -6356,7 +6414,7 @@ if (typeof module !== 'undefined') module.exports = { extractMembers, memberSeri
       const took = Math.round((Date.now() - t0) / 1000);
       if (stale()) return;
       HIST = hist;
-      await evP; await shP;
+      await evP; await shP; await wdP;
       const ok = await handleFiles(files, { fresh: true, nosave: true, label: `${files.length}件のファイルを分析しています…`, done: `共有ドライブ「${label}」の最新ファイルで分析しています（${files.length}件中${hit}件は前に読んだものを使用・${need.length}件をダウンロード、${took}秒）。`, fail: e => { throw e; } });
       if (ok) {
         shownLabel = label; setTimeout(() => parseCache.prune().catch(() => {}), 5000);

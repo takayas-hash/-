@@ -3002,4 +3002,49 @@ function memberSeries(D, codes, n, maxYm) {
     return hit ? { ym, acq, cum, cust, first, rate: cust ? acq / cust : null } : null;
   }).filter(Boolean);
 }
-if (typeof module !== 'undefined') module.exports = { extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+/* ===== 曜日差（スプレッドシート「曜日差（2025.3～）」：月ごとのシート「2611」に店ごとの売上・客数の曜日差と曜日差込みの前年比）===== */
+const wdSheetYm = n => { const m = String(n).trim().match(/^(\d{2})(\d{2})$/); return m && +m[2] >= 1 && +m[2] <= 12 ? `20${m[1]}-${m[2]}` : null; };
+/** → { months: { '2026-11': { note: '休前日+1・休日▲1', s: { code: [曜日差, 曜日差込み前年比, 前年比] }, c: {…客数} } } } */
+function extractWeekdayDiff(XLSX, wb) {
+  const out = { months: {} }, num = v => { if (typeof v === 'number') return v; const t = String(v == null ? '' : v).replace(/[,\s]/g, ''); if (!t) return null; const x = parseFloat(t.replace('%', '').replace('▲', '-')); return isFinite(x) ? (/%/.test(t) ? x / 100 : x) : null; };
+  const z2h = t => String(t).replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/＋/g, '+');
+  wb.SheetNames.forEach(n => {
+    const ym = wdSheetYm(n); if (!ym || !wb.Sheets[n]) return;
+    const v = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' });
+    const h = v.findIndex(r => r.some(c => String(c).trim() === '売上曜日差')); if (h < 0) return;
+    const H = v[h].map(c => String(c).trim()), cs = H.indexOf('売上曜日差'), cc = H.indexOf('客数曜日差');
+    const blk = c0 => { const M = {}; if (c0 < 0) return M; for (let r = h + 1; r < v.length; r++) { const code = String(v[r][c0 - 2] == null ? '' : v[r][c0 - 2]).trim().replace(/^0+/, ''); if (!/^\d+$/.test(code)) continue; const d = num(v[r][c0]), a = num(v[r][c0 + 1]), y = num(v[r][c0 + 2]); if (d == null || a == null) continue; M[code] = [d, a, y]; } return M; };
+    const top = z2h(v.slice(0, h).map(r => r.join(' ')).join(' ')), days = top.match(/(平日|休前日|休日)\s*[+▲-]\s*\d+/g);
+    out.months[ym] = { note: days ? [...new Set(days.map(x => x.replace(/\s/g, '')))].join('・') : '', s: blk(cs), c: blk(cc) };
+  });
+  return out;
+}
+const spc = v => `${v >= 0 ? '+' : '▲'}${Math.abs(v * 100).toFixed(1)}%`;
+/** 店の曜日差：{ sDiff, sAdj, cDiff, cAdj, note }（シートにない店は null） */
+function wdOf(W, ym, code) {
+  const M = W && W.months && W.months[ym], k = String(code).trim().replace(/^0+/, '');
+  if (!M || (!M.s[k] && !M.c[k])) return null;
+  const s = M.s[k], c = M.c[k];
+  return { sDiff: s ? s[0] : null, sAdj: s ? s[1] : null, cDiff: c ? c[0] : null, cAdj: c ? c[1] : null, note: M.note };
+}
+/** エリア（複数店）の曜日差：前年の売上・客数で重みづけした曜日差で、エリアの前年比を割る（概算） */
+function wdArea(W, ym, stores, a) {
+  const xs = stores.map(s => ({ s, w: wdOf(W, ym, s.code) })).filter(x => x.w);
+  if (!xs.length || !a) return null;
+  const avg = (key, wt) => { let t = 0, n = 0; xs.forEach(x => { const d = x.w[key], ww = wt(x.s); if (d != null && ww > 0) { t += d * ww; n += ww; } }); return n ? t / n : null; };
+  const sD = avg('sDiff', s => s.yoy ? s.sales / s.yoy : 0), cD = avg('cDiff', s => s.pCust || 0);
+  return { sDiff: sD, sAdj: sD != null && a.yoy ? a.yoy / (1 + sD) : null, cDiff: cD, cAdj: cD != null && a.custYoy ? a.custYoy / (1 + cD) : null, note: xs[0].w.note, n: xs.length };
+}
+/** コメントに入れる：客数前年比の行のすぐ下に1行、要約の「前年比」に（曜日差込み…）を添える */
+function wdLines(lines, w) {
+  if (!w || !lines) return lines;
+  const t = `　曜日差込みの前年比：${w.sAdj != null ? `売上${pct(w.sAdj)}` : ''}${w.sAdj != null && w.cAdj != null ? '・' : ''}${w.cAdj != null ? `客数${pct(w.cAdj)}` : ''}（曜日差${w.sDiff != null ? `：売上${spc(w.sDiff)}` : ''}${w.cDiff != null ? `・客数${spc(w.cDiff)}` : ''}${w.note ? `／${w.note}` : w.sDiff === 0 ? '／曜日の数は前年と同じ' : ''}${w.n ? '・前年の売上・客数で重みづけした概算' : ''}${w.part ? '・月間の値' : ''}）`;
+  const out = [];
+  lines.forEach(l => {
+    if (l.m && w.sAdj != null && /^売上/.test(l.t)) { out.push({ ...l, t: l.t.replace(/(、前年比[\d.]+%)/, `$1（曜日差込み${pct(w.sAdj)}）`) }); return; }
+    out.push(l);
+    if (!l.m && /^・客数前年比/.test(l.t)) out.push({ t, d: l.d, s: l.s });
+  });
+  return out;
+}
+if (typeof module !== 'undefined') module.exports = { extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
