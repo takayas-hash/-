@@ -625,6 +625,37 @@ function areaSummary(a, stores) {
 /** 要約を、要約モードだけのコメント行にする */
 const summaryRows = L => L.map(t => ({ t, d: true, s: true, m: true }));
 /* ===== 出来事表：今月と前年同月の出来事・期間限定メニュー・販促（EV＝サーバーの getEvents の結果） ===== */
+/** 出来事表（.xlsx にしたもの）を読む：{ global: {年月: {見出し: 文}}, stores: {店: {年月: 文}}, storePromo, fairs: [[名前, 開始, 終了]], promos: [[名前, 開始, 終了, 種類]] } */
+function extractEvents(XLSX, wb) {
+  const NONE = /^(特に)?(なし|無し)$|^特記(事項)?なし$/, GL = ['全体出来事', 'テレビ/CM放映', '全体災害情報', '社会情勢'];
+  // .xlsx にすると「/」がシート名から消える（【出来事表】競合/店舗 → 競合店舗）ので、「/」と空白を除いて比べる
+  const nz = t => String(t).replace(/[\/／\s]/g, '');
+  const sheet = n => { const k = wb.SheetNames.find(x => nz(x) === nz(n)); return k ? XLSX.utils.sheet_to_json(wb.Sheets[k], { header: 1, raw: true, defval: '' }) : null; };
+  // 日付のセル（Date）は時差でずれないように昼にしてから年月日を取る
+  const day = x => { if (x instanceof Date) { const d = new Date(x.getTime() + 12 * 3600e3); return [d.getFullYear(), d.getMonth() + 1, d.getDate()]; } const m = String(x).match(/(\d{4})[\/\-年](\d{1,2})[\/\-月](\d{1,2})/); return m ? [+m[1], +m[2], +m[3]] : null; };
+  const ymOf = x => { if (x instanceof Date) { const d = day(x); return `${d[0]}-${String(d[1]).padStart(2, '0')}`; } const m = String(x).trim().match(/^(\d{4})年\s*(\d{1,2})月$/); return m ? `${m[1]}-${m[2].padStart(2, '0')}` : null; };
+  const txt = x => x instanceof Date ? '' : String(x == null ? '' : x).trim();
+  const layout = v => {
+    let mRow = -1, hRow = -1;
+    for (let r = 0; r < Math.min(v.length, 30); r++) { const row = v[r] || []; if (mRow < 0 && row.filter(x => ymOf(x)).length >= 3) mRow = r; if (txt(row[0]) === '店舗コード') { hRow = r; break; } }
+    const cols = {}; if (mRow >= 0) v[mRow].forEach((x, c) => { const y = ymOf(x); if (y) cols[y] = c; });
+    return { mRow, hRow, cols };
+  };
+  const storesOf = (v, L) => { const out = {}; if (L.hRow < 0) return out;
+    for (let r = L.hRow + 1; r < v.length; r++) { const row = v[r] || [], code = String(row[0] == null ? '' : row[0]).trim(); if (!/^\d+$/.test(code)) continue;
+      Object.entries(L.cols).forEach(([ym, c]) => { const t = txt(row[c]); if (t && !NONE.test(t)) (out[code] = out[code] || {})[ym] = t; }); }
+    return out; };
+  const out = { global: {}, stores: {}, storePromo: {}, fairs: [], promos: [] };
+  const v = sheet('【出来事表】競合/店舗');
+  if (v) { const L = layout(v), end = L.hRow < 0 ? L.mRow : L.hRow;
+    for (let r = 0; r < end; r++) { const row = v[r] || [], lb = txt(row[2]); if (!GL.includes(lb)) continue;
+      Object.entries(L.cols).forEach(([ym, c]) => { const t = txt(row[c]); if (t && !NONE.test(t)) (out.global[ym] = out.global[ym] || {})[lb] = t; }); }
+    out.stores = storesOf(v, L); }
+  const p = sheet('【販促内容】店舗'); if (p) out.storePromo = storesOf(p, layout(p));
+  const list = (n, k) => (sheet(n) || []).slice(1).map(r => { const a = day(r[1]), b = day(r[2]); return txt(r[0]) && a && b ? [txt(r[0]), a.join('/'), b.join('/'), ...(k > 3 ? [txt(r[3])] : [])] : null; }).filter(Boolean);
+  out.fairs = list('期間限定メニュー期間', 3); out.promos = list('販促期間', 4);
+  return out;
+}
 const evYm = (ym, d) => { const [y, m] = ym.split('-').map(Number), k = y * 12 + m - 1 + d; return `${Math.floor(k / 12)}-${String(k % 12 + 1).padStart(2, '0')}`; };
 const evFlat = t => /^(特に)?(なし|無し)$|^特記(事項)?なし$/.test(String(t || '').trim()) ? '' : String(t || '').split(/\n+/).map(x => x.trim()).filter(Boolean).join('／');
 const evShort = (t, n) => t.length > n ? t.slice(0, n) + '…' : t;
@@ -660,7 +691,7 @@ function areaEventLines(EV, ym) {
 /** 出来事の文から、その月の日付ごとの出来事（{日: [文]}）。「8/16台風」「8月13日…」「12/19～12/27…」の形 */
 function eventDays(text, month) {
   const out = {}, add = (d, t) => { if (d >= 1 && d <= 31) (out[d] = out[d] || []).push(t); };
-  String(text || '').split(/\n+|　+|\s{2,}/).map(x => x.trim()).filter(Boolean).forEach(seg => {
+  String(text || '').split(/\n+|　+|\s{2,}|[、，,](?=\s*\d{1,2}\s*[\/月])/).map(x => x.trim()).filter(Boolean).forEach(seg => {
     const re = /(?<![\d\/])(\d{1,2})\s*[\/月]\s*(\d{1,2})日?(?:\s*[～~\-ー]\s*(?:(\d{1,2})\s*[\/月]\s*)?(\d{1,2})日?)?/g;
     let m, hit = false;
     while ((m = re.exec(seg))) {
@@ -2776,4 +2807,4 @@ function commentText(lines, detail) {
   return lines.filter(l => !l.m && (detail ? !l.s : !l.d)).map(l => l.t).join('\n');
 }
 
-if (typeof module !== 'undefined') module.exports = { storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };

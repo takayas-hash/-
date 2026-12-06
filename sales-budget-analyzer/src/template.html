@@ -167,9 +167,6 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 .cm-sum { margin: 0 0 8px; padding: 10px 14px; border: 2px solid var(--accent, #2a78d6); border-radius: 8px; background: #fff; }
 .cm-sum-h { font-size: .8rem; font-weight: 700; color: var(--accent, #2a78d6); margin-bottom: 4px; letter-spacing: .1em; }
 .cm-sum-l { padding: 2px 0; line-height: 1.6; } .cm-sum-l.top { font-weight: 700; }
-.ev-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding: 8px 10px; border: 1px dashed var(--line, #dddcd6); border-radius: 8px; }
-.ev-form input[type=text] { flex: 1; min-width: 12em; }
-.ev-form input { padding: 4px 6px; border: 1px solid var(--line, #dddcd6); border-radius: 6px; font: inherit; }
 .cm-sum-t { margin-top: 8px; font-size: .85rem; font-weight: 700; color: var(--accent, #2a78d6); border-bottom: 1px solid var(--line, #dddcd6); }
 .cm-tag { flex: none; font-size: .78rem; font-weight: 700; border-radius: 4px; padding: 1px 8px; color: #fff; background: var(--accent); }
 .cm-tag.ng { background: var(--neg-ink); } .cm-tag.ok { background: var(--pos-ink); }
@@ -431,13 +428,6 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       <div class="row" style="margin-bottom:8px"><h3>報告コメント（下書き）</h3><span class="row" style="gap:8px"><button type="button" class="btn ghost" id="editStore">テキストで編集</button><button type="button" class="btn ghost" id="copyStore">この店舗のコメントをコピー</button></span></div>
       <div id="storeCommentView" class="cmView"></div>
       <textarea class="comment" id="storeComment" aria-label="店舗コメント" spellcheck="false" hidden></textarea>
-      <div class="ev-form" id="evForm" hidden>
-        <span class="small" style="font-weight:700">出来事表に追加</span><span id="evMonth" class="small muted"></span>
-        <input type="number" id="evDay" min="1" max="31" placeholder="日" aria-label="日（なくても可）" style="width:4.5em">
-        <input type="text" id="evText" maxlength="200" placeholder="例：近隣で花火大会／レーン故障で2卓減" aria-label="出来事">
-        <button type="button" class="btn" id="evAdd">追加</button>
-        <span id="evMsg" class="small muted"></span>
-      </div>
     </div>
     <div class="stack" data-tab="sales">
     <div id="fuBox" hidden>
@@ -593,16 +583,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   const fit = ta => { ta.style.height = 'auto'; ta.style.height = (ta.scrollHeight + 4) + 'px'; };
   ['areaComment', 'storeComment'].forEach(id => $(id).addEventListener('input', e => fit(e.target)));
   /** コメントをセット：ふだんは見出し付きの表示、「テキストで編集」で文章を直す */
-  /** 出来事の入力欄：ウェブアプリの売上分析タブの店舗だけ。出来事表を読めなかったときは理由を出す */
-  function evFormShow() {
-    const on = GAS && !PLAN && tab === 'sales' && S && S.k != null && cur && (EV || EV_ERR);
-    $('evForm').hidden = !on; if (!on) return;
-    $('evMonth').textContent = `（${kYM(S.k)}・${(R && R.stores.find(x => x.code === cur) || {}).name || ''}）`;
-    ['evDay', 'evText', 'evAdd'].forEach(i => { $(i).disabled = !EV; });
-    if (!EV) $('evMsg').textContent = '出来事表を読めませんでした：' + EV_ERR;
-  }
   function setCmt(id, text, asSum) {
-    if (id === 'storeComment') evFormShow();
     const ta = $(id), v = $(id + 'View'), btn = $(id === 'areaComment' ? 'editArea' : 'editStore');
     ta.value = text; ta.dataset.sum = asSum ? '1' : ''; ta.hidden = true; v.hidden = false; v.innerHTML = asSum ? sumHtml(text) : cmtHtml(text, false); btn.textContent = 'テキストで編集';
   }
@@ -844,6 +825,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       + (HIST && HIST.nps && Object.keys(HIST.nps).length ? `<li><span class="label">NPSの履歴</span> ${[...new Set(Object.values(HIST.nps).map(x => x.ym))].sort().map(ymTxt).join('・')}</li>` : '')
       + (HIST && Object.keys(HIST.tc).length ? `<li><span class="label">採用・定着の履歴</span> タイムカード ${[...new Set(Object.values(HIST.tc).map(x => x.ym))].sort().map(ymTxt).join('・')}<span class="muted">／時給データ ${[...new Set(Object.values(HIST.wage).map(x => x.ym))].sort().map(ymTxt).join('・') || 'なし'}</span></li>` : '')
       + item('タイムカード', S.tc) + item('勤務スケジュール', S.ws) + (S.wage ? `<li><span class="label">時給データ</span> ${esc(S.wage.name)} <span class="muted">${S.wage.rows.length.toLocaleString('ja-JP')}名</span></li>` : '<li class="muted"><span class="label">時給データ</span> なし</li>')
+      + (GAS && (EV || EV_ERR) ? `<li><span class="label">出来事表</span> ${EV ? `読み込み済み <span class="muted">${Object.keys(EV.stores || {}).length}店・期間限定${(EV.fairs || []).length}件・販促${(EV.promos || []).length}件</span>` : `<span class="neg">読めませんでした（${esc(EV_ERR)}）</span>`}</li>` : '')
       + (S.nps ? `<li><span class="label">NPS</span> ${esc(S.nps.name)} <span class="muted">${esc(S.nps.data.period)}・${Object.keys(S.nps.data.stores).length}店</span></li>` : '<li class="muted"><span class="label">NPS（訪問資料に使う）</span> なし</li>')
       + (S.mantaku ? `<li><span class="label">満卓率</span> ${esc(S.mantaku.name)} <span class="muted">${S.mantaku.data.latest ? ymTxt(S.mantaku.data.latest) + 'まで' : ''}・${Object.keys(S.mantaku.data.months).length}か月分</span></li>` : '<li class="muted"><span class="label">満卓率</span> なし</li>')
       + (S.pl ? `<li><span class="label">損益（予算）</span> ${esc(S.pl.name)} <span class="muted">${S.pl.rows.length}店・実績は${(r => r ? r.replace('-', '年').replace(/^(\d+年)0?/, '$1') + '月' : 'なし')(S.pl.rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, ''))}まで</span></li>` : '<li class="muted"><span class="label">損益（原価・雑給の予算）</span> なし</li>')
@@ -2967,21 +2949,6 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     if (!parts.length) { setStatus('要約がありません（予算のある売上集計表で出ます）', true); return; }
     copy(parts.join('\n\n'), e.currentTarget);
   });
-  // 出来事表に追加：その店・分析する月のセルに書き足す（日を入れると「12/6 …」の形）
-  $('evAdd').addEventListener('click', async () => {
-    const t = $('evText').value.trim(), d = +$('evDay').value || 0;
-    if (!t) { $('evMsg').textContent = '出来事を入力してください'; return; }
-    if (d && (d < 1 || d > 31)) { $('evMsg').textContent = '日は1〜31で入力してください'; return; }
-    const ym = `${Math.floor(S.k / 12)}-${String(S.k % 12 + 1).padStart(2, '0')}`, code = cur, text = (d ? `${S.k % 12 + 1}/${d} ` : '') + t;
-    $('evAdd').disabled = true; $('evMsg').textContent = '書き込んでいます…';
-    try {
-      const nv = await call('addStoreEvent', code, ym, text);
-      EV.stores = EV.stores || {}; (EV.stores[code] = EV.stores[code] || {})[ym] = nv;
-      $('evText').value = ''; $('evDay').value = '';
-      runSaved(); $('evMsg').textContent = '出来事表に追加しました';
-    } catch (e) { $('evMsg').textContent = '追加できませんでした：' + (e.message || e) + '（出来事表の編集権限が必要です）'; }
-    finally { $('evAdd').disabled = false; }
-  });
   $('copyAll').addEventListener('click', e => {
     const q = t => '"' + t.replace(/"/g, '""') + '"';
     const key = tab === 'cost' ? 'costLines' : tab === 'labor' ? 'laborLines' : tab === 'tenure' ? 'tenureLines' : tab === 'guest' ? 'guestLines' : 'lines';
@@ -3068,7 +3035,8 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       if (stale()) return;
       if (!list.length) throw new Error('フォルダにファイルがありません');
       // 出来事表（スプレッドシート）：ファイルのダウンロードと並行して読む。読めなくても分析は続ける
-      const evP = call('getEvents').then(x => { EV = x; EV_ERR = ''; }).catch(e => { EV = null; EV_ERR = e.message || String(e); console.warn('出来事表を読めませんでした', e); });
+      const evP = call('getEventsFile').then(r => { const bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        EV = extractEvents(XLSX, XLSX.read(u, { type: 'array', cellDates: true, dense: true })); EV_ERR = ''; }).catch(e => { EV = null; EV_ERR = e.message || String(e); console.warn('出来事表を読めませんでした', e); });
       // 採用・定着の履歴（各エリアの「履歴データ」フォルダ）
       let hist = null; try { const h = await call('getHistory', ids); hist = mergeHistory(null, { tc: h.tc.map(x => JSON.parse(x)), wage: h.wage.map(x => JSON.parse(x)), nps: (h.nps || []).map(x => JSON.parse(x)) }); } catch (e) { console.warn(e); }
       const files = []; let n = 0;
