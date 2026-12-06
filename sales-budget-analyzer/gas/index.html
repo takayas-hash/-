@@ -468,11 +468,12 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
         </div>
       </div>
     </div>
-    <div id="cumBox">
-      <h3>累計売上の推移</h3>
-      <p class="small muted" style="margin:2px 0 0" id="cumNote"></p>
-      <div class="lg"><span><i style="background:var(--c1)"></i>累計実績</span><span id="cumLgFc"><i style="background:repeating-linear-gradient(90deg,var(--c1) 0 4px,transparent 4px 6px)"></i>着地見込み</span><span><i style="background:var(--c0)"></i>累計予算</span></div>
-      <div class="chart" id="cum"></div>
+    <div id="memBox">
+      <h3>アプリ会員の新規獲得</h3>
+      <p class="small muted" style="margin:2px 0 4px">棒＝新規会員の獲得数（左の目盛り）、線＝獲得率＝獲得数÷客数（右の目盛り）。共有のスプレッドシート「アプリ会員数」の月ごとのシートから。棒にカーソルを合わせると客数・初回来店者・累計会員数。</p>
+      <p style="margin:2px 0 6px" id="memSum"></p>
+      <div class="lg"><span><i style="background:var(--c1)"></i>新規獲得数</span><span><i style="background:var(--c2)"></i>獲得率</span><span id="memLgAll"><i style="background:repeating-linear-gradient(90deg,var(--c0) 0 4px,transparent 4px 6px)"></i>表示中の店全体の獲得率</span></div>
+      <div class="chart" id="memChart"></div>
     </div>
     <div class="grid2">
       <div><h3>曜日区分別</h3><div class="tbl"><table id="typeTbl"></table></div></div>
@@ -3575,7 +3576,41 @@ function shiftAreaLines(list, o) {
   return L;
 }
 
-if (typeof module !== 'undefined') module.exports = { SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+/* ===== アプリ会員数（スプレッドシート「アプリ会員数57期～」：月ごとのシート「2026.11」に店ごとの獲得数・累計会員数・客数・初回来店者）===== */
+const memSheetYm = n => { const m = String(n).trim().match(/^(\d{4})\.(\d{1,2})$/); return m ? `${m[1]}-${m[2].padStart(2, '0')}` : null; };
+/** → { months: { '2026-11': { code: [獲得数, 累計会員数, 客数, 初回来店者] } } }。店番号は先頭の0を取ったもの */
+function extractMembers(XLSX, wb) {
+  const out = { months: {} }, num = v => { const x = typeof v === 'number' ? v : parseFloat(String(v == null ? '' : v).replace(/[,\s]/g, '')); return isFinite(x) ? x : null; };
+  wb.SheetNames.forEach(n => {
+    const ym = memSheetYm(n); if (!ym || !wb.Sheets[n]) return;
+    const v = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' });
+    const h = v.findIndex(r => r.some(c => String(c).trim() === '獲得数')); if (h < 0) return;
+    const H = v[h].map(c => String(c).trim()), ci = t => H.indexOf(t);
+    const cA = ci('獲得数'), cC = ci('累計店舗会員数'), cK = ci('客数'), cF = ci('初回来店者');
+    let cCode = H.findIndex(c => /店舗(ｺｰﾄﾞ|コード)|^店番/.test(c)); if (cCode < 0) cCode = 0;
+    const M = {};
+    for (let r = h + 1; r < v.length; r++) {
+      const code = String(v[r][cCode] == null ? '' : v[r][cCode]).trim().replace(/^0+/, '');
+      if (!/^\d+$/.test(code)) continue;
+      const a = num(v[r][cA]), k = cK >= 0 ? num(v[r][cK]) : null;
+      if (a == null && k == null) continue;
+      M[code] = [a, cC >= 0 ? num(v[r][cC]) : null, k, cF >= 0 ? num(v[r][cF]) : null];
+    }
+    if (Object.keys(M).length) out.months[ym] = M;
+  });
+  return out;
+}
+/** 店（codes の合計）の月ごとの系列：[{ym, acq, cum, cust, first, rate}]（rate＝獲得数÷客数）。maxYm までの直近 n か月 */
+function memberSeries(D, codes, n, maxYm) {
+  if (!D || !D.months) return [];
+  const ks = codes.map(c => String(c).trim().replace(/^0+/, ''));
+  return Object.keys(D.months).filter(ym => !maxYm || ym <= maxYm).sort().slice(-(n || 13)).map(ym => {
+    let acq = 0, cum = 0, cust = 0, first = 0, hit = 0;
+    ks.forEach(k => { const x = D.months[ym][k]; if (!x || (!x[0] && !x[2])) return; hit++; acq += x[0] || 0; cum += x[1] || 0; cust += x[2] || 0; first += x[3] || 0; });
+    return hit ? { ym, acq, cum, cust, first, rate: cust ? acq / cust : null } : null;
+  }).filter(Boolean);
+}
+if (typeof module !== 'undefined') module.exports = { extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
 
 </script>
 <script>
@@ -3675,6 +3710,8 @@ if (typeof module !== 'undefined') module.exports = { SH_DAYS, isShiftBook, extr
       wb = XLSX.read(buf, { type: 'array', cellDates: true, dense: true, sheets: [SHEET_CUR, SHEET_PREV] });
       if (!findSheet(wb, SHEET_CUR)) wb = XLSX.read(buf, { type: 'array', cellDates: true, dense: true });
     }
+    // アプリ会員数（月ごとのシート「2026.11」に獲得数）
+    if (wb.SheetNames.some(n => memSheetYm(n))) { const mm = extractMembers(XLSX, wb); if (Object.keys(mm.months).length) return { name: f.name, members: mm }; }
     // シフト表（パターンシフト基本線）
     if (isShiftBook(wb)) return { name: f.name, shift: extractShift(XLSX, wb, f.name) };
     // 標準比マスタ（見込君）
@@ -3832,6 +3869,7 @@ if (typeof module !== 'undefined') module.exports = { SH_DAYS, isShiftBook, extr
       + (HIST && HIST.nps && Object.keys(HIST.nps).length ? `<li><span class="label">NPSの履歴</span> ${[...new Set(Object.values(HIST.nps).map(x => x.ym))].sort().map(ymTxt).join('・')}</li>` : '')
       + (HIST && Object.keys(HIST.tc).length ? `<li><span class="label">採用・定着の履歴</span> タイムカード ${[...new Set(Object.values(HIST.tc).map(x => x.ym))].sort().map(ymTxt).join('・')}<span class="muted">／時給データ ${[...new Set(Object.values(HIST.wage).map(x => x.ym))].sort().map(ymTxt).join('・') || 'なし'}</span></li>` : '')
       + item('タイムカード', S.tc) + item('勤務スケジュール', S.ws) + (S.wage ? `<li><span class="label">時給データ</span> ${esc(S.wage.name)} <span class="muted">${S.wage.rows.length.toLocaleString('ja-JP')}名</span></li>` : '<li class="muted"><span class="label">時給データ</span> なし</li>')
+      + (GAS && (MEM || MEM_ERR) ? `<li><span class="label">アプリ会員数</span> ${MEM ? `読み込み済み <span class="muted">${(ks => ks.length ? `${shYmTxt(ks[0])}〜${shYmTxt(ks[ks.length - 1])}` : '')(Object.keys(MEM.months).sort())}</span>` : `<span class="neg">読めませんでした（${esc(MEM_ERR)}）</span>`}</li>` : '')
       + (GAS && (SHM || SH_ERR) ? `<li><span class="label">シフト表</span> ${SH_ERR ? `<span class="neg">読めませんでした（${esc(SH_ERR)}）</span>` : `${SHM.length}か月分 <span class="muted">${SHM.filter(m => m.ym).map(m => shYmTxt(m.ym)).join('・')}（分析する月のフォルダを使います。シフトタブを開くと表示中の店の分を読みます）</span>`}</li>` : '')
       + (GAS && (EV || EV_ERR) ? `<li><span class="label">出来事表</span> ${EV ? `読み込み済み <span class="muted">${Object.keys(EV.stores || {}).length}店・期間限定${(EV.fairs || []).length}件・販促${(EV.promos || []).length}件</span>` : `<span class="neg">読めませんでした（${esc(EV_ERR)}）</span>`}</li>` : '')
       + (S.nps ? `<li><span class="label">NPS</span> ${esc(S.nps.name)} <span class="muted">${esc(S.nps.data.period)}・${Object.keys(S.nps.data.stores).length}店</span></li>` : '<li class="muted"><span class="label">NPS（訪問資料に使う）</span> なし</li>')
@@ -4000,6 +4038,7 @@ if (typeof module !== 'undefined') module.exports = { SH_DAYS, isShiftBook, extr
       const loadedCur = [], npsGot = [];
       for (const g of got) {
         if (g.shift) { shiftLocal(g.shift); continue; }
+        if (g.members) { MEM = g.members; continue; }
         const k = kOf(g);
         if (g.cur) { const m = M(k); m.cur = { name: g.name, rows: g.cur, file: g.file }; m.prev = g.prev.length ? { name: g.name + '（前年シート）', rows: g.prev, file: g.file, sheet: 'prev' } : (m.prev || null); loadedCur.push(k); }
         else if (g.raw) { if (isPrevRaw(k)) M(k + 12).prev = { name: g.name, rows: g.raw, file: g.file }; else { M(k).cur = { name: g.name, rows: g.raw, file: g.file }; loadedCur.push(k); } }
@@ -4132,6 +4171,68 @@ if (typeof module !== 'undefined') module.exports = { SH_DAYS, isShiftBook, extr
       + `<td class="n">${f.need > 0 ? man(f.needPerDay) : '達成済み'}</td><td class="n ${f.need > 0 && f.needRate > f.pace + 0.005 ? 'neg' : ''}">${f.need > 0 ? pct(f.needRate) : '－'}</td>`;
   }
   /** 累計売上の推移：実績・予算・着地見込み（1本の軸） */
+  /* ===== アプリ会員の新規獲得（売上タブの店舗）：棒＝獲得数、線＝獲得率（獲得数÷客数） ===== */
+  let MEM = null, MEM_ERR = '', MEM_LOADING = false;
+  /** 共有のスプレッドシートを読む。更新日時が同じなら前に読んだ結果（端末に保存）を使う */
+  async function loadMembers() {
+    if (!GAS || MEM_LOADING) return;
+    MEM_LOADING = true; MEM_ERR = '';
+    try {
+      const info = await call('getMemberInfo'), k = parseCache.key({ id: 'mem:' + info.id, updated: info.updated }), g = await parseCache.get(k);
+      if (g && g.members) MEM = g.members;
+      else {
+        const r = await call('getMemberFile'), bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        // 月のシート（「2026.11」）だけ読む（ほかの大きいシートは読まない）
+        const names = XLSX.read(u, { type: 'array', bookSheets: true }).SheetNames.filter(n => memSheetYm(n));
+        MEM = extractMembers(XLSX, XLSX.read(u, { type: 'array', dense: true, sheets: names }));
+        parseCache.put(k, r.name, { members: MEM });
+      }
+    } catch (e) { MEM_ERR = e.message || String(e); console.warn('アプリ会員数を読めませんでした', e); }
+    MEM_LOADING = false;
+    if (R && tab === 'sales') renderStore();
+  }
+  const memTarget = () => !R ? '' : R.plan ? `${Math.floor(R.plan.k / 12)}-${String(R.plan.k % 12 + 1).padStart(2, '0')}` : plYm(R.lastDate);
+  function renderMember(s) {
+    const box = $('memBox');
+    box.hidden = !GAS && !MEM;
+    if (box.hidden) return;
+    const msg = t => { $('memSum').textContent = ''; $('memChart').innerHTML = `<p class="small muted">${esc(t)}</p>`; };
+    if (!MEM) { msg(MEM_ERR ? `アプリ会員数のスプレッドシートを読めませんでした（${MEM_ERR}）` : 'アプリ会員数を読み込み中です…'); return; }
+    const t = memTarget(), ser = memberSeries(MEM, [s.code], 13, t), all = memberSeries(MEM, R.stores.map(x => x.code), 13, t);
+    if (!ser.length) { msg('この店舗のアプリ会員のデータがありません。'); return; }
+    const allOf = ym => all.find(x => x.ym === ym), last = ser[ser.length - 1], [ly, lm] = last.ym.split('-').map(Number);
+    const pyYm = `${ly - 1}-${String(lm).padStart(2, '0')}`, py = memberSeries(MEM, [s.code], 1, pyYm).find(x => x.ym === pyYm), al = allOf(last.ym);
+    const p1 = v => v == null ? '－' : (v * 100).toFixed(1) + '%', n0 = v => Math.round(v).toLocaleString('ja-JP');
+    $('memSum').innerHTML = `<b>${lm}月</b>：新規獲得 <b>${n0(last.acq)}人</b>${py ? `（前年同月 ${n0(py.acq)}人・<span class="${last.acq >= py.acq ? 'pos' : 'neg'}">${last.acq >= py.acq ? '+' : '▲'}${n0(Math.abs(last.acq - py.acq))}人</span>）` : ''}`
+      + `、獲得率 <b>${p1(last.rate)}</b>${py && py.rate != null ? `（前年 ${p1(py.rate)}）` : ''}${al && R.stores.length > 1 ? `・${esc(R.scopeLabel || '全体')} ${p1(al.rate)}` : ''}、累計会員 ${n0(last.cum)}人`
+      + (last.ym !== t ? `<span class="muted">（${Number(t.split('-')[1])}月のシートはまだないため、${lm}月までを表示）</span>` : '');
+    // グラフ
+    const W = 640, H = 230, L = 48, Rr = 48, T = 22, B = 34, n = ser.length, bw = Math.min(34, (W - L - Rr) / n * 0.6);
+    const xs = i => L + (i + 0.5) * (W - L - Rr) / n;
+    const step = v => { const p = Math.pow(10, Math.floor(Math.log10(Math.max(1, v) / 4))); return [1, 2, 2.5, 5, 10].map(k => k * p).find(u => v / u <= 4); };
+    const aMax = Math.max(1, ...ser.map(x => x.acq)) * 1.15, aU = step(aMax), aTop = Math.ceil(aMax / aU) * aU;
+    const rs = ser.concat(R.stores.length > 1 ? all : []).map(x => x.rate).filter(v => v != null), rMax = Math.max(0.01, ...rs) * 1.2, rU = [0.005, 0.01, 0.02, 0.025, 0.05].find(u => rMax / u <= 5) || 0.05, rTop = Math.ceil(rMax / rU) * rU;
+    const ya = v => T + (1 - v / aTop) * (H - T - B), yr = v => T + (1 - v / rTop) * (H - T - B);
+    let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W * 1.4}px" role="img" aria-label="アプリ会員の新規獲得数と獲得率の推移">`;
+    for (let v = 0; v <= aTop + 1e-9; v += aU) svg += `<line x1="${L}" x2="${W - Rr}" y1="${ya(v)}" y2="${ya(v)}" stroke="var(--line)" stroke-width="1"/><text x="${L - 6}" y="${ya(v) + 3}" text-anchor="end">${n0(v)}</text>`;
+    for (let v = 0; v <= rTop + 1e-9; v += rU) svg += `<text x="${W - Rr + 6}" y="${yr(v) + 3}" style="fill:var(--c2)">${+(v * 100).toFixed(1)}%</text>`;
+    svg += `<text x="${L - 6}" y="${T - 8}" text-anchor="end">人</text>`;
+    ser.forEach((x, i) => {
+      const [y, m] = x.ym.split('-').map(Number), hl = i === n - 1;
+      svg += `<rect x="${xs(i) - bw / 2}" y="${ya(x.acq)}" width="${bw}" height="${Math.max(0, H - B - ya(x.acq))}" rx="2" fill="var(--c1)" opacity="${hl ? 1 : 0.45}"/>`;
+      svg += `<text x="${xs(i)}" y="${H - B + 15}" text-anchor="middle" style="${hl ? 'font-weight:700;fill:var(--fg)' : ''}">${m}月</text>${i === 0 || m === 1 ? `<text x="${xs(i)}" y="${H - B + 28}" text-anchor="middle" style="font-size:10px">${y}</text>` : ''}`;
+    });
+    const path = (pts, extra) => pts.length > 1 ? `<path d="${pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ')}" fill="none" stroke-width="2" stroke-linejoin="round" ${extra}/>` : '';
+    if (R.stores.length > 1) svg += path(ser.map((x, i) => [i, allOf(x.ym)]).filter(([, a]) => a && a.rate != null).map(([i, a]) => [xs(i), yr(a.rate)]), 'stroke="var(--c0)" stroke-dasharray="5 4"');
+    const rp = ser.map((x, i) => [i, x]).filter(([, x]) => x.rate != null);
+    svg += path(rp.map(([i, x]) => [xs(i), yr(x.rate)]), 'stroke="var(--c2)"');
+    rp.forEach(([i, x]) => { svg += `<circle cx="${xs(i)}" cy="${yr(x.rate)}" r="3.5" fill="var(--c2)" stroke="var(--panel)" stroke-width="1.5"/>`; if (i === n - 1 || i === 0) svg += `<text x="${xs(i)}" y="${yr(x.rate) - 8}" text-anchor="middle" style="font-weight:700;fill:var(--c2)">${p1(x.rate)}</text>`; });
+    // ホバー（月ごとの縦帯）
+    ser.forEach((x, i) => { const a = allOf(x.ym), [y, m] = x.ym.split('-').map(Number);
+      svg += `<rect x="${xs(i) - (W - L - Rr) / n / 2}" y="${T}" width="${(W - L - Rr) / n}" height="${H - T - B}" fill="transparent" data-tip="${esc(`${y}年${m}月|新規獲得 ${n0(x.acq)}人|客数 ${n0(x.cust)}人|獲得率 ${p1(x.rate)}${a && R.stores.length > 1 ? `（全体 ${p1(a.rate)}）` : ''}|初回来店者 ${n0(x.first)}人|累計会員 ${n0(x.cum)}人`)}"/>`; });
+    $('memChart').innerHTML = svg + '</svg>';
+    $('memLgAll').hidden = R.stores.length <= 1;
+  }
   function renderCum(s) {
     const f = s.fc;
     const y0 = R.lastDate.getFullYear(), m0 = R.lastDate.getMonth();
@@ -4347,7 +4448,7 @@ if (typeof module !== 'undefined') module.exports = { SH_DAYS, isShiftBook, extr
         });
         $('dailyYoy').innerHTML = g + '</svg>';
       } }
-    renderCum(s);
+    renderMember(s);
 
     // 表
     const pc = s.hasPrev && s.pCust, ycl = v => v == null ? '' : v >= 1 ? 'pos' : 'neg';
@@ -6209,7 +6310,7 @@ if (typeof module !== 'undefined') module.exports = { SH_DAYS, isShiftBook, extr
       if (first) loadDrive();
     } catch (e) { console.error(e); setStatus('共有ドライブを読めませんでした：' + (e.message || e), true); }
   }
-  const APP_VERSION = 'b23e934'; // 版（build.py が書き込む）
+  const APP_VERSION = '814a9ff'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
@@ -6233,6 +6334,8 @@ if (typeof module !== 'undefined') module.exports = { SH_DAYS, isShiftBook, extr
       const shP = call('listShiftFiles').then(r => { SHC = {}; SH_ERR = ''; const ms = (r.months || []).length ? r.months : [{ ym: r.ym || '', name: r.folder }]; SHM = ms;
         // いちばん新しい月のファイル一覧は最初の呼び出しで来ているので、そのまま使う
         SHC[r.ym || ''] = { ym: r.ym || '', folder: r.folder, files: Object.fromEntries((r.files || []).map(f => [shKey(f.code), f])), data: {}, loading: new Set(), bad: {}, err: '' }; }).catch(e => { SHM = null; SH_ERR = e.message || String(e); console.warn('シフトのフォルダを読めませんでした', e); });
+      // アプリ会員数（共有のスプレッドシート）：分析を待たせずに裏で読み、読めたら店舗のグラフを描き直す
+      if (!MEM) loadMembers();
       // 採用・定着の履歴（各エリアの「履歴データ」フォルダ）
       let hist = null; try { const h = await call('getHistory', ids); hist = mergeHistory(null, { tc: h.tc.map(x => JSON.parse(x)), wage: h.wage.map(x => JSON.parse(x)), nps: (h.nps || []).map(x => JSON.parse(x)) }); } catch (e) { console.warn(e); }
       const files = []; let n = 0;

@@ -2968,4 +2968,38 @@ function shiftAreaLines(list, o) {
   return L;
 }
 
-if (typeof module !== 'undefined') module.exports = { SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+/* ===== アプリ会員数（スプレッドシート「アプリ会員数57期～」：月ごとのシート「2026.11」に店ごとの獲得数・累計会員数・客数・初回来店者）===== */
+const memSheetYm = n => { const m = String(n).trim().match(/^(\d{4})\.(\d{1,2})$/); return m ? `${m[1]}-${m[2].padStart(2, '0')}` : null; };
+/** → { months: { '2026-11': { code: [獲得数, 累計会員数, 客数, 初回来店者] } } }。店番号は先頭の0を取ったもの */
+function extractMembers(XLSX, wb) {
+  const out = { months: {} }, num = v => { const x = typeof v === 'number' ? v : parseFloat(String(v == null ? '' : v).replace(/[,\s]/g, '')); return isFinite(x) ? x : null; };
+  wb.SheetNames.forEach(n => {
+    const ym = memSheetYm(n); if (!ym || !wb.Sheets[n]) return;
+    const v = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' });
+    const h = v.findIndex(r => r.some(c => String(c).trim() === '獲得数')); if (h < 0) return;
+    const H = v[h].map(c => String(c).trim()), ci = t => H.indexOf(t);
+    const cA = ci('獲得数'), cC = ci('累計店舗会員数'), cK = ci('客数'), cF = ci('初回来店者');
+    let cCode = H.findIndex(c => /店舗(ｺｰﾄﾞ|コード)|^店番/.test(c)); if (cCode < 0) cCode = 0;
+    const M = {};
+    for (let r = h + 1; r < v.length; r++) {
+      const code = String(v[r][cCode] == null ? '' : v[r][cCode]).trim().replace(/^0+/, '');
+      if (!/^\d+$/.test(code)) continue;
+      const a = num(v[r][cA]), k = cK >= 0 ? num(v[r][cK]) : null;
+      if (a == null && k == null) continue;
+      M[code] = [a, cC >= 0 ? num(v[r][cC]) : null, k, cF >= 0 ? num(v[r][cF]) : null];
+    }
+    if (Object.keys(M).length) out.months[ym] = M;
+  });
+  return out;
+}
+/** 店（codes の合計）の月ごとの系列：[{ym, acq, cum, cust, first, rate}]（rate＝獲得数÷客数）。maxYm までの直近 n か月 */
+function memberSeries(D, codes, n, maxYm) {
+  if (!D || !D.months) return [];
+  const ks = codes.map(c => String(c).trim().replace(/^0+/, ''));
+  return Object.keys(D.months).filter(ym => !maxYm || ym <= maxYm).sort().slice(-(n || 13)).map(ym => {
+    let acq = 0, cum = 0, cust = 0, first = 0, hit = 0;
+    ks.forEach(k => { const x = D.months[ym][k]; if (!x || (!x[0] && !x[2])) return; hit++; acq += x[0] || 0; cum += x[1] || 0; cust += x[2] || 0; first += x[3] || 0; });
+    return hit ? { ym, acq, cum, cust, first, rate: cust ? acq / cust : null } : null;
+  }).filter(Boolean);
+}
+if (typeof module !== 'undefined') module.exports = { extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };

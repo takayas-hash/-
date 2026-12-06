@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = 'b23e934';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '814a9ff';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -619,3 +619,11 @@ function listShiftFiles(ym) {
   if (pick) scan(DriveApp.getFolderById(pick.id)); else scan(root); // 月のフォルダがなければ直下のファイル
   return { ym: pick ? pick.ym : '', folder: pick ? pick.name : root.getName(), months: months.map(x => ({ ym: x.ym, name: x.name })), files: files };
 }
+
+/* ===== アプリ会員数（スプレッドシート「アプリ会員数57期～」。月ごとのシートに店ごとの獲得数・客数）：アプリは読むだけ ===== */
+// 変えるときはスクリプト プロパティ MEMBER_SHEET_ID
+const MEMBER_SHEET_DEFAULT = '1N-i-gFwICl-HAq1cwz9gQwdp9dpyOJBCdI2zkAux7Nk';
+const memberId_ = () => PropertiesService.getScriptProperties().getProperty('MEMBER_SHEET_ID') || MEMBER_SHEET_DEFAULT;
+/** 更新日時（変わっていなければ画面側は前に読んだ結果を使う） */
+function getMemberInfo() { const f = DriveApp.getFileById(memberId_()); return { id: f.getId(), name: f.getName(), updated: f.getLastUpdated().getTime() }; }
+function getMemberFile() { return getFile(memberId_()); }
