@@ -169,6 +169,9 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 .cm-sum { margin: 0 0 8px; padding: 10px 14px; border: 2px solid var(--accent, #2a78d6); border-radius: 8px; background: #fff; }
 .cm-sum-h { font-size: .8rem; font-weight: 700; color: var(--accent, #2a78d6); margin-bottom: 4px; letter-spacing: .1em; }
 .cm-sum-l { padding: 2px 0; line-height: 1.6; } .cm-sum-l.top { font-weight: 700; }
+.ev-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding: 8px 10px; border: 1px dashed var(--line, #dddcd6); border-radius: 8px; }
+.ev-form input[type=text] { flex: 1; min-width: 12em; }
+.ev-form input { padding: 4px 6px; border: 1px solid var(--line, #dddcd6); border-radius: 6px; font: inherit; }
 .cm-sum-t { margin-top: 8px; font-size: .85rem; font-weight: 700; color: var(--accent, #2a78d6); border-bottom: 1px solid var(--line, #dddcd6); }
 .cm-tag { flex: none; font-size: .78rem; font-weight: 700; border-radius: 4px; padding: 1px 8px; color: #fff; background: var(--accent); }
 .cm-tag.ng { background: var(--neg-ink); } .cm-tag.ok { background: var(--pos-ink); }
@@ -430,6 +433,13 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       <div class="row" style="margin-bottom:8px"><h3>報告コメント（下書き）</h3><span class="row" style="gap:8px"><button type="button" class="btn ghost" id="editStore">テキストで編集</button><button type="button" class="btn ghost" id="copyStore">この店舗のコメントをコピー</button></span></div>
       <div id="storeCommentView" class="cmView"></div>
       <textarea class="comment" id="storeComment" aria-label="店舗コメント" spellcheck="false" hidden></textarea>
+      <div class="ev-form" id="evForm" hidden>
+        <span class="small" style="font-weight:700">出来事表に追加</span><span id="evMonth" class="small muted"></span>
+        <input type="number" id="evDay" min="1" max="31" placeholder="日" aria-label="日（なくても可）" style="width:4.5em">
+        <input type="text" id="evText" maxlength="200" placeholder="例：近隣で花火大会／レーン故障で2卓減" aria-label="出来事">
+        <button type="button" class="btn" id="evAdd">追加</button>
+        <span id="evMsg" class="small muted"></span>
+      </div>
     </div>
     <div class="stack" data-tab="sales">
     <div id="fuBox" hidden>
@@ -446,7 +456,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       </div>
       <div>
         <h3>日別の予算差</h3>
-        <p class="small muted" style="margin:2px 0 8px">棒の上下＝予算との差額。</p>
+        <p class="small muted" style="margin:2px 0 8px">棒の上下＝予算との差額。<span style="color:#e07b00">▼</span>＝出来事表に書いてある出来事（棒にカーソルを合わせると内容）。</p>
         <div class="chart" id="daily"></div>
         <div id="dailyYoyBox" hidden>
           <h3 id="dailyYoyTitle" style="margin-top:14px">日別の客数前年比</h3>
@@ -1199,6 +1209,55 @@ function areaSummary(a, stores) {
 }
 /** 要約を、要約モードだけのコメント行にする */
 const summaryRows = L => L.map(t => ({ t, d: true, s: true, m: true }));
+/* ===== 出来事表：今月と前年同月の出来事・期間限定メニュー・販促（EV＝サーバーの getEvents の結果） ===== */
+const evYm = (ym, d) => { const [y, m] = ym.split('-').map(Number), k = y * 12 + m - 1 + d; return `${Math.floor(k / 12)}-${String(k % 12 + 1).padStart(2, '0')}`; };
+const evFlat = t => /^(特に)?(なし|無し)$|^特記(事項)?なし$/.test(String(t || '').trim()) ? '' : String(t || '').split(/\n+/).map(x => x.trim()).filter(Boolean).join('／');
+const evShort = (t, n) => t.length > n ? t.slice(0, n) + '…' : t;
+/** 長い文は、簡潔版は短く・詳細版は全部 */
+function evRow(label, t, n) {
+  const f = evFlat(t); if (!f) return [];
+  return f.length > n ? [{ t: `・${label}：${evShort(f, n)}`, d: false, s: true }, { t: `・${label}：${f}`, d: true }] : [{ t: `・${label}：${f}`, d: false }];
+}
+function storeEventLines(EV, code, ym) {
+  if (!EV || !ym) return [];
+  const py = evYm(ym, -12), st = (EV.stores || {})[code] || {}, sp = (EV.storePromo || {})[code] || {};
+  return [...evRow('今月の出来事', st[ym], 90), ...evRow('前年同月の出来事', st[py], 90), ...evRow('今月の店舗販促', sp[ym], 60), ...evRow('前年同月の店舗販促', sp[py], 60)];
+}
+/** その月に重なる期間（[名前, 開始, 終了, …]）。日付は「2025/07/24」 */
+function evOverlap(list, ym) {
+  const [y, m] = ym.split('-').map(Number), s = new Date(y, m - 1, 1), e = new Date(y, m, 0);
+  const d = t => { const x = String(t).match(/(\d{4})\/(\d{1,2})\/(\d{1,2})/); return x ? new Date(+x[1], +x[2] - 1, +x[3]) : null; };
+  const md = t => `${t.getMonth() + 1}/${t.getDate()}`;
+  return (list || []).map(r => ({ r, a: d(r[1]), b: d(r[2]) })).filter(x => x.a && x.b && x.a <= e && x.b >= s).map(x => `${x.r[0]}（${md(x.a)}〜${md(x.b)}）`);
+}
+function areaEventLines(EV, ym) {
+  if (!EV || !ym) return [];
+  const py = evYm(ym, -12), L = [];
+  const gl = k => { const g = (EV.global || {})[k] || {}; return [g['全体出来事'], evFlat(g['全体災害情報']) ? '災害：' + evFlat(g['全体災害情報']) : ''].filter(Boolean).map(evFlat).join('／'); };
+  const sub = k => { const g = (EV.global || {})[k] || {}; return [g['テレビ/CM放映'] ? 'テレビ・CM：' + evFlat(g['テレビ/CM放映']) : '', g['社会情勢'] ? '社会情勢：' + evFlat(g['社会情勢']) : ''].filter(Boolean).join('／'); };
+  [[ym, '今月'], [py, '前年同月']].forEach(([k, lb]) => { const t = gl(k), u = sub(k); if (t) L.push({ t: `・${lb}の全体出来事：${t}`, d: false }); if (u) L.push({ t: `　${u}`, d: true }); });
+  const f0 = evOverlap(EV.fairs, ym), f1 = evOverlap(EV.fairs, py);
+  if (f0.length || f1.length) L.push({ t: `・期間限定メニュー：今月 ${f0.join('、') || 'なし'}／前年同月 ${f1.join('、') || 'なし'}`, d: false });
+  const p0 = evOverlap(EV.promos, ym), p1 = evOverlap(EV.promos, py);
+  if (p0.length || p1.length) L.push({ t: `・販促：今月 ${p0.join('、') || 'なし'}／前年同月 ${p1.join('、') || 'なし'}`, d: false });
+  return L;
+}
+/** 出来事の文から、その月の日付ごとの出来事（{日: [文]}）。「8/16台風」「8月13日…」「12/19～12/27…」の形 */
+function eventDays(text, month) {
+  const out = {}, add = (d, t) => { if (d >= 1 && d <= 31) (out[d] = out[d] || []).push(t); };
+  String(text || '').split(/\n+|　+|\s{2,}/).map(x => x.trim()).filter(Boolean).forEach(seg => {
+    const re = /(?<![\d\/])(\d{1,2})\s*[\/月]\s*(\d{1,2})日?(?:\s*[～~\-ー]\s*(?:(\d{1,2})\s*[\/月]\s*)?(\d{1,2})日?)?/g;
+    let m, hit = false;
+    while ((m = re.exec(seg))) {
+      if (+m[1] !== month) continue;
+      const a = +m[2], b = m[4] && (!m[3] || +m[3] === month) ? +m[4] : a;
+      for (let d = a; d <= Math.min(b, a + 31); d++) add(d, seg);
+      hit = true;
+    }
+    return hit;
+  });
+  return out;
+}
 /** 人の一番の課題と対策：標準比が予算標準比を超えている店だけ */
 function laborActions(s) {
   const x = s.std; if (!x || x.missing || x.budgetRate == null || !x.cutStd) return [];
@@ -3302,7 +3361,7 @@ function commentText(lines, detail) {
   return lines.filter(l => !l.m && (detail ? !l.s : !l.d)).map(l => l.t).join('\n');
 }
 
-if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
 
 </script>
 <script>
@@ -3315,7 +3374,16 @@ if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary,
   const fit = ta => { ta.style.height = 'auto'; ta.style.height = (ta.scrollHeight + 4) + 'px'; };
   ['areaComment', 'storeComment'].forEach(id => $(id).addEventListener('input', e => fit(e.target)));
   /** コメントをセット：ふだんは見出し付きの表示、「テキストで編集」で文章を直す */
+  /** 出来事の入力欄：ウェブアプリの売上分析タブの店舗だけ。出来事表を読めなかったときは理由を出す */
+  function evFormShow() {
+    const on = GAS && !PLAN && tab === 'sales' && S && S.k != null && cur && (EV || EV_ERR);
+    $('evForm').hidden = !on; if (!on) return;
+    $('evMonth').textContent = `（${kYM(S.k)}・${(R && R.stores.find(x => x.code === cur) || {}).name || ''}）`;
+    ['evDay', 'evText', 'evAdd'].forEach(i => { $(i).disabled = !EV; });
+    if (!EV) $('evMsg').textContent = '出来事表を読めませんでした：' + EV_ERR;
+  }
   function setCmt(id, text, asSum) {
+    if (id === 'storeComment') evFormShow();
     const ta = $(id), v = $(id + 'View'), btn = $(id === 'areaComment' ? 'editArea' : 'editStore');
     ta.value = text; ta.dataset.sum = asSum ? '1' : ''; ta.hidden = true; v.hidden = false; v.innerHTML = asSum ? sumHtml(text) : cmtHtml(text, false); btn.textContent = 'テキストで編集';
   }
@@ -3482,6 +3550,7 @@ if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary,
     if (GAS) { stdMem = all; call('saveStdSetting', code, v).catch(e => setStatus('店舗設定を保存できませんでした：' + (e.message || e), true)); }
     else pref.set('stdSettings', all);
   }
+  let EV = null, EV_ERR = ''; // 出来事表（getEvents の結果）
   let HIST = null; // 採用・定着の履歴 {tc:{年月:{recs}}, wage:{年月:{recs}}}
   function saveHist(add) {
     if (GAS) { [...add.tc.map(x => ['tc', x]), ...add.wage.map(x => ['wage', x]), ...(add.nps || []).map(x => ['nps', x])].forEach(([k, x]) => { if (x.area) call('saveHistory', x.area, k, x.ym, JSON.stringify(x)).catch(e => console.warn('履歴を保存できませんでした（フォルダの編集権限がない場合）', e)); }); }
@@ -3823,6 +3892,9 @@ if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary,
       try { acts = salesActions(st, o); st.lines = st.lines.concat(acts); } catch (e) { console.warn('対策の下書きに失敗', st.name, e); }
       // 要約（簡潔版のいちばん上）
       try { st.lines = summaryRows(storeSummary(st, acts, o)).concat(st.lines); } catch (e) { console.warn('要約に失敗', st.name, e); } });
+    // 出来事表：今月と前年同月の出来事・期間限定メニュー・販促
+    if (!PLAN && EV && S && S.k != null) { const ym = `${Math.floor(S.k / 12)}-${String(S.k % 12 + 1).padStart(2, '0')}`;
+      try { R.stores.forEach(st => { st.lines = st.lines.concat(storeEventLines(EV, st.code, ym)); }); R.area.lines = R.area.lines.concat(areaEventLines(EV, ym)); } catch (e) { console.warn('出来事の表示に失敗', e); } }
     if (!PLAN) try { R.area.lines = summaryRows(areaSummary(R.area, R.stores)).concat(R.area.lines); } catch (e) { console.warn('エリアの要約に失敗', e); }
     if (S && S.nps && !PLAN) { const NP = S.nps.data, ns = R.stores.map(st => ({ st, n: NP.stores[st.code] })).filter(o => o.n); if (ns.length) { const b = NP.brands[ns[0].n.brand]; ns.sort((x, y) => x.n.nps - y.n.nps);
       R.area.guestLines.unshift({ t: `・NPS（${NP.period.replace(/（.）/g, '')}・${ns.length}店）：${ns.map(o => `${o.st.name}${o.n.nps.toFixed(1)}`).join('、')}${b ? `（業態平均${b.nps.toFixed(1)}）` : ''}。`, d: false }); } }
@@ -4015,6 +4087,10 @@ if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary,
     });
     $('heat').innerHTML = h;
 
+    // 出来事表に日付のある出来事（その店・その月）：グラフの上に印、ツールチップに文
+    const evd = EV && S && S.k != null && s.code ? eventDays(((EV.stores || {})[s.code] || {})[`${Math.floor(S.k / 12)}-${String(S.k % 12 + 1).padStart(2, '0')}`], S.k % 12 + 1) : {};
+    const evTip = d => evd[d.date.getDate()] ? `|出来事：${evd[d.date.getDate()].join('／')}` : '';
+    const evMark = (d, x) => evd[d.date.getDate()] ? `<text x="${x}" y="10" text-anchor="middle" style="font-size:11px;fill:#e07b00" pointer-events="none">▼</text>` : '';
     // 日別バー
     const D = s.daily, W = Math.max(330, D.length * 22 + 62), Hh = 200, top = 14, base = 140, half = 110;
     const mx = Math.max(1, ...D.map(d => Math.abs(d.diff)));
@@ -4031,9 +4107,9 @@ if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary,
       const path = d.diff >= 0
         ? `M${x},${mid} V${y + r} Q${x},${y} ${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${mid} Z`
         : `M${x},${mid} V${mid + hgt - r} Q${x},${mid + hgt} ${x + r},${mid + hgt} H${x + w - r} Q${x + w},${mid + hgt} ${x + w},${mid + hgt - r} V${mid} Z`;
-      const tipTxt = `${d.date.getMonth() + 1}/${d.date.getDate()}（${d.wd}・${d.dt}）|売上 ${man(d.sales)}|予算 ${man(d.budget)}|予算比 ${pct(d.rate)}・${sman(d.diff)}|客数 ${d.cust}人${d.loss ? `|ロス ${yen(d.loss)}（売上比${pct(d.loss / d.sales)}）` : ''}`;
+      const tipTxt = `${d.date.getMonth() + 1}/${d.date.getDate()}（${d.wd}・${d.dt}）|売上 ${man(d.sales)}|予算 ${man(d.budget)}|予算比 ${pct(d.rate)}・${sman(d.diff)}|客数 ${d.cust}人${d.loss ? `|ロス ${yen(d.loss)}（売上比${pct(d.loss / d.sales)}）` : ''}${evTip(d)}`;
       svg += `<rect x="${x - 3}" y="${top}" width="${w + 6}" height="${base - top + 50}" fill="transparent" data-tip="${esc(tipTxt)}"/>`;
-      svg += `<path d="${path}" fill="var(${d.diff < 0 ? '--neg' : '--pos'})" pointer-events="none"/>`;
+      svg += `<path d="${path}" fill="var(${d.diff < 0 ? '--neg' : '--pos'})" pointer-events="none"/>` + evMark(d, x + w / 2);
       const we = d.wd === '土' || d.wd === '日' || (d.dt === '日祝日');
       svg += `<text x="${x + w / 2}" y="${base + 18}" text-anchor="middle">${d.date.getDate()}</text><text x="${x + w / 2}" y="${base + 31}" text-anchor="middle" style="${we ? 'font-weight:700;fill:var(--fg)' : ''}">${d.wd}</text>`;
     });
@@ -4050,9 +4126,10 @@ if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary,
         g += `<text x="48" y="${top + 6}" text-anchor="end">${Math.round((1 + mx2) * 100)}%</text><text x="48" y="${base}" text-anchor="end">${Math.round((1 - mx2) * 100)}%</text>`;
         D.forEach((d, i) => {
           const x = 58 + i * 22, w = 14, v = vOf(d);
-          const tipTxt = `${d.date.getMonth() + 1}/${d.date.getDate()}（${d.wd}・${d.dt}）|客数 ${d.cust}人${d.pCust != null ? `（前年同曜日 ${d.pCust}人・${pct(d.custYoy)}）` : ''}|売上 ${man(d.sales)}${d.pSales != null ? `（前年同曜日 ${man(d.pSales)}・${pct(d.yoy)}）` : ''}`;
+          const tipTxt = `${d.date.getMonth() + 1}/${d.date.getDate()}（${d.wd}・${d.dt}）|客数 ${d.cust}人${d.pCust != null ? `（前年同曜日 ${d.pCust}人・${pct(d.custYoy)}）` : ''}|売上 ${man(d.sales)}${d.pSales != null ? `（前年同曜日 ${man(d.pSales)}・${pct(d.yoy)}）` : ''}${evTip(d)}`;
           g += `<rect x="${x - 3}" y="${top}" width="${w + 6}" height="${base - top + 50}" fill="transparent" data-tip="${esc(tipTxt)}"/>`;
           if (v != null) { const hgt = Math.max(1, sc2(v - 1)), y = v >= 1 ? mid - hgt : mid; g += `<rect x="${x}" y="${y}" width="${w}" height="${hgt}" rx="2" fill="var(${v < 1 ? '--neg' : '--pos'})" pointer-events="none"/>`; }
+          g += evMark(d, x + w / 2);
           const we = d.wd === '土' || d.wd === '日' || (d.dt === '日祝日');
           g += `<text x="${x + w / 2}" y="${base + 18}" text-anchor="middle">${d.date.getDate()}</text><text x="${x + w / 2}" y="${base + 31}" text-anchor="middle" style="${we ? 'font-weight:700;fill:var(--fg)' : ''}">${d.wd}</text>`;
         });
@@ -4111,6 +4188,7 @@ if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary,
    */
   const CM_SECTIONS = [
     ['課題と対策（下書き）', /^一番の課題|^対策|^目標/],
+    ['出来事・販促', /^(今月|前年同月)の(出来事|全体出来事|店舗販促)|^期間限定メニュー|^販促/],
     ['NPS・QSCs', /^NPS|QSC/],
     ['前月の課題', /課題のその後|課題の.*状況/], ['着地見込み', /^着地見込み/], ['原価（予算差）', /値引後原価率|原価予算/], ['客数（前年比）', /^客数前年比/], ['満卓率', /^満卓率/], ['客数・客単価・値引', /要因分解|値引|誘客|客単価/],
     ['曜日・時間帯', /曜日|時間帯/], ['特異日・データ確認', /不振日|未達が大きかった日|上振れが大きかった日|売上0の日/],
@@ -5670,6 +5748,21 @@ if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary,
     if (!parts.length) { setStatus('要約がありません（予算のある売上集計表で出ます）', true); return; }
     copy(parts.join('\n\n'), e.currentTarget);
   });
+  // 出来事表に追加：その店・分析する月のセルに書き足す（日を入れると「12/6 …」の形）
+  $('evAdd').addEventListener('click', async () => {
+    const t = $('evText').value.trim(), d = +$('evDay').value || 0;
+    if (!t) { $('evMsg').textContent = '出来事を入力してください'; return; }
+    if (d && (d < 1 || d > 31)) { $('evMsg').textContent = '日は1〜31で入力してください'; return; }
+    const ym = `${Math.floor(S.k / 12)}-${String(S.k % 12 + 1).padStart(2, '0')}`, code = cur, text = (d ? `${S.k % 12 + 1}/${d} ` : '') + t;
+    $('evAdd').disabled = true; $('evMsg').textContent = '書き込んでいます…';
+    try {
+      const nv = await call('addStoreEvent', code, ym, text);
+      EV.stores = EV.stores || {}; (EV.stores[code] = EV.stores[code] || {})[ym] = nv;
+      $('evText').value = ''; $('evDay').value = '';
+      runSaved(); $('evMsg').textContent = '出来事表に追加しました';
+    } catch (e) { $('evMsg').textContent = '追加できませんでした：' + (e.message || e) + '（出来事表の編集権限が必要です）'; }
+    finally { $('evAdd').disabled = false; }
+  });
   $('copyAll').addEventListener('click', e => {
     const q = t => '"' + t.replace(/"/g, '""') + '"';
     const key = tab === 'cost' ? 'costLines' : tab === 'labor' ? 'laborLines' : tab === 'tenure' ? 'tenureLines' : tab === 'guest' ? 'guestLines' : 'lines';
@@ -5738,7 +5831,7 @@ if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary,
       if (first) loadDrive();
     } catch (e) { console.error(e); setStatus('共有ドライブを読めませんでした：' + (e.message || e), true); }
   }
-  const APP_VERSION = 'e399319'; // 版（build.py が書き込む）
+  const APP_VERSION = '17bd6f5'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
@@ -5755,6 +5848,8 @@ if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary,
       const list = await call('listFiles', ids);
       if (stale()) return;
       if (!list.length) throw new Error('フォルダにファイルがありません');
+      // 出来事表（スプレッドシート）：ファイルのダウンロードと並行して読む。読めなくても分析は続ける
+      const evP = call('getEvents').then(x => { EV = x; EV_ERR = ''; }).catch(e => { EV = null; EV_ERR = e.message || String(e); console.warn('出来事表を読めませんでした', e); });
       // 採用・定着の履歴（各エリアの「履歴データ」フォルダ）
       let hist = null; try { const h = await call('getHistory', ids); hist = mergeHistory(null, { tc: h.tc.map(x => JSON.parse(x)), wage: h.wage.map(x => JSON.parse(x)), nps: (h.nps || []).map(x => JSON.parse(x)) }); } catch (e) { console.warn(e); }
       const files = []; let n = 0;
@@ -5775,6 +5870,7 @@ if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary,
       const took = Math.round((Date.now() - t0) / 1000);
       if (stale()) return;
       HIST = hist;
+      await evP;
       const ok = await handleFiles(files, { fresh: true, nosave: true, label: `${files.length}件のファイルを分析しています…`, done: `共有ドライブ「${label}」の最新ファイルで分析しています（${files.length}件中${hit}件は前に読んだものを使用・${need.length}件をダウンロード、${took}秒）。`, fail: e => { throw e; } });
       if (ok) {
         shownLabel = label; setTimeout(() => parseCache.prune().catch(() => {}), 5000);

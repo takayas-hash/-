@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = 'e399319';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '17bd6f5';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -593,4 +593,70 @@ function slimPastNps() {
     Logger.log('焼肉のシートだけにしました：' + f.getName());
   });
   Logger.log(list.length ? '完了' : '作り直すNPSはありません');
+}
+
+/* ===== 出来事表（スプレッドシート）：全体・店舗の出来事、期間限定メニュー、販促。読む＋店舗の出来事を書き足す ===== */
+// 変えるときはスクリプト プロパティ EVENTS_SHEET_ID
+const EVENTS_SHEET_DEFAULT = '1kxibiYZ4kQ3lA0v3Ik6ZESkyuKON6lM4Q9NXk9-9ZSY';
+const EV_STORE_SHEET = '【出来事表】競合/店舗', EV_PROMO_SHEET = '【販促内容】店舗', EV_FAIR_SHEET = '期間限定メニュー期間', EV_PROMO_LIST = '販促期間';
+const EV_GLOBAL = ['全体出来事', 'テレビ/CM放映', '全体災害情報', '社会情勢'];
+const EV_NONE = /^(特に)?(なし|無し)$|^特記(事項)?なし$/;
+function eventsBook_() { return SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('EVENTS_SHEET_ID') || EVENTS_SHEET_DEFAULT); }
+/** 月の見出しの行（「2024年 7月」）と、店舗の見出しの行（A列が「店舗コード」）、年月→列 */
+function evLayout_(v) {
+  let mRow = -1, hRow = -1;
+  for (let r = 0; r < Math.min(v.length, 30); r++) {
+    if (mRow < 0 && v[r].some(x => /^\d{4}年\s*\d{1,2}月$/.test(String(x).trim()))) mRow = r;
+    if (String(v[r][0]).trim() === '店舗コード') { hRow = r; break; }
+  }
+  const cols = {};
+  if (mRow >= 0) v[mRow].forEach((x, c) => { const m = String(x).trim().match(/^(\d{4})年\s*(\d{1,2})月$/); if (m) cols[m[1] + '-' + ('0' + m[2]).slice(-2)] = c; });
+  return { mRow: mRow, hRow: hRow, cols: cols };
+}
+/** 店舗の行（A列＝店舗コード）を { code: { 年月: 文 } } に */
+function evStores_(v, L) {
+  const out = {};
+  if (L.hRow < 0) return out;
+  for (let r = L.hRow + 1; r < v.length; r++) {
+    const code = String(v[r][0]).trim(); if (!/^\d+$/.test(code)) continue;
+    Object.keys(L.cols).forEach(ym => { const t = String(v[r][L.cols[ym]] || '').trim(); if (t && !EV_NONE.test(t)) (out[code] = out[code] || {})[ym] = t; });
+  }
+  return out;
+}
+/** 出来事表をまとめて返す。見られない（権限がない）ときはエラー */
+function getEvents() {
+  const ss = eventsBook_(), out = { global: {}, stores: {}, storePromo: {}, fairs: [], promos: [] };
+  const sh = ss.getSheetByName(EV_STORE_SHEET);
+  if (sh) {
+    const v = sh.getDataRange().getDisplayValues(), L = evLayout_(v), end = L.hRow < 0 ? L.mRow : L.hRow;
+    for (let r = 0; r < end; r++) {
+      const lb = String(v[r][2]).trim(); if (EV_GLOBAL.indexOf(lb) < 0) continue;
+      Object.keys(L.cols).forEach(ym => { const t = String(v[r][L.cols[ym]] || '').trim(); if (t && !EV_NONE.test(t)) (out.global[ym] = out.global[ym] || {})[lb] = t; });
+    }
+    out.stores = evStores_(v, L);
+  }
+  const sp = ss.getSheetByName(EV_PROMO_SHEET);
+  if (sp) { const v = sp.getDataRange().getDisplayValues(); out.storePromo = evStores_(v, evLayout_(v)); }
+  const list = (name, n) => { const s = ss.getSheetByName(name); if (!s) return []; return s.getDataRange().getDisplayValues().slice(1).filter(r => String(r[0]).trim() && /\d{4}\/\d{1,2}\/\d{1,2}/.test(r[1])).map(r => r.slice(0, n).map(x => String(x).trim())); };
+  out.fairs = list(EV_FAIR_SHEET, 3);
+  out.promos = list(EV_PROMO_LIST, 4);
+  return out;
+}
+/** 店舗の出来事を書き足す（その店・その月のセルの最後に改行して追加。店の行がなければ一番下に作る）。書き込んだあとのセルの文を返す */
+function addStoreEvent(code, ym, text) {
+  code = String(code || '').trim(); text = String(text || '').trim();
+  if (!/^\d+$/.test(code) || !/^\d{4}-\d{2}$/.test(ym) || !text || text.length > 300) throw new Error('入力が正しくありません');
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const sh = eventsBook_().getSheetByName(EV_STORE_SHEET); if (!sh) throw new Error('「' + EV_STORE_SHEET + '」のシートがありません');
+    const v = sh.getDataRange().getDisplayValues(), L = evLayout_(v), c = L.cols[ym];
+    if (c == null || L.hRow < 0) throw new Error(ym.replace('-', '年') + '月の列が出来事表にありません');
+    let r = -1; for (let i = L.hRow + 1; i < v.length; i++) if (String(v[i][0]).trim() === code) { r = i; break; }
+    if (r < 0) { r = v.length; sh.getRange(r + 1, 1).setValue(code); }
+    const cell = sh.getRange(r + 1, c + 1), cur = String(cell.getDisplayValue()).trim();
+    let nv = cur && !EV_NONE.test(cur) ? cur + '\n' + text : text;
+    if (/^[=+@]/.test(nv)) nv = "'" + nv; // 数式として読まれないように
+    cell.setValue(nv);
+    return nv.replace(/^'/, '');
+  } finally { lock.releaseLock(); }
 }

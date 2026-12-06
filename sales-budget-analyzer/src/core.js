@@ -624,6 +624,55 @@ function areaSummary(a, stores) {
 }
 /** 要約を、要約モードだけのコメント行にする */
 const summaryRows = L => L.map(t => ({ t, d: true, s: true, m: true }));
+/* ===== 出来事表：今月と前年同月の出来事・期間限定メニュー・販促（EV＝サーバーの getEvents の結果） ===== */
+const evYm = (ym, d) => { const [y, m] = ym.split('-').map(Number), k = y * 12 + m - 1 + d; return `${Math.floor(k / 12)}-${String(k % 12 + 1).padStart(2, '0')}`; };
+const evFlat = t => /^(特に)?(なし|無し)$|^特記(事項)?なし$/.test(String(t || '').trim()) ? '' : String(t || '').split(/\n+/).map(x => x.trim()).filter(Boolean).join('／');
+const evShort = (t, n) => t.length > n ? t.slice(0, n) + '…' : t;
+/** 長い文は、簡潔版は短く・詳細版は全部 */
+function evRow(label, t, n) {
+  const f = evFlat(t); if (!f) return [];
+  return f.length > n ? [{ t: `・${label}：${evShort(f, n)}`, d: false, s: true }, { t: `・${label}：${f}`, d: true }] : [{ t: `・${label}：${f}`, d: false }];
+}
+function storeEventLines(EV, code, ym) {
+  if (!EV || !ym) return [];
+  const py = evYm(ym, -12), st = (EV.stores || {})[code] || {}, sp = (EV.storePromo || {})[code] || {};
+  return [...evRow('今月の出来事', st[ym], 90), ...evRow('前年同月の出来事', st[py], 90), ...evRow('今月の店舗販促', sp[ym], 60), ...evRow('前年同月の店舗販促', sp[py], 60)];
+}
+/** その月に重なる期間（[名前, 開始, 終了, …]）。日付は「2025/07/24」 */
+function evOverlap(list, ym) {
+  const [y, m] = ym.split('-').map(Number), s = new Date(y, m - 1, 1), e = new Date(y, m, 0);
+  const d = t => { const x = String(t).match(/(\d{4})\/(\d{1,2})\/(\d{1,2})/); return x ? new Date(+x[1], +x[2] - 1, +x[3]) : null; };
+  const md = t => `${t.getMonth() + 1}/${t.getDate()}`;
+  return (list || []).map(r => ({ r, a: d(r[1]), b: d(r[2]) })).filter(x => x.a && x.b && x.a <= e && x.b >= s).map(x => `${x.r[0]}（${md(x.a)}〜${md(x.b)}）`);
+}
+function areaEventLines(EV, ym) {
+  if (!EV || !ym) return [];
+  const py = evYm(ym, -12), L = [];
+  const gl = k => { const g = (EV.global || {})[k] || {}; return [g['全体出来事'], evFlat(g['全体災害情報']) ? '災害：' + evFlat(g['全体災害情報']) : ''].filter(Boolean).map(evFlat).join('／'); };
+  const sub = k => { const g = (EV.global || {})[k] || {}; return [g['テレビ/CM放映'] ? 'テレビ・CM：' + evFlat(g['テレビ/CM放映']) : '', g['社会情勢'] ? '社会情勢：' + evFlat(g['社会情勢']) : ''].filter(Boolean).join('／'); };
+  [[ym, '今月'], [py, '前年同月']].forEach(([k, lb]) => { const t = gl(k), u = sub(k); if (t) L.push({ t: `・${lb}の全体出来事：${t}`, d: false }); if (u) L.push({ t: `　${u}`, d: true }); });
+  const f0 = evOverlap(EV.fairs, ym), f1 = evOverlap(EV.fairs, py);
+  if (f0.length || f1.length) L.push({ t: `・期間限定メニュー：今月 ${f0.join('、') || 'なし'}／前年同月 ${f1.join('、') || 'なし'}`, d: false });
+  const p0 = evOverlap(EV.promos, ym), p1 = evOverlap(EV.promos, py);
+  if (p0.length || p1.length) L.push({ t: `・販促：今月 ${p0.join('、') || 'なし'}／前年同月 ${p1.join('、') || 'なし'}`, d: false });
+  return L;
+}
+/** 出来事の文から、その月の日付ごとの出来事（{日: [文]}）。「8/16台風」「8月13日…」「12/19～12/27…」の形 */
+function eventDays(text, month) {
+  const out = {}, add = (d, t) => { if (d >= 1 && d <= 31) (out[d] = out[d] || []).push(t); };
+  String(text || '').split(/\n+|　+|\s{2,}/).map(x => x.trim()).filter(Boolean).forEach(seg => {
+    const re = /(?<![\d\/])(\d{1,2})\s*[\/月]\s*(\d{1,2})日?(?:\s*[～~\-ー]\s*(?:(\d{1,2})\s*[\/月]\s*)?(\d{1,2})日?)?/g;
+    let m, hit = false;
+    while ((m = re.exec(seg))) {
+      if (+m[1] !== month) continue;
+      const a = +m[2], b = m[4] && (!m[3] || +m[3] === month) ? +m[4] : a;
+      for (let d = a; d <= Math.min(b, a + 31); d++) add(d, seg);
+      hit = true;
+    }
+    return hit;
+  });
+  return out;
+}
 /** 人の一番の課題と対策：標準比が予算標準比を超えている店だけ */
 function laborActions(s) {
   const x = s.std; if (!x || x.missing || x.budgetRate == null || !x.cutStd) return [];
@@ -2727,4 +2776,4 @@ function commentText(lines, detail) {
   return lines.filter(l => !l.m && (detail ? !l.s : !l.d)).map(l => l.t).join('\n');
 }
 
-if (typeof module !== 'undefined') module.exports = { storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
