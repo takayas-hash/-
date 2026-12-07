@@ -2423,6 +2423,9 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   /* ---------- 人（労働時間・雑給・残業） ---------- */
   const NO_LABOR = 'タイムカード表・勤務スケジュール表（CSV）を読み込むと、労働時間・雑給・残業の見込みが表示されます。時給データ（店長資料の時給一覧）も入れると雑給を計算します。';
   const lRate = s => s.labor && !s.labor.wageless && R.labor.hasWage ? (s.fc ? s.labor.landCost / s.fc.landing : null) : null;
+  /** 社員の勤務時間不足（勤務7h・半休3.5h未満）のKPI。実績の日数を大きく、予定は下に */
+  const shortKpi = x => { if (!x || !x.short) return ''; const a = x.short.filter(g => !g.plan), p = x.short.filter(g => g.plan), ppl = gs => new Set(gs.map(g => (g.store || '') + g.emp)).size;
+    return kpi('社員の勤務時間不足', a.length ? `${ppl(a)}名・${a.length}日` : 'なし', `勤務${STAFF_MIN_FULL / 60}h・半休${STAFF_MIN_HALF / 60}h未満${p.length ? `・予定でも${p.length}日` : ''}`, a.length || p.length ? 'neg' : 'pos'); };
   function renderLabor() {
     const L = R.labor;
     $('storeTblTitle').textContent = '店舗別 労働時間・雑給・残業';
@@ -2437,7 +2440,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       $('kpis').innerHTML = kpi('労働時間（勤務予定）', hrs0(a.landMins), `うち社員 ${hrs0((a.staffMins || 0) + (a.planStaffMins || 0))}${a.estDays ? `・未作成${a.estDays}日を補完` : ''}`)
         + (L.hasWage ? kpi('雑給（勤務予定どおり）', man(a.landCost), a.wageless ? `${a.wageless}店除く` : '') : '')
         + (L.hasWage && full && R.plan ? kpi('雑給率（見込み）', pct(a.landCost / R.area.sales), `売上見込み ${man(R.area.sales)}`) : '')
-        + kpi('残業アラート', `${a.alerts.length}名`, `60h以上 ${a.alerts.filter(p => p.totalOt >= OT_LIMIT).length}名`, a.alerts.some(p => p.totalOt >= OT_LIMIT) ? 'neg' : '')
+        + kpi('残業アラート', `${a.alerts.length}名`, `60h以上 ${a.alerts.filter(p => p.totalOt >= OT_LIMIT).length}名`, a.alerts.some(p => p.totalOt >= OT_LIMIT) ? 'neg' : '') + shortKpi(a)
         + (R.area.std ? kpi('標準比（勤務予定）', pct(R.area.std.landRate), R.area.std.budgetRate != null ? `予算標準比 ${pct(R.area.std.budgetRate)}` : '', R.area.std.budgetRate != null && R.area.std.landRate > R.area.std.budgetRate ? 'neg' : 'pos') : '');
     } else
     $('kpis').innerHTML = kpi('労働時間（実績）', hrs0(a.mins), `${L.mo + 1}/${L.cut}時点・社員 ${hrs0(a.staffMins)}`)
@@ -2448,7 +2451,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
           const sl = ws.reduce((t, s) => t + (land ? (s.fc ? s.fc.landing : 0) : s.plc.wage != null ? s.plc.sales : s.sales), 0), bs = ws.reduce((t, s) => t + s.plc.bSales, 0), r = sl ? v / sl : null, br = b / bs;
           return kpi(land ? '雑給率の予算差（見込み）' : '雑給率の予算差', r != null ? cpt(r - br) : '－', `雑給率 ${pct(r)}・予算 ${pct(br)}（損益・${ws.length}店）`, r > br ? 'neg' : 'pos')
             + kpi(land ? '雑給の予算差（見込み）' : '雑給の予算差', cman(d), `予算 ${man(b)}`, d > 0 ? 'neg' : 'pos'); })()
-      + kpi('残業アラート', `${a.alerts.length}名`, `60h以上 ${a.alerts.filter(p => p.totalOt >= OT_LIMIT).length}名`, a.alerts.some(p => p.totalOt >= OT_LIMIT) ? 'neg' : '')
+      + kpi('残業アラート', `${a.alerts.length}名`, `60h以上 ${a.alerts.filter(p => p.totalOt >= OT_LIMIT).length}名`, a.alerts.some(p => p.totalOt >= OT_LIMIT) ? 'neg' : '') + shortKpi(a)
       + (R.area.std && R.area.std.planRate != null ? kpi('計画標準比', pct(R.area.std.planRate), `予算超えの計画 ${R.area.std.overDays}日`, R.area.std.budgetRate != null && R.area.std.planRate > R.area.std.budgetRate ? 'neg' : 'pos') : '')
       + (R.area.std ? kpi('標準比（実績）', pct(R.area.std.cutRate), `${L.mo + 1}/${L.cut}時点${R.area.std.byType ? `・平日 ${pct(R.area.std.byType[0].cutRate)}・土日祝 ${pct(R.area.std.byType[1].cutRate)}` : ''}`) + (land ? kpi('標準比（着地見込み）', pct(R.area.std.landRate), R.area.std.budgetRate != null ? `予算標準比 ${pct(R.area.std.budgetRate)}` : '', R.area.std.budgetRate != null && R.area.std.landRate > R.area.std.budgetRate ? 'neg' : 'pos') : '') : '');
     setCmt('areaComment', commentText(R.area.laborLines, detail));
@@ -2824,12 +2827,12 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     const land = L.cut < L.N;
     if (!L.cut) $('sKpis').innerHTML = kpi('労働時間（勤務予定）', hrs0(l.landMins), `うち社員 ${hrs0((l.staffMins || 0) + (l.planStaffMins || 0))}`)
       + (L.hasWage && !l.wageless ? kpi('雑給（勤務予定どおり）', man(l.landCost), '') + (R.plan && s.sales ? kpi('雑給率（見込み）', pct(l.landCost / s.sales), `売上見込み ${man(s.sales)}`) : '') : '')
-      + kpi('残業アラート', `${l.alerts.length}名`, `60h以上 ${l.alerts.filter(p => p.totalOt >= OT_LIMIT).length}名`, l.alerts.some(p => p.totalOt >= OT_LIMIT) ? 'neg' : '')
+      + kpi('残業アラート', `${l.alerts.length}名`, `60h以上 ${l.alerts.filter(p => p.totalOt >= OT_LIMIT).length}名`, l.alerts.some(p => p.totalOt >= OT_LIMIT) ? 'neg' : '') + shortKpi(l)
       + (s.std && !s.std.missing ? kpi('標準比（勤務予定）', pct(s.std.landRate), s.std.budgetRate != null ? `予算 ${pct(s.std.budgetRate)}` : '', s.std.budgetRate != null && s.std.landRate > s.std.budgetRate ? 'neg' : 'pos') : '');
     else $('sKpis').innerHTML = kpi('労働時間（実績）', hrs0(l.mins), `${L.mo + 1}/${L.cut}時点・社員 ${hrs0(l.staffMins)}`)
       + (land ? kpi('労働時間（着地見込み）', hrs0(l.landMins), `残り予定 ${hrs0(l.planMins)}`) : '')
       + (L.hasWage && !l.wageless ? kpi('雑給（着地見込み）', man(l.landCost), `実績 ${man(l.cost)}`) + (lRate(s) != null ? kpi('雑給率（見込み）', pct(lRate(s)), `売上見込み ${man(s.fc.landing)}`) : '') : '')
-      + kpi('残業アラート', `${l.alerts.length}名`, `60h以上 ${l.alerts.filter(p => p.totalOt >= OT_LIMIT).length}名`, l.alerts.some(p => p.totalOt >= OT_LIMIT) ? 'neg' : '')
+      + kpi('残業アラート', `${l.alerts.length}名`, `60h以上 ${l.alerts.filter(p => p.totalOt >= OT_LIMIT).length}名`, l.alerts.some(p => p.totalOt >= OT_LIMIT) ? 'neg' : '') + shortKpi(l)
       + (s.std && !s.std.missing ? kpi('標準比（着地見込み）', pct(s.std.landRate), `実績 ${pct(s.std.cutRate)}${s.std.budgetRate != null ? `・予算 ${pct(s.std.budgetRate)}` : ''}`, s.std.budgetRate != null && s.std.landRate > s.std.budgetRate ? 'neg' : 'pos')
         + (s.std.planRate != null ? kpi('計画標準比', pct(s.std.planRate), `予算超えの計画 ${(s.std.overDays || []).length}日${s.std.fcAcc ? `・客数は予測の${pct(s.std.fcAcc.ratio)}` : ''}`, s.std.budgetRate != null && s.std.planRate > s.std.budgetRate ? 'neg' : 'pos') : '') : '');
     setCmt('storeComment', commentText(s.laborLines, detail));
@@ -2855,7 +2858,8 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     // 個人別
     const ps = [...l.people].sort((a, b) => b.totalOt - a.totalOt || b.totalMins - a.totalMins);
     if (L.fromSummary) { $('peopleTbl').innerHTML = '<tbody><tr><td class="muted">個人別・残業・雑給は、タイムカード表と勤務スケジュール表を入れると表示します（いまは売上集計表の労働時間で計算しています）。</td></tr></tbody>'; return; }
-    const flag = p => p.totalOt >= OT_LIMIT ? '<span class="pill ng">60h以上</span>' : p.totalOt >= OT_WARN ? '<span class="flag">45h以上</span>' : '';
+    const flag = p => (p.totalOt >= OT_LIMIT ? '<span class="pill ng">60h以上</span>' : p.totalOt >= OT_WARN ? '<span class="flag">45h以上</span>' : '')
+      + (p.short && p.short.length ? ` <span class="pill ng" data-tip="${esc(`規定（勤務${STAFF_MIN_FULL / 60}h・半休${STAFF_MIN_HALF / 60}h）に届かない日|` + p.short.map(g => `${g.date.getMonth() + 1}/${g.date.getDate()} ${hrs(g.mins)}${g.half ? '（半休）' : ''}${g.plan ? '・予定' : ''}`).join('|'))}">時間不足${p.short.length}日</span>` : '');
     $('peopleTbl').innerHTML = `<thead><tr><th>氏名</th><th>区分</th><th class="n">実績</th>${land ? '<th class="n">予定</th><th class="n">月合計</th>' : ''}<th class="n">残業（実績）</th>${land ? '<th class="n">残業（予定）</th>' : ''}<th class="n">残業見込み</th><th></th><th class="n">深夜</th>${R.labor.hasWage ? '<th class="n">時給</th><th class="n">雑給見込み</th>' : ''}</tr></thead><tbody>`
       + ps.map(p => `<tr><td>${esc(p.name)}</td><td class="muted">${p.staff ? '社員' : 'パート'}</td><td class="n">${hrs(p.mins)}</td>${land ? `<td class="n">${hrs(p.planMins)}</td><td class="n">${hrs(p.totalMins)}</td>` : ''}<td class="n">${hrs(p.ot)}</td>${land ? `<td class="n">${hrs(p.planOt)}</td>` : ''}<td class="n"><b>${hrs(p.totalOt)}</b></td><td>${flag(p)}</td><td class="n muted">${hrs(p.night)}</td>${R.labor.hasWage ? `<td class="n">${p.staff ? '－' : p.wage ? yen(p.wage) : '<span class="muted">平均で計算</span>'}</td><td class="n">${p.staff ? '－' : yen(p.cost)}</td>` : ''}</tr>`).join('') + '</tbody>';
   }

@@ -1291,7 +1291,7 @@ function extractTimecard(XLSX, ws) {
   const hr = headerIndex(aoa, ['従業員コード', '確定出勤', '労働時間']); const H = aoa[hr];
   const c = n => H.indexOf(n);
   const C = { ym: c('月度'), code: c('店舗コード'), store: c('店舗名'), kind: c('雇用形態名称'), emp: c('従業員コード'), name: c('従業員名'), day: c('日付'),
-    wsIn: c('W/S出勤'), wsOut: c('W/S退勤'), type: c('勤務種別'), in: c('確定出勤'), out: c('確定退勤'), labor: c('労働時間'), brk: c('休憩時間'), ot: c('残業時間'), night: c('深夜時間') };
+    wsIn: c('W/S出勤'), wsOut: c('W/S退勤'), wsType: c('W/S勤務'), type: c('勤務種別'), in: c('確定出勤'), out: c('確定退勤'), labor: c('労働時間'), brk: c('休憩時間'), ot: c('残業時間'), night: c('深夜時間') };
   const out = [];
   for (let i = hr + 1; i < aoa.length; i++) {
     const r = aoa[i]; if (!r || r[C.emp] == null || r[C.emp] === '') continue;
@@ -1303,7 +1303,8 @@ function extractTimecard(XLSX, ws) {
     if (!date) continue;
     const done = r[C.out] != null && r[C.out] !== '' && num(r[C.labor]) > 0;
     out.push({ code: String(r[C.code]).trim(), store: String(r[C.store] || '').replace(/^焼肉きんぐ/, ''), emp: String(r[C.emp]).trim(), name: String(r[C.name] || '').trim(),
-      staff: /社員/.test(String(r[C.kind] || '')), date, type: String(r[C.type] || ''), done, labor: done ? num(r[C.labor]) : 0, ot: done ? num(r[C.ot]) : 0, night: done ? num(r[C.night]) : 0,
+      staff: /社員/.test(String(r[C.kind] || '')), date, type: String(r[C.type] || ''), wsType: C.wsType >= 0 ? String(r[C.wsType] || '') : '', done,
+      open: !done && r[C.in] != null && r[C.in] !== '', labor: done ? num(r[C.labor]) : 0, ot: done ? num(r[C.ot]) : 0, night: done ? num(r[C.night]) : 0,
       ws: shiftSpan(r[C.wsIn], r[C.wsOut]) });
   }
   return out;
@@ -1348,6 +1349,23 @@ function extractWage(XLSX, ws) {
 // 割増：残業25%・深夜25%、残業かつ深夜は50%（足し合わせで50%になる）。繁忙手当はなし
 const OT_WARN = 45 * 60, OT_LIMIT = 60 * 60;
 const PREMIUM_OT = 0.25, PREMIUM_NIGHT = 0.25;
+// 社員の1日の勤務時間の規定（会社の規定：勤務7時間以上・半休3時間半以上）。これに届かない日をアラートにする
+const STAFF_MIN_FULL = 7 * 60, STAFF_MIN_HALF = 3.5 * 60;
+const isHalfDay = r => /半/.test((r.type || '') + (r.wsType || ''));
+/**
+ * 社員の勤務時間が規定に届かない日（店舗ごと）。1日に2回に分けて打刻した日（中抜け）は合計で判定。
+ * 実績：タイムカードの労働時間（確定日まで）。予定：確定日より後の勤務予定（勤務スケジュール表、なければタイムカードの勤務予定）。
+ * 半休：タイムカードの勤務種別かW/S勤務に「半」が入っている日（例：半公休）
+ */
+function staffShortDays(act, pl, tcAll) {
+  const half = new Set(tcAll.filter(r => r.staff && isHalfDay(r)).map(r => r.emp + '|' + +r.date));
+  const open = new Set(tcAll.filter(r => r.open).map(r => r.emp + '|' + +r.date));
+  const by = {}, add = (r, mins, plan) => { const k = r.emp + '|' + +r.date; const g = (by[k] = by[k] || { emp: r.emp, name: r.name, date: r.date, mins: 0, plan }); g.mins += mins; };
+  act.filter(r => r.staff).forEach(r => add(r, r.labor, false));
+  pl.filter(r => r.staff && r.mins > 0).forEach(r => add(r, r.mins, true));
+  return Object.entries(by).filter(([k]) => !open.has(k)).map(([k, g]) => { const h = half.has(k), need = h ? STAFF_MIN_HALF : STAFF_MIN_FULL; return { ...g, half: h, need, lack: need - g.mins }; })
+    .filter(g => g.mins > 0 && g.lack > 0).sort((a, b) => a.plan - b.plan || a.date - b.date || a.name.localeCompare(b.name));
+}
 /**
  * 当月の労働時間・雑給（パート）・残業の見込み
  * 確定日まで＝タイムカードの実績、それ以降＝勤務スケジュール（休憩を除いた予定時間）。
@@ -1407,12 +1425,14 @@ function analyzeLabor(tc, ws, wage, opt) {
     };
     s.landMins = s.mins + s.planMins; s.landCost = s.cost + s.planCost;
     s.alerts = list.filter(p => p.totalOt >= OT_WARN).sort((a, b) => b.totalOt - a.totalOt);
+    s.short = staffShortDays(act, pl, tc.filter(r => r.code === code));
+    list.forEach(p => { p.short = s.short.filter(g => g.emp === p.emp); });
     return s;
   }).filter(s => s.landMins > 0).sort((a, b) => a.code.localeCompare(b.code));
   const T = k => sum(stores, s => s[k]);
   const wd = stores.filter(s => !s.wageless), TW = k => sum(wd, s => s[k]);
   const area = { mins: T('mins'), staffMins: T('staffMins'), planStaffMins: T('planStaffMins'), cost: TW('cost'), planMins: T('planMins'), planCost: TW('planCost'), landMins: T('landMins'), landCost: TW('landCost'), wageless: stores.length - wd.length, wagelessNames: stores.filter(s => s.wageless).map(s => s.name),
-    estDays: Math.max(0, ...stores.map(s => s.estDays)), noWage: TW('noWage'), alerts: stores.flatMap(s => s.alerts.map(p => ({ ...p, store: s.name }))).sort((a, b) => b.totalOt - a.totalOt), cut, N };
+    estDays: Math.max(0, ...stores.map(s => s.estDays)), noWage: TW('noWage'), short: stores.flatMap(s => s.short.map(g => ({ ...g, store: s.name }))), alerts: stores.flatMap(s => s.alerts.map(p => ({ ...p, store: s.name }))).sort((a, b) => b.totalOt - a.totalOt), cut, N };
   return { stores, area, cut, N, y, mo, hasSchedule: ws.length > 0, hasTimecard: tc.length > 0, hasWage: wage.length > 0 };
 }
 const hrs = m => (Math.round(m / 60 * 10) / 10).toLocaleString('ja-JP') + 'h';
@@ -1444,6 +1464,22 @@ function laborLines(s, L, f, sales, ctx, opt) {
     const over = s.alerts.filter(p => p.totalOt >= OT_LIMIT);
     push(`・残業アラート（月の残業見込み${OT_WARN / 60}h以上）：${s.alerts.slice(0, 5).map(p => `${p.store ? p.store + '・' : ''}${p.name}${p.staff ? '（社員）' : ''}${hrs(p.totalOt)}（実績${hrs(p.ot)}＋予定${hrs(p.planOt)}）`).join('、')}${s.alerts.length > 5 ? ` ほか${s.alerts.length - 5}名` : ''}。${over.length ? `うち${over.length}名は${OT_LIMIT / 60}h以上の見込みで、勤務予定の見直しが必要。` : ''}`, st);
   } else push(`・残業アラート：月の残業見込みが${OT_WARN / 60}h以上の人はいません。`, st);
+  if (s.short) out.push(...staffShortLines(s.short, L));
+  return out;
+}
+
+/** 社員の勤務時間アラートのコメント（実績と予定を分けて、人ごとに日付と時間を並べる） */
+function staffShortLines(list, L) {
+  const out = [], rule = '勤務7時間・半休3時間半未満';
+  if (!L.hasTimecard && !L.hasSchedule) return out;
+  const md = d => `${d.getMonth() + 1}/${d.getDate()}(${'日月火水木金土'[d.getDay()]})`;
+  const h = m => { m = Math.round(m); return `${Math.floor(m / 60)}時間${m % 60 ? (m % 60) + '分' : ''}`; };
+  const grp = gs => { const by = {}; gs.forEach(g => { const k = (g.store || '') + '|' + g.emp; (by[k] = by[k] || []).push(g); });
+    return Object.values(by).map(a => `${a[0].store ? a[0].store + '・' : ''}${a[0].name}（${a.map(g => `${md(g.date)} ${h(g.mins)}${g.half ? '・半休' : ''}`).join('、')}）`); };
+  const act = list.filter(g => !g.plan), pl = list.filter(g => g.plan);
+  if (!act.length && !pl.length) { out.push({ t: `・社員の勤務時間アラート（${rule}）：該当なし。`, d: true }); return out; }
+  if (act.length) { const g = grp(act); out.push({ t: `・社員の勤務時間アラート（${rule}・実績）：${g.length}名・${act.length}日。${g.slice(0, 6).join('、')}${g.length > 6 ? ` ほか${g.length - 6}名` : ''}。勤怠の打刻漏れ・早上がりの理由を確認してください。`, d: false }); }
+  if (pl.length) { const g = grp(pl); out.push({ t: `・社員の勤務予定が規定に届かない日（${rule}・予定）：${g.length}名・${pl.length}日。${g.slice(0, 6).join('、')}${g.length > 6 ? ` ほか${g.length - 6}名` : ''}。半休の予定なら問題ありません（半休はタイムカードの勤務種別に入るまで見分けられないため、ここでは勤務として判定）。`, d: false }); }
   return out;
 }
 
@@ -3047,4 +3083,4 @@ function wdLines(lines, w) {
   });
   return out;
 }
-if (typeof module !== 'undefined') module.exports = { extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
