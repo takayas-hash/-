@@ -94,6 +94,8 @@ section.card { background: var(--panel); border: 1px solid var(--line); border-r
 .pill.ok { background: color-mix(in oklab, var(--pos) 18%, transparent); color: var(--pos-ink); }
 .pill.ng { background: color-mix(in oklab, var(--neg) 18%, transparent); color: var(--neg-ink); }
 
+button.pl-ld { margin-left: 6px; padding: 0 6px; font-size: 11px; line-height: 18px; border: 1px solid var(--line, #ccc); border-radius: 9px; background: transparent; color: var(--accent, #2563eb); cursor: pointer; white-space: nowrap; }
+button.pl-ld.bad { border-color: currentColor; font-weight: 700; }
 td.ld-sel { background: var(--hl, rgba(0,0,0,.05)); font-weight: 700; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .seg button { font: inherit; font-size: .85rem; border: 0; background: transparent; color: var(--fg); padding: 6px 12px; cursor: pointer; }
@@ -434,7 +436,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     <div class="kpis" id="plKpis"></div>
     <div id="plBody">
       <h3>損益計算書</h3>
-      <p class="small muted" style="margin:2px 0 8px">構成比＝売上高（値引後）に対する割合（時間の行は総時間に対する割合）。差の色：利益・売上は多いほど青、費用は少ないほど青。<span id="plForeNote"></span></p>
+      <p class="small muted" style="margin:2px 0 8px">構成比＝売上高（値引後）に対する割合（時間の行は総時間に対する割合）。差の色：利益・売上は多いほど青、費用は少ないほど青。「明細›」で元帳のその科目（取引先・明細）へ移ります（予算より悪い科目は太字）。<span id="plForeNote"></span></p>
       <div class="tbl"><table id="plTbl"></table></div>
       <div id="plCmpBox">
         <h3 style="margin-top:14px">店舗の比較</h3>
@@ -1691,6 +1693,127 @@ function extractLedger(XLSX, ws) {
   return { ym, stores, accs, v, rows };
 }
 /** シート名（31文字まで・使えない記号を除く・重ならない） */
+/**
+ * エリア損益のExcel（読みやすい版）。ExcelJS で作る（色・太字・固定・列幅を付けられるため）。
+ * 先頭に「サマリー」（単月・累計の予算差・前年差）、「店舗比較」、「月別推移」、「全科目」、続けて元の形式の「エリア合計（推移表）」と各店のシート。
+ * o = { pls（extractPL の結果）, ym（'2026-11'）, label, area（buildAreaPL のシート。なくてもよい）, raws: [{ name, ws }]（SheetJS のシート）}
+ */
+function buildPLBook(ExcelJS, XLSX, o) {
+  const pls = [...o.pls].filter(p => p.items).sort((a, b) => a.code.localeCompare(b.code)), codes = pls.map(p => p.code), ym = o.ym;
+  const wb = new ExcelJS.Workbook(); wb.creator = '予算差異アナライザー';
+  const one = plView(pls, codes, ym, false), cum = plView(pls, codes, ym, true);
+  if (!one || !cum) return null;
+  const per = pls.find(p => p.period), mTxt = k => `${Number(k.slice(5, 7))}月`, ymTxt = k => `${k.slice(0, 4)}年${Number(k.slice(5, 7))}月`;
+  const C = { head: 'FF1F3A5F', headTx: 'FFFFFFFF', sub: 'FFE8EEF6', bold: 'FFF3F4F6', good: 'FF1D4ED8', bad: 'FFC0262D', line: 'FFD0D5DD', mute: 'FF6B7280' };
+  const fill = c => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: c } });
+  const thin = { style: 'thin', color: { argb: C.line } }, box = { top: thin, left: thin, bottom: thin, right: thin };
+  const isRate = n => /率/.test(n) && !!plRatioDef(n), isTime = n => /時間|ペイライン/.test(n);
+  const BOLD = /^(値引後売上高|売上高|売上総利益|経費合計|人件費計|営業利益|経常利益)$/;
+  const F = { amt: '#,##0;▲#,##0;0', rate: '0.0%', time: '#,##0.0', dAmt: '+#,##0;▲#,##0;0', dTime: '+#,##0.0;▲#,##0.0;0', dPt: '+0.0"pt";▲0.0"pt";0.0"pt"', ratio: '0.0%' };
+  const fmtOf = n => isRate(n) ? F.rate : isTime(n) ? F.time : F.amt;
+  const color = (n, d) => { const dir = plDir(n); if (!dir || d == null || !isFinite(d) || Math.abs(d) < 1e-9) return null; return d * dir > 0 ? C.good : C.bad; };
+  const set = (cell, v, fmt, col) => { cell.value = v == null || (typeof v === 'number' && !isFinite(v)) ? null : v; if (fmt) cell.numFmt = fmt; if (col) cell.font = { ...(cell.font || {}), color: { argb: col } }; };
+  const title = (ws, t, sub, cols) => {
+    ws.getCell(1, 1).value = t; ws.getCell(1, 1).font = { bold: true, size: 14 };
+    (Array.isArray(sub) ? sub : [sub]).filter(Boolean).forEach((x, i) => { const c = ws.getCell(2 + i, 1); c.value = x; c.font = { size: 9, color: { argb: C.mute } }; });
+  };
+  const headRow = (ws, r, from, labels, opt) => labels.forEach((t, i) => { const c = ws.getCell(r, from + i); c.value = t; c.font = { bold: true, color: { argb: (opt && opt.light) ? 'FF111827' : C.headTx } }; c.fill = fill((opt && opt.light) ? C.sub : C.head); c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; c.border = box; });
+  const label = o.label || 'エリア', nTxt = V => `${V.n}店合計${V.missing.length ? `（${V.missing.join('・')}は実績・見通しがないため除く）` : ''}`;
+  const foreTxt = V => V.fore ? '締まっていない月・店は見通しで合算。' : '';
+  const legend = '差の色：青＝予算・前年より良い、赤＝悪い（売上・利益は多いほど良い、費用は少ないほど良い）。構成比＝値引後売上高に対する割合（時間の行は総時間に対する割合）。';
+  // ---------- 1. サマリー ----------
+  const block = (V, n) => { const a = V.A[n], b = V.B[n], p = V.P[n], base = V.baseOf[n], rr = isRate(n);
+    const dB = a != null && b != null ? a - b : null, dP = a != null && p != null ? a - p : null;
+    return { b, a, cr: base && V.A[base] ? (a || 0) / V.A[base] : null, dB, rB: !rr && a != null && b ? a / b : null, p, dP, rP: !rr && a != null && p ? a / p : null }; };
+  const writeBlock = (ws, r, c0, n, x) => {
+    const dFmt = isRate(n) ? F.dPt : isTime(n) ? F.dTime : F.dAmt, dv = d => d == null ? null : isRate(n) ? d * 100 : d;
+    set(ws.getCell(r, c0), x.b, fmtOf(n)); set(ws.getCell(r, c0 + 1), x.a, fmtOf(n)); set(ws.getCell(r, c0 + 2), x.cr, F.ratio, C.mute);
+    set(ws.getCell(r, c0 + 3), dv(x.dB), dFmt, color(n, x.dB)); set(ws.getCell(r, c0 + 4), x.rB, F.ratio, color(n, x.dB));
+    set(ws.getCell(r, c0 + 5), x.p, fmtOf(n)); set(ws.getCell(r, c0 + 6), dv(x.dP), dFmt, color(n, x.dP)); set(ws.getCell(r, c0 + 7), x.rP, F.ratio, color(n, x.dP)); };
+  const COLS = ['予算', one.fore || cum.fore ? '実績／見通し' : '実績', '構成比', '予算差', '予算比', '前年実績', '前年差', '前年比'];
+  const plSheet = (name, items, sub) => {
+    const ws = wb.addWorksheet(name, { views: [{ state: 'frozen', xSplit: 1, ySplit: 6, showGridLines: false }], properties: { tabColor: { argb: C.head } } });
+    title(ws, `${label}　損益${name === 'サマリー' ? 'サマリー' : '（全科目）'}${per ? `　第${per.period}期` : ''}`, sub);
+    headRow(ws, 5, 1, ['']); ws.mergeCells(5, 2, 5, 9); headRow(ws, 5, 2, [`${ymTxt(ym)}（単月）`]); ws.mergeCells(5, 11, 5, 18); headRow(ws, 5, 11, [`${cum.ks.length > 1 ? `${mTxt(cum.ks[0])}〜${mTxt(ym)}` : mTxt(ym)} 累計`]);
+    headRow(ws, 6, 1, ['科目']); headRow(ws, 6, 2, COLS, { light: true }); headRow(ws, 6, 11, COLS, { light: true });
+    items.forEach((it, i) => { const r = 7 + i, n = it.n, c = ws.getCell(r, 1);
+      c.value = n; c.alignment = { indent: Math.min(it.lv || 0, 4) };
+      writeBlock(ws, r, 2, n, block(one, n)); writeBlock(ws, r, 11, n, block(cum, n));
+      const row = ws.getRow(r); row.height = 16;
+      for (let k = 1; k <= 18; k++) { if (k === 10) continue; const x = ws.getCell(r, k); x.border = { bottom: thin }; if (BOLD.test(n)) { x.font = { ...(x.font || {}), bold: true }; x.fill = fill(C.bold); } } });
+    const W = [13, 13, 8, 12, 9, 13, 12, 9]; ws.getColumn(1).width = 24; ws.getColumn(10).width = 2; W.forEach((w, i) => { ws.getColumn(2 + i).width = w; ws.getColumn(11 + i).width = w; });
+    ws.pageSetup = { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+    ws.pageSetup.printTitlesRow = '5:6';
+    return ws; };
+  const subs = [`${nTxt(cum)}。${foreTxt(cum)}損益の実績は${ymTxt(pls.reduce((m, p) => p.lastAct > m ? p.lastAct : m, ''))}まで。`, legend];
+  const mainItems = one.items.filter(it => PL_MAIN.includes(it.n)).map(it => ({ n: it.n, lv: 0 }));
+  plSheet('サマリー', mainItems, subs);
+  // ---------- 2. 店舗比較 ----------
+  {
+    const ws = wb.addWorksheet('店舗比較', { views: [{ state: 'frozen', xSplit: 1, ySplit: 5, showGridLines: false }] });
+    title(ws, `${label}　店舗比較${per ? `　第${per.period}期` : ''}`, [`上：${ymTxt(ym)}（単月）、下：${cum.ks.length > 1 ? `${mTxt(cum.ks[0])}〜${mTxt(ym)}` : mTxt(ym)} 累計。率は値引後売上高に対する割合、予算差は率の差（pt）。`, legend]);
+    const H = ['店舗', '売上高', '予算比', '前年比', '原価率', '予算差', '人件費率', '予算差', 'パート給与率', '営業利益', '予算差', '営業利益率', '予算差'];
+    let r = 5;
+    [[false, `${ymTxt(ym)}（単月）`], [true, `${cum.ks.length > 1 ? `${mTxt(cum.ks[0])}〜${mTxt(ym)}` : mTxt(ym)} 累計`]].forEach(([cm, lab], bi) => {
+      if (bi) { r += 2; const c = ws.getCell(r, 1); c.value = lab; c.font = { bold: true, size: 12 }; r++; headRow(ws, r, 1, H); }
+      else { const c = ws.getCell(4, 1); c.value = lab; c.font = { bold: true, size: 12 }; headRow(ws, r, 1, H); }
+      const rows = pls.map(p => ({ name: p.name, v: plView(pls, [p.code], ym, cm) })).filter(x => x.v && !x.v.missing.length).concat([{ name: `合計（${(cm ? cum : one).n}店）`, v: cm ? cum : one, tot: true }]);
+      rows.forEach(({ name, v, tot }) => { r++; const A = v.A, B = v.B, P = v.P, R2 = (T, n) => T['売上高'] ? (T[n] || 0) / T['売上高'] : null;
+        const c = ws.getCell(r, 1); c.value = name + (v.fore ? '（見通し）' : '');
+        set(ws.getCell(r, 2), A['売上高'], F.amt);
+        set(ws.getCell(r, 3), B['売上高'] ? (A['売上高'] || 0) / B['売上高'] : null, F.ratio, color('売上高', (A['売上高'] || 0) - (B['売上高'] || 0)));
+        set(ws.getCell(r, 4), P['売上高'] ? (A['売上高'] || 0) / P['売上高'] : null, F.ratio, color('売上高', (A['売上高'] || 0) - (P['売上高'] || 0)));
+        [['売上原価', 5], ['人件費計', 7]].forEach(([n, k]) => { const x = R2(A, n), y = R2(B, n), d = x != null && y != null ? x - y : null; set(ws.getCell(r, k), x, F.rate); set(ws.getCell(r, k + 1), d == null ? null : d * 100, F.dPt, color(n, d)); });
+        set(ws.getCell(r, 9), R2(A, 'パートナー等給与'), F.rate);
+        const dO = A['営業利益'] != null && B['営業利益'] != null ? A['営業利益'] - B['営業利益'] : null;
+        set(ws.getCell(r, 10), A['営業利益'], F.amt, (A['営業利益'] || 0) < 0 ? C.bad : null); set(ws.getCell(r, 11), dO, F.dAmt, color('営業利益', dO));
+        const x = R2(A, '営業利益'), y = R2(B, '営業利益'), d = x != null && y != null ? x - y : null; set(ws.getCell(r, 12), x, F.rate); set(ws.getCell(r, 13), d == null ? null : d * 100, F.dPt, color('営業利益', d));
+        for (let k = 1; k <= 13; k++) { const z = ws.getCell(r, k); z.border = { bottom: thin }; if (tot) { z.font = { ...(z.font || {}), bold: true }; z.fill = fill(C.bold); } } });
+    });
+    ws.getColumn(1).width = 18; [2, 10, 11].forEach(k => { ws.getColumn(k).width = 14; }); for (let k = 3; k <= 13; k++) if (k < 10 || k > 11) ws.getColumn(k).width = 10;
+    ws.pageSetup = { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+  }
+  // ---------- 3. 月別推移 ----------
+  {
+    const ms = cum.ks.map(k => ({ k, v: plView(pls, codes, k, false) })).filter(x => x.v);
+    const ws = wb.addWorksheet('月別推移', { views: [{ state: 'frozen', xSplit: 1, ySplit: 5, showGridLines: false }] });
+    title(ws, `${label}　月別推移${per ? `　第${per.period}期` : ''}`, [`各月の実績（締まっていない月は見通し・斜体。数字の色はその月の予算との比較）と、${ms.length > 1 ? `${mTxt(ms[0].k)}〜${mTxt(ym)}` : mTxt(ym)}の累計。`, legend]);
+    headRow(ws, 4, 1, ['科目', ...ms.map(x => mTxt(x.k)), '累計予算', '累計実績', '予算差', '予算比', '前年累計', '前年比']);
+    headRow(ws, 5, 1, ['', ...ms.map(x => x.v.fore ? (x.v.closedN ? '一部見通し' : '見通し') : '実績'), '', '', '', '', '', ''], { light: true });
+    mainItems.forEach((it, i) => { const r = 6 + i, n = it.n; ws.getCell(r, 1).value = n;
+      ms.forEach((x, j) => { const c = ws.getCell(r, 2 + j); set(c, x.v.A[n], fmtOf(n), color(n, x.v.A[n] != null && x.v.B[n] != null ? x.v.A[n] - x.v.B[n] : null)); if (x.v.fore) c.font = { ...(c.font || {}), italic: true }; });
+      const k0 = 2 + ms.length, X = block(cum, n), dFmt = isRate(n) ? F.dPt : isTime(n) ? F.dTime : F.dAmt;
+      set(ws.getCell(r, k0), X.b, fmtOf(n)); set(ws.getCell(r, k0 + 1), X.a, fmtOf(n)); set(ws.getCell(r, k0 + 2), X.dB == null ? null : isRate(n) ? X.dB * 100 : X.dB, dFmt, color(n, X.dB));
+      set(ws.getCell(r, k0 + 3), X.rB, F.ratio, color(n, X.dB)); set(ws.getCell(r, k0 + 4), X.p, fmtOf(n)); set(ws.getCell(r, k0 + 5), X.rP, F.ratio, color(n, X.dP));
+      for (let k = 1; k <= k0 + 5; k++) { const z = ws.getCell(r, k); z.border = { bottom: thin }; if (BOLD.test(n)) { z.font = { ...(z.font || {}), bold: true }; z.fill = fill(C.bold); } } });
+    ws.getColumn(1).width = 22; for (let k = 2; k <= 2 + ms.length + 5; k++) ws.getColumn(k).width = 13;
+    ws.pageSetup = { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+  }
+  // ---------- 4. 全科目 ----------
+  plSheet('全科目', one.items.filter(it => [one.B, one.A, one.P, cum.B, cum.A, cum.P].some(T => T[it.n])), subs);
+  // ---------- 5. 元の形式（エリア合計・各店） ----------
+  const raws = (o.area ? [{ name: 'エリア合計（推移表）', ws: o.area }] : []).concat(o.raws || []), used = new Set(wb.worksheets.map(w => w.name));
+  raws.forEach(x => copySheetToExcelJS(XLSX, wb, plSheetName(x.name, used), x.ws, C));
+  return wb;
+}
+/** SheetJS のシートを ExcelJS のシートへ（値・表示形式・結合）。「科目」の見出しの下・右で固定し、列幅を付ける */
+function copySheetToExcelJS(XLSX, wb, name, ws, C) {
+  const ref = ws['!ref']; const out = wb.addWorksheet(name, { properties: { tabColor: { argb: 'FFB0B7C3' } } });
+  if (!ref) return out;
+  const rg = XLSX.utils.decode_range(ref), dense = ws['!data'] || (Array.isArray(ws) ? ws : null);
+  const at = (r, c) => dense ? (dense[r] || [])[c] : ws[XLSX.utils.encode_cell({ r, c })];
+  let hr = -1, hc = -1;
+  for (let r = rg.s.r; r <= rg.e.r; r++) for (let c = rg.s.c; c <= rg.e.c; c++) { const x = at(r, c); if (!x || x.v == null || x.t === 'e' || x.t === 'z') continue;
+    const cell = out.getCell(r + 1, c + 1); cell.value = x.v; if (x.z && x.z !== 'General' && typeof x.v === 'number') cell.numFmt = String(x.z);
+    if (hr < 0 && r < 12 && typeof x.v === 'string' && x.v.trim() === '科目') { hr = r; hc = c; } }
+  (ws['!merges'] || []).forEach(m => { try { out.mergeCells(m.s.r + 1, m.s.c + 1, m.e.r + 1, m.e.c + 1); } catch (e) { /* 重なり */ } });
+  if (hr >= 0) {
+    out.views = [{ state: 'frozen', xSplit: hc + 1, ySplit: hr + 1 }];
+    for (let c = rg.s.c; c <= rg.e.c; c++) { out.getColumn(c + 1).width = c < hc ? 4 : c === hc ? 24 : 11;
+      [hr - 1, hr].forEach(r => { if (r < 0) return; const z = out.getCell(r + 1, c + 1); if (z.value == null && r === hr - 1) return; z.font = { bold: true }; z.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: r === hr ? 'FFE8EEF6' : 'FFD6E0EE' } }; z.alignment = { horizontal: 'center' }; }); }
+  }
+  return out;
+}
 function plSheetName(name, used) { let b = String(name || 'シート').replace(/[\\\/\?\*\[\]:]/g, '').slice(0, 28) || 'シート', n = b, i = 2; while (used.has(n)) n = `${b}(${i++})`; used.add(n); return n; }
 /** 費用の差（＋＝予算より多い）。売上用の色分け（＋青・▲赤）にならないよう全角の＋／－ */
 const cman = v => (v >= 0 ? '＋' : '－') + man(Math.abs(v)), cpt = v => (v >= 0 ? '＋' : '－') + Math.abs(v * 100).toFixed(2) + 'pt';
@@ -3907,7 +4030,7 @@ function wdLines(lines, w) {
   });
   return out;
 }
-if (typeof module !== 'undefined') module.exports = { mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
 
 </script>
 <script>
@@ -3979,7 +4102,7 @@ if (typeof module !== 'undefined') module.exports = { mergeLedgers, isLedgerShee
    * このブラウザの IndexedDB に置き、45日使わなかったものは消す
    */
   /* ---------- 読み取り結果の共有（共有ドライブの「読み取り結果」フォルダ）：使う項目だけを JSON にして gzip 圧縮 ---------- */
-  const PC_VER = 'fb6bc85'; // 読み取り方の版（build.py が core.js と readOneInner から作る。画面だけの変更では変わらない）
+  const PC_VER = '0554cca'; // 読み取り方の版（build.py が core.js と readOneInner から作る。画面だけの変更では変わらない）
   const PC_OK = typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined';
   // 日付・NaN などは JSON にすると壊れるので印を付けて残す
   const pcRep = function (k, v) { const raw = this[k]; if (raw instanceof Date) return { $d: isNaN(raw) ? null : raw.getTime() }; if (typeof raw === 'number' && !isFinite(raw)) return { $n: String(raw) }; if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw) || (typeof File !== 'undefined' && raw instanceof File)) return undefined; return v; };
@@ -4196,15 +4319,24 @@ if (typeof module !== 'undefined') module.exports = { mergeLedgers, isLedgerShee
         if (n) items.push({ name: r.name, code: r.code, ws: wb.Sheets[n] }); });
       if (!items.length) throw new Error(missing.length ? `元のファイル（${missing.join('・')}）が手元にありません。損益のファイルをもう一度読み込んでください` : '損益のシートが見つかりません');
       const label = shownLabel || (R && R.scopeLabel) || '';
-      const area = buildAreaPL(XLSX, items, label), out = XLSX.utils.book_new(), used = new Set();
-      if (area) XLSX.utils.book_append_sheet(out, area, plSheetName('エリア合計', used));
-      items.forEach(x => XLSX.utils.book_append_sheet(out, x.ws, plSheetName(x.name, used)));
+      const area = buildAreaPL(XLSX, items, label);
       const last = rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, ''), per = rows.find(r => r.period) ;
       const fname = `エリア損益${per ? '_第' + per.period + '期' : ''}${last ? '_' + last.replace('-', '年').replace(/年0?/, '年') + '月まで' : ''}${label ? '_' + label.replace(/[\\/:*?"<>|]/g, '') : ''}.xlsx`;
-      const blob = new Blob([XLSX.write(out, { type: 'array', bookType: 'xlsx', compression: true })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      // 読みやすい版（サマリー・店舗比較・月別推移・全科目＋元の形式）。ExcelJS を読めなければ元の形式だけ
+      let data = null;
+      try {
+        await loadJs('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');
+        const book = buildPLBook(window.ExcelJS, XLSX, { pls: rows.filter(r => r.items && items.some(x => x.code === r.code)), ym: last, label, area, raws: items });
+        if (book) data = await book.xlsx.writeBuffer();
+      } catch (e) { console.warn('読みやすい版を作れませんでした', e); }
+      if (!data) { const out = XLSX.utils.book_new(), used = new Set();
+        if (area) XLSX.utils.book_append_sheet(out, area, plSheetName('エリア合計', used));
+        items.forEach(x => XLSX.utils.book_append_sheet(out, x.ws, plSheetName(x.name, used)));
+        data = XLSX.write(out, { type: 'array', bookType: 'xlsx', compression: true }); }
+      const blob = new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click();
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
-      setStatus(`「${fname}」をダウンロードしました（エリア合計＋${items.length}店${missing.length ? `。${missing.join('・')}は元のファイルがないため入っていません` : ''}）。`);
+      setStatus(`「${fname}」をダウンロードしました（サマリー・店舗比較・月別推移・全科目、元の形式のエリア合計＋${items.length}店${missing.length ? `。${missing.join('・')}は元のファイルがないため入っていません` : ''}）。`);
     } catch (e) { console.error(e); setStatus('エリア損益のExcelを作れませんでした：' + (e.message || e), true); }
     if (btn) btn.disabled = false;
   }
@@ -5465,6 +5597,19 @@ if (typeof module !== 'undefined') module.exports = { mergeLedgers, isLedgerShee
   const perfDayTxt = d => `${d.getMonth() + 1}月${d.getDate()}日（${WEEKDAYS[(d.getDay() + 6) % 7]}）`;
   /* ---------- 元帳タブ ---------- */
   const LEDGER = {}; // 月（'2026-10'）→ 元帳。共通フォルダの全店分。表示はいま開いている店だけ
+  // 損益の科目 → 元帳の勘定科目（名前が同じもの＋名前の違うもの）
+  const PL_LD_ALIAS = { 'パートナー等給与': '雑給与', '水道光熱費計': '水道光熱費', '水道光熱費_電気代': '水道光熱費', '水道光熱費_水道代': '水道光熱費', '水道光熱費_ｶﾞｽ代': '水道光熱費', '消耗品費計': '消耗品費' };
+  /** 損益の科目名 → 元帳の勘定科目コード（codes の店・元帳にある月で金額があるもの）。なければ null */
+  function plLdMap(codes) {
+    const C = ldCtx(); if (!C.yms.length) return null;
+    const A = ldAgg(C.yms, codes.filter(c => C.codes.includes(c))), byName = {};
+    Object.keys(A.byAcc).forEach(a => { if (Object.values(A.byAcc[a]).some(v => v)) byName[String(A.accName[a] || '').normalize('NFKC').trim()] = a; });
+    return n => { const k = String(n).normalize('NFKC').trim(); return byName[k] || byName[String(PL_LD_ALIAS[n] || PL_LD_ALIAS[k] || '').normalize('NFKC')] || null; };
+  }
+  function plToLedger(acc) {
+    ldStore = plSelStore; ldAcc = acc; if (LEDGER[plSelYm]) ldYm = plSelYm; pref.set('ldAcc', acc);
+    setTab('ledger'); setTimeout(() => { const c = $('ldCard'); if (c) c.scrollIntoView({ block: 'start' }); }, 0);
+  }
   const LEDGER_SRC = {}; // 月 → ファイル名 → 元帳（同じ名前は新しいほう。業態別など名前が違うファイルはまとめる）
   function ldPut(g) {
     const ym = g.ledger.ym, key = String(g.name || '').normalize('NFKC').replace(/\.[^.]+$/, '').replace(/\s*\(\d+\)$/, '');
@@ -5593,13 +5738,16 @@ if (typeof module !== 'undefined') module.exports = { mergeLedgers, isLedgerShee
       return kpi(lab, f(a), `予算 ${f(b)}（${df(d)}）${p != null ? `・前年 ${f(p)}` : ''}`, plCls(rate ? n : sales(n), d)); };
     $('plKpis').innerHTML = k1(`売上高（${aLab}）`, '売上高') + k1('原価率', '売上原価', true) + k1('人件費率', '人件費計', true) + k1('営業利益', '営業利益') + k1('営業利益率', '営業利益', true);
     // 損益計算書
+    const ldOf = plLdMap(codes);
     const shown = V.items.filter(it => plAllOn ? [B, A, P].some(T => T[it.n]) : PL_MAIN.includes(it.n));
     $('plTbl').innerHTML = `<thead><tr><th>科目</th><th class="n">予算</th><th class="n">構成比</th><th class="n">${aLab}</th><th class="n">構成比</th><th class="n">予算差</th><th class="n">予算比</th><th class="n">前年実績</th><th class="n">前年差</th><th class="n">前年比</th></tr></thead><tbody>`
       + shown.map(it => { const n = it.n, a = A[n], b = B[n], p = P[n], rr = plRateRow(n), bold = /^(値引後売上高|売上高|売上総利益|営業利益|経常利益|経費合計)$/.test(n);
         const cb = rt(B, n), ca = rt(A, n), dB = a != null && b != null ? a - b : null, dP = a != null && p != null ? a - p : null;
         const ratio = (x, y) => !rr && x != null && y ? pct(x / y) : '－';
-        return `<tr${bold ? ' style="font-weight:700"' : ''}><td style="padding-left:${8 + (plAllOn ? it.lv : 0) * 12}px">${esc(n)}</td><td class="n">${plFmt(n, b)}</td><td class="n muted">${cb != null ? pct(cb) : ''}</td><td class="n">${plFmt(n, a)}</td><td class="n muted">${ca != null ? pct(ca) : ''}</td>`
+        const la = ldOf && ldOf(n);
+        return `<tr${bold ? ' style="font-weight:700"' : ''}><td style="padding-left:${8 + (plAllOn ? it.lv : 0) * 12}px;white-space:nowrap">${esc(n)}${la ? `<button type="button" class="pl-ld${plCls(n, dB) === 'neg' ? ' bad' : ''}" data-acc="${esc(la)}" title="元帳で${esc(n)}の取引先・明細を見る">明細›</button>` : ''}</td><td class="n">${plFmt(n, b)}</td><td class="n muted">${cb != null ? pct(cb) : ''}</td><td class="n">${plFmt(n, a)}</td><td class="n muted">${ca != null ? pct(ca) : ''}</td>`
           + `<td class="n ${plCls(n, dB)}">${plDiffFmt(n, dB)}</td><td class="n ${plCls(n, dB)}">${ratio(a, b)}</td><td class="n">${plFmt(n, p)}</td><td class="n ${plCls(n, dP)}">${plDiffFmt(n, dP)}</td><td class="n ${plCls(n, dP)}">${ratio(a, p)}</td></tr>`; }).join('') + '</tbody>';
+    $('plTbl').querySelectorAll('button.pl-ld').forEach(b => b.addEventListener('click', () => plToLedger(b.dataset.acc)));
     // 店舗の比較
     $('plCmpBox').hidden = list.length < 2;
     if (list.length > 1) {
@@ -5648,7 +5796,7 @@ if (typeof module !== 'undefined') module.exports = { mergeLedgers, isLedgerShee
   $('perfCo').addEventListener('change', e => { perfCo = e.target.value; renderPerf(); });
   /* Google Chat へ：画面の3ページを画像にしてPDFを作り、サーバー（Code.gs）でドライブに保存して Webhook に要約とリンクを送る */
   let repPerf = null;
-  const loadJs = src => new Promise((ok, ng) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const x = document.createElement('script'); x.src = src; x.onload = ok; x.onerror = () => ng(new Error('PDF作成用のライブラリを読み込めませんでした')); document.head.appendChild(x); });
+  const loadJs = src => new Promise((ok, ng) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const x = document.createElement('script'); x.src = src; x.onload = ok; x.onerror = () => ng(new Error('ライブラリを読み込めませんでした')); document.head.appendChild(x); });
   async function pagesToPdf() {
     await loadJs('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
     await loadJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
@@ -6905,7 +7053,7 @@ if (typeof module !== 'undefined') module.exports = { mergeLedgers, isLedgerShee
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = 'be0a009'; // 版（build.py が書き込む）
+  const APP_VERSION = '5c4b109'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない

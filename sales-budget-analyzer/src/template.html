@@ -92,6 +92,8 @@ section.card { background: var(--panel); border: 1px solid var(--line); border-r
 .pill.ok { background: color-mix(in oklab, var(--pos) 18%, transparent); color: var(--pos-ink); }
 .pill.ng { background: color-mix(in oklab, var(--neg) 18%, transparent); color: var(--neg-ink); }
 
+button.pl-ld { margin-left: 6px; padding: 0 6px; font-size: 11px; line-height: 18px; border: 1px solid var(--line, #ccc); border-radius: 9px; background: transparent; color: var(--accent, #2563eb); cursor: pointer; white-space: nowrap; }
+button.pl-ld.bad { border-color: currentColor; font-weight: 700; }
 td.ld-sel { background: var(--hl, rgba(0,0,0,.05)); font-weight: 700; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .seg button { font: inherit; font-size: .85rem; border: 0; background: transparent; color: var(--fg); padding: 6px 12px; cursor: pointer; }
@@ -432,7 +434,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     <div class="kpis" id="plKpis"></div>
     <div id="plBody">
       <h3>損益計算書</h3>
-      <p class="small muted" style="margin:2px 0 8px">構成比＝売上高（値引後）に対する割合（時間の行は総時間に対する割合）。差の色：利益・売上は多いほど青、費用は少ないほど青。<span id="plForeNote"></span></p>
+      <p class="small muted" style="margin:2px 0 8px">構成比＝売上高（値引後）に対する割合（時間の行は総時間に対する割合）。差の色：利益・売上は多いほど青、費用は少ないほど青。「明細›」で元帳のその科目（取引先・明細）へ移ります（予算より悪い科目は太字）。<span id="plForeNote"></span></p>
       <div class="tbl"><table id="plTbl"></table></div>
       <div id="plCmpBox">
         <h3 style="margin-top:14px">店舗の比較</h3>
@@ -940,15 +942,24 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
         if (n) items.push({ name: r.name, code: r.code, ws: wb.Sheets[n] }); });
       if (!items.length) throw new Error(missing.length ? `元のファイル（${missing.join('・')}）が手元にありません。損益のファイルをもう一度読み込んでください` : '損益のシートが見つかりません');
       const label = shownLabel || (R && R.scopeLabel) || '';
-      const area = buildAreaPL(XLSX, items, label), out = XLSX.utils.book_new(), used = new Set();
-      if (area) XLSX.utils.book_append_sheet(out, area, plSheetName('エリア合計', used));
-      items.forEach(x => XLSX.utils.book_append_sheet(out, x.ws, plSheetName(x.name, used)));
+      const area = buildAreaPL(XLSX, items, label);
       const last = rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, ''), per = rows.find(r => r.period) ;
       const fname = `エリア損益${per ? '_第' + per.period + '期' : ''}${last ? '_' + last.replace('-', '年').replace(/年0?/, '年') + '月まで' : ''}${label ? '_' + label.replace(/[\\/:*?"<>|]/g, '') : ''}.xlsx`;
-      const blob = new Blob([XLSX.write(out, { type: 'array', bookType: 'xlsx', compression: true })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      // 読みやすい版（サマリー・店舗比較・月別推移・全科目＋元の形式）。ExcelJS を読めなければ元の形式だけ
+      let data = null;
+      try {
+        await loadJs('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');
+        const book = buildPLBook(window.ExcelJS, XLSX, { pls: rows.filter(r => r.items && items.some(x => x.code === r.code)), ym: last, label, area, raws: items });
+        if (book) data = await book.xlsx.writeBuffer();
+      } catch (e) { console.warn('読みやすい版を作れませんでした', e); }
+      if (!data) { const out = XLSX.utils.book_new(), used = new Set();
+        if (area) XLSX.utils.book_append_sheet(out, area, plSheetName('エリア合計', used));
+        items.forEach(x => XLSX.utils.book_append_sheet(out, x.ws, plSheetName(x.name, used)));
+        data = XLSX.write(out, { type: 'array', bookType: 'xlsx', compression: true }); }
+      const blob = new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click();
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
-      setStatus(`「${fname}」をダウンロードしました（エリア合計＋${items.length}店${missing.length ? `。${missing.join('・')}は元のファイルがないため入っていません` : ''}）。`);
+      setStatus(`「${fname}」をダウンロードしました（サマリー・店舗比較・月別推移・全科目、元の形式のエリア合計＋${items.length}店${missing.length ? `。${missing.join('・')}は元のファイルがないため入っていません` : ''}）。`);
     } catch (e) { console.error(e); setStatus('エリア損益のExcelを作れませんでした：' + (e.message || e), true); }
     if (btn) btn.disabled = false;
   }
@@ -2209,6 +2220,19 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   const perfDayTxt = d => `${d.getMonth() + 1}月${d.getDate()}日（${WEEKDAYS[(d.getDay() + 6) % 7]}）`;
   /* ---------- 元帳タブ ---------- */
   const LEDGER = {}; // 月（'2026-10'）→ 元帳。共通フォルダの全店分。表示はいま開いている店だけ
+  // 損益の科目 → 元帳の勘定科目（名前が同じもの＋名前の違うもの）
+  const PL_LD_ALIAS = { 'パートナー等給与': '雑給与', '水道光熱費計': '水道光熱費', '水道光熱費_電気代': '水道光熱費', '水道光熱費_水道代': '水道光熱費', '水道光熱費_ｶﾞｽ代': '水道光熱費', '消耗品費計': '消耗品費' };
+  /** 損益の科目名 → 元帳の勘定科目コード（codes の店・元帳にある月で金額があるもの）。なければ null */
+  function plLdMap(codes) {
+    const C = ldCtx(); if (!C.yms.length) return null;
+    const A = ldAgg(C.yms, codes.filter(c => C.codes.includes(c))), byName = {};
+    Object.keys(A.byAcc).forEach(a => { if (Object.values(A.byAcc[a]).some(v => v)) byName[String(A.accName[a] || '').normalize('NFKC').trim()] = a; });
+    return n => { const k = String(n).normalize('NFKC').trim(); return byName[k] || byName[String(PL_LD_ALIAS[n] || PL_LD_ALIAS[k] || '').normalize('NFKC')] || null; };
+  }
+  function plToLedger(acc) {
+    ldStore = plSelStore; ldAcc = acc; if (LEDGER[plSelYm]) ldYm = plSelYm; pref.set('ldAcc', acc);
+    setTab('ledger'); setTimeout(() => { const c = $('ldCard'); if (c) c.scrollIntoView({ block: 'start' }); }, 0);
+  }
   const LEDGER_SRC = {}; // 月 → ファイル名 → 元帳（同じ名前は新しいほう。業態別など名前が違うファイルはまとめる）
   function ldPut(g) {
     const ym = g.ledger.ym, key = String(g.name || '').normalize('NFKC').replace(/\.[^.]+$/, '').replace(/\s*\(\d+\)$/, '');
@@ -2337,13 +2361,16 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       return kpi(lab, f(a), `予算 ${f(b)}（${df(d)}）${p != null ? `・前年 ${f(p)}` : ''}`, plCls(rate ? n : sales(n), d)); };
     $('plKpis').innerHTML = k1(`売上高（${aLab}）`, '売上高') + k1('原価率', '売上原価', true) + k1('人件費率', '人件費計', true) + k1('営業利益', '営業利益') + k1('営業利益率', '営業利益', true);
     // 損益計算書
+    const ldOf = plLdMap(codes);
     const shown = V.items.filter(it => plAllOn ? [B, A, P].some(T => T[it.n]) : PL_MAIN.includes(it.n));
     $('plTbl').innerHTML = `<thead><tr><th>科目</th><th class="n">予算</th><th class="n">構成比</th><th class="n">${aLab}</th><th class="n">構成比</th><th class="n">予算差</th><th class="n">予算比</th><th class="n">前年実績</th><th class="n">前年差</th><th class="n">前年比</th></tr></thead><tbody>`
       + shown.map(it => { const n = it.n, a = A[n], b = B[n], p = P[n], rr = plRateRow(n), bold = /^(値引後売上高|売上高|売上総利益|営業利益|経常利益|経費合計)$/.test(n);
         const cb = rt(B, n), ca = rt(A, n), dB = a != null && b != null ? a - b : null, dP = a != null && p != null ? a - p : null;
         const ratio = (x, y) => !rr && x != null && y ? pct(x / y) : '－';
-        return `<tr${bold ? ' style="font-weight:700"' : ''}><td style="padding-left:${8 + (plAllOn ? it.lv : 0) * 12}px">${esc(n)}</td><td class="n">${plFmt(n, b)}</td><td class="n muted">${cb != null ? pct(cb) : ''}</td><td class="n">${plFmt(n, a)}</td><td class="n muted">${ca != null ? pct(ca) : ''}</td>`
+        const la = ldOf && ldOf(n);
+        return `<tr${bold ? ' style="font-weight:700"' : ''}><td style="padding-left:${8 + (plAllOn ? it.lv : 0) * 12}px;white-space:nowrap">${esc(n)}${la ? `<button type="button" class="pl-ld${plCls(n, dB) === 'neg' ? ' bad' : ''}" data-acc="${esc(la)}" title="元帳で${esc(n)}の取引先・明細を見る">明細›</button>` : ''}</td><td class="n">${plFmt(n, b)}</td><td class="n muted">${cb != null ? pct(cb) : ''}</td><td class="n">${plFmt(n, a)}</td><td class="n muted">${ca != null ? pct(ca) : ''}</td>`
           + `<td class="n ${plCls(n, dB)}">${plDiffFmt(n, dB)}</td><td class="n ${plCls(n, dB)}">${ratio(a, b)}</td><td class="n">${plFmt(n, p)}</td><td class="n ${plCls(n, dP)}">${plDiffFmt(n, dP)}</td><td class="n ${plCls(n, dP)}">${ratio(a, p)}</td></tr>`; }).join('') + '</tbody>';
+    $('plTbl').querySelectorAll('button.pl-ld').forEach(b => b.addEventListener('click', () => plToLedger(b.dataset.acc)));
     // 店舗の比較
     $('plCmpBox').hidden = list.length < 2;
     if (list.length > 1) {
@@ -2392,7 +2419,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   $('perfCo').addEventListener('change', e => { perfCo = e.target.value; renderPerf(); });
   /* Google Chat へ：画面の3ページを画像にしてPDFを作り、サーバー（Code.gs）でドライブに保存して Webhook に要約とリンクを送る */
   let repPerf = null;
-  const loadJs = src => new Promise((ok, ng) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const x = document.createElement('script'); x.src = src; x.onload = ok; x.onerror = () => ng(new Error('PDF作成用のライブラリを読み込めませんでした')); document.head.appendChild(x); });
+  const loadJs = src => new Promise((ok, ng) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const x = document.createElement('script'); x.src = src; x.onload = ok; x.onerror = () => ng(new Error('ライブラリを読み込めませんでした')); document.head.appendChild(x); });
   async function pagesToPdf() {
     await loadJs('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
     await loadJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');

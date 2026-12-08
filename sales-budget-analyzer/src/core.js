@@ -1035,6 +1035,127 @@ function extractLedger(XLSX, ws) {
   return { ym, stores, accs, v, rows };
 }
 /** シート名（31文字まで・使えない記号を除く・重ならない） */
+/**
+ * エリア損益のExcel（読みやすい版）。ExcelJS で作る（色・太字・固定・列幅を付けられるため）。
+ * 先頭に「サマリー」（単月・累計の予算差・前年差）、「店舗比較」、「月別推移」、「全科目」、続けて元の形式の「エリア合計（推移表）」と各店のシート。
+ * o = { pls（extractPL の結果）, ym（'2026-11'）, label, area（buildAreaPL のシート。なくてもよい）, raws: [{ name, ws }]（SheetJS のシート）}
+ */
+function buildPLBook(ExcelJS, XLSX, o) {
+  const pls = [...o.pls].filter(p => p.items).sort((a, b) => a.code.localeCompare(b.code)), codes = pls.map(p => p.code), ym = o.ym;
+  const wb = new ExcelJS.Workbook(); wb.creator = '予算差異アナライザー';
+  const one = plView(pls, codes, ym, false), cum = plView(pls, codes, ym, true);
+  if (!one || !cum) return null;
+  const per = pls.find(p => p.period), mTxt = k => `${Number(k.slice(5, 7))}月`, ymTxt = k => `${k.slice(0, 4)}年${Number(k.slice(5, 7))}月`;
+  const C = { head: 'FF1F3A5F', headTx: 'FFFFFFFF', sub: 'FFE8EEF6', bold: 'FFF3F4F6', good: 'FF1D4ED8', bad: 'FFC0262D', line: 'FFD0D5DD', mute: 'FF6B7280' };
+  const fill = c => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: c } });
+  const thin = { style: 'thin', color: { argb: C.line } }, box = { top: thin, left: thin, bottom: thin, right: thin };
+  const isRate = n => /率/.test(n) && !!plRatioDef(n), isTime = n => /時間|ペイライン/.test(n);
+  const BOLD = /^(値引後売上高|売上高|売上総利益|経費合計|人件費計|営業利益|経常利益)$/;
+  const F = { amt: '#,##0;▲#,##0;0', rate: '0.0%', time: '#,##0.0', dAmt: '+#,##0;▲#,##0;0', dTime: '+#,##0.0;▲#,##0.0;0', dPt: '+0.0"pt";▲0.0"pt";0.0"pt"', ratio: '0.0%' };
+  const fmtOf = n => isRate(n) ? F.rate : isTime(n) ? F.time : F.amt;
+  const color = (n, d) => { const dir = plDir(n); if (!dir || d == null || !isFinite(d) || Math.abs(d) < 1e-9) return null; return d * dir > 0 ? C.good : C.bad; };
+  const set = (cell, v, fmt, col) => { cell.value = v == null || (typeof v === 'number' && !isFinite(v)) ? null : v; if (fmt) cell.numFmt = fmt; if (col) cell.font = { ...(cell.font || {}), color: { argb: col } }; };
+  const title = (ws, t, sub, cols) => {
+    ws.getCell(1, 1).value = t; ws.getCell(1, 1).font = { bold: true, size: 14 };
+    (Array.isArray(sub) ? sub : [sub]).filter(Boolean).forEach((x, i) => { const c = ws.getCell(2 + i, 1); c.value = x; c.font = { size: 9, color: { argb: C.mute } }; });
+  };
+  const headRow = (ws, r, from, labels, opt) => labels.forEach((t, i) => { const c = ws.getCell(r, from + i); c.value = t; c.font = { bold: true, color: { argb: (opt && opt.light) ? 'FF111827' : C.headTx } }; c.fill = fill((opt && opt.light) ? C.sub : C.head); c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; c.border = box; });
+  const label = o.label || 'エリア', nTxt = V => `${V.n}店合計${V.missing.length ? `（${V.missing.join('・')}は実績・見通しがないため除く）` : ''}`;
+  const foreTxt = V => V.fore ? '締まっていない月・店は見通しで合算。' : '';
+  const legend = '差の色：青＝予算・前年より良い、赤＝悪い（売上・利益は多いほど良い、費用は少ないほど良い）。構成比＝値引後売上高に対する割合（時間の行は総時間に対する割合）。';
+  // ---------- 1. サマリー ----------
+  const block = (V, n) => { const a = V.A[n], b = V.B[n], p = V.P[n], base = V.baseOf[n], rr = isRate(n);
+    const dB = a != null && b != null ? a - b : null, dP = a != null && p != null ? a - p : null;
+    return { b, a, cr: base && V.A[base] ? (a || 0) / V.A[base] : null, dB, rB: !rr && a != null && b ? a / b : null, p, dP, rP: !rr && a != null && p ? a / p : null }; };
+  const writeBlock = (ws, r, c0, n, x) => {
+    const dFmt = isRate(n) ? F.dPt : isTime(n) ? F.dTime : F.dAmt, dv = d => d == null ? null : isRate(n) ? d * 100 : d;
+    set(ws.getCell(r, c0), x.b, fmtOf(n)); set(ws.getCell(r, c0 + 1), x.a, fmtOf(n)); set(ws.getCell(r, c0 + 2), x.cr, F.ratio, C.mute);
+    set(ws.getCell(r, c0 + 3), dv(x.dB), dFmt, color(n, x.dB)); set(ws.getCell(r, c0 + 4), x.rB, F.ratio, color(n, x.dB));
+    set(ws.getCell(r, c0 + 5), x.p, fmtOf(n)); set(ws.getCell(r, c0 + 6), dv(x.dP), dFmt, color(n, x.dP)); set(ws.getCell(r, c0 + 7), x.rP, F.ratio, color(n, x.dP)); };
+  const COLS = ['予算', one.fore || cum.fore ? '実績／見通し' : '実績', '構成比', '予算差', '予算比', '前年実績', '前年差', '前年比'];
+  const plSheet = (name, items, sub) => {
+    const ws = wb.addWorksheet(name, { views: [{ state: 'frozen', xSplit: 1, ySplit: 6, showGridLines: false }], properties: { tabColor: { argb: C.head } } });
+    title(ws, `${label}　損益${name === 'サマリー' ? 'サマリー' : '（全科目）'}${per ? `　第${per.period}期` : ''}`, sub);
+    headRow(ws, 5, 1, ['']); ws.mergeCells(5, 2, 5, 9); headRow(ws, 5, 2, [`${ymTxt(ym)}（単月）`]); ws.mergeCells(5, 11, 5, 18); headRow(ws, 5, 11, [`${cum.ks.length > 1 ? `${mTxt(cum.ks[0])}〜${mTxt(ym)}` : mTxt(ym)} 累計`]);
+    headRow(ws, 6, 1, ['科目']); headRow(ws, 6, 2, COLS, { light: true }); headRow(ws, 6, 11, COLS, { light: true });
+    items.forEach((it, i) => { const r = 7 + i, n = it.n, c = ws.getCell(r, 1);
+      c.value = n; c.alignment = { indent: Math.min(it.lv || 0, 4) };
+      writeBlock(ws, r, 2, n, block(one, n)); writeBlock(ws, r, 11, n, block(cum, n));
+      const row = ws.getRow(r); row.height = 16;
+      for (let k = 1; k <= 18; k++) { if (k === 10) continue; const x = ws.getCell(r, k); x.border = { bottom: thin }; if (BOLD.test(n)) { x.font = { ...(x.font || {}), bold: true }; x.fill = fill(C.bold); } } });
+    const W = [13, 13, 8, 12, 9, 13, 12, 9]; ws.getColumn(1).width = 24; ws.getColumn(10).width = 2; W.forEach((w, i) => { ws.getColumn(2 + i).width = w; ws.getColumn(11 + i).width = w; });
+    ws.pageSetup = { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+    ws.pageSetup.printTitlesRow = '5:6';
+    return ws; };
+  const subs = [`${nTxt(cum)}。${foreTxt(cum)}損益の実績は${ymTxt(pls.reduce((m, p) => p.lastAct > m ? p.lastAct : m, ''))}まで。`, legend];
+  const mainItems = one.items.filter(it => PL_MAIN.includes(it.n)).map(it => ({ n: it.n, lv: 0 }));
+  plSheet('サマリー', mainItems, subs);
+  // ---------- 2. 店舗比較 ----------
+  {
+    const ws = wb.addWorksheet('店舗比較', { views: [{ state: 'frozen', xSplit: 1, ySplit: 5, showGridLines: false }] });
+    title(ws, `${label}　店舗比較${per ? `　第${per.period}期` : ''}`, [`上：${ymTxt(ym)}（単月）、下：${cum.ks.length > 1 ? `${mTxt(cum.ks[0])}〜${mTxt(ym)}` : mTxt(ym)} 累計。率は値引後売上高に対する割合、予算差は率の差（pt）。`, legend]);
+    const H = ['店舗', '売上高', '予算比', '前年比', '原価率', '予算差', '人件費率', '予算差', 'パート給与率', '営業利益', '予算差', '営業利益率', '予算差'];
+    let r = 5;
+    [[false, `${ymTxt(ym)}（単月）`], [true, `${cum.ks.length > 1 ? `${mTxt(cum.ks[0])}〜${mTxt(ym)}` : mTxt(ym)} 累計`]].forEach(([cm, lab], bi) => {
+      if (bi) { r += 2; const c = ws.getCell(r, 1); c.value = lab; c.font = { bold: true, size: 12 }; r++; headRow(ws, r, 1, H); }
+      else { const c = ws.getCell(4, 1); c.value = lab; c.font = { bold: true, size: 12 }; headRow(ws, r, 1, H); }
+      const rows = pls.map(p => ({ name: p.name, v: plView(pls, [p.code], ym, cm) })).filter(x => x.v && !x.v.missing.length).concat([{ name: `合計（${(cm ? cum : one).n}店）`, v: cm ? cum : one, tot: true }]);
+      rows.forEach(({ name, v, tot }) => { r++; const A = v.A, B = v.B, P = v.P, R2 = (T, n) => T['売上高'] ? (T[n] || 0) / T['売上高'] : null;
+        const c = ws.getCell(r, 1); c.value = name + (v.fore ? '（見通し）' : '');
+        set(ws.getCell(r, 2), A['売上高'], F.amt);
+        set(ws.getCell(r, 3), B['売上高'] ? (A['売上高'] || 0) / B['売上高'] : null, F.ratio, color('売上高', (A['売上高'] || 0) - (B['売上高'] || 0)));
+        set(ws.getCell(r, 4), P['売上高'] ? (A['売上高'] || 0) / P['売上高'] : null, F.ratio, color('売上高', (A['売上高'] || 0) - (P['売上高'] || 0)));
+        [['売上原価', 5], ['人件費計', 7]].forEach(([n, k]) => { const x = R2(A, n), y = R2(B, n), d = x != null && y != null ? x - y : null; set(ws.getCell(r, k), x, F.rate); set(ws.getCell(r, k + 1), d == null ? null : d * 100, F.dPt, color(n, d)); });
+        set(ws.getCell(r, 9), R2(A, 'パートナー等給与'), F.rate);
+        const dO = A['営業利益'] != null && B['営業利益'] != null ? A['営業利益'] - B['営業利益'] : null;
+        set(ws.getCell(r, 10), A['営業利益'], F.amt, (A['営業利益'] || 0) < 0 ? C.bad : null); set(ws.getCell(r, 11), dO, F.dAmt, color('営業利益', dO));
+        const x = R2(A, '営業利益'), y = R2(B, '営業利益'), d = x != null && y != null ? x - y : null; set(ws.getCell(r, 12), x, F.rate); set(ws.getCell(r, 13), d == null ? null : d * 100, F.dPt, color('営業利益', d));
+        for (let k = 1; k <= 13; k++) { const z = ws.getCell(r, k); z.border = { bottom: thin }; if (tot) { z.font = { ...(z.font || {}), bold: true }; z.fill = fill(C.bold); } } });
+    });
+    ws.getColumn(1).width = 18; [2, 10, 11].forEach(k => { ws.getColumn(k).width = 14; }); for (let k = 3; k <= 13; k++) if (k < 10 || k > 11) ws.getColumn(k).width = 10;
+    ws.pageSetup = { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+  }
+  // ---------- 3. 月別推移 ----------
+  {
+    const ms = cum.ks.map(k => ({ k, v: plView(pls, codes, k, false) })).filter(x => x.v);
+    const ws = wb.addWorksheet('月別推移', { views: [{ state: 'frozen', xSplit: 1, ySplit: 5, showGridLines: false }] });
+    title(ws, `${label}　月別推移${per ? `　第${per.period}期` : ''}`, [`各月の実績（締まっていない月は見通し・斜体。数字の色はその月の予算との比較）と、${ms.length > 1 ? `${mTxt(ms[0].k)}〜${mTxt(ym)}` : mTxt(ym)}の累計。`, legend]);
+    headRow(ws, 4, 1, ['科目', ...ms.map(x => mTxt(x.k)), '累計予算', '累計実績', '予算差', '予算比', '前年累計', '前年比']);
+    headRow(ws, 5, 1, ['', ...ms.map(x => x.v.fore ? (x.v.closedN ? '一部見通し' : '見通し') : '実績'), '', '', '', '', '', ''], { light: true });
+    mainItems.forEach((it, i) => { const r = 6 + i, n = it.n; ws.getCell(r, 1).value = n;
+      ms.forEach((x, j) => { const c = ws.getCell(r, 2 + j); set(c, x.v.A[n], fmtOf(n), color(n, x.v.A[n] != null && x.v.B[n] != null ? x.v.A[n] - x.v.B[n] : null)); if (x.v.fore) c.font = { ...(c.font || {}), italic: true }; });
+      const k0 = 2 + ms.length, X = block(cum, n), dFmt = isRate(n) ? F.dPt : isTime(n) ? F.dTime : F.dAmt;
+      set(ws.getCell(r, k0), X.b, fmtOf(n)); set(ws.getCell(r, k0 + 1), X.a, fmtOf(n)); set(ws.getCell(r, k0 + 2), X.dB == null ? null : isRate(n) ? X.dB * 100 : X.dB, dFmt, color(n, X.dB));
+      set(ws.getCell(r, k0 + 3), X.rB, F.ratio, color(n, X.dB)); set(ws.getCell(r, k0 + 4), X.p, fmtOf(n)); set(ws.getCell(r, k0 + 5), X.rP, F.ratio, color(n, X.dP));
+      for (let k = 1; k <= k0 + 5; k++) { const z = ws.getCell(r, k); z.border = { bottom: thin }; if (BOLD.test(n)) { z.font = { ...(z.font || {}), bold: true }; z.fill = fill(C.bold); } } });
+    ws.getColumn(1).width = 22; for (let k = 2; k <= 2 + ms.length + 5; k++) ws.getColumn(k).width = 13;
+    ws.pageSetup = { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+  }
+  // ---------- 4. 全科目 ----------
+  plSheet('全科目', one.items.filter(it => [one.B, one.A, one.P, cum.B, cum.A, cum.P].some(T => T[it.n])), subs);
+  // ---------- 5. 元の形式（エリア合計・各店） ----------
+  const raws = (o.area ? [{ name: 'エリア合計（推移表）', ws: o.area }] : []).concat(o.raws || []), used = new Set(wb.worksheets.map(w => w.name));
+  raws.forEach(x => copySheetToExcelJS(XLSX, wb, plSheetName(x.name, used), x.ws, C));
+  return wb;
+}
+/** SheetJS のシートを ExcelJS のシートへ（値・表示形式・結合）。「科目」の見出しの下・右で固定し、列幅を付ける */
+function copySheetToExcelJS(XLSX, wb, name, ws, C) {
+  const ref = ws['!ref']; const out = wb.addWorksheet(name, { properties: { tabColor: { argb: 'FFB0B7C3' } } });
+  if (!ref) return out;
+  const rg = XLSX.utils.decode_range(ref), dense = ws['!data'] || (Array.isArray(ws) ? ws : null);
+  const at = (r, c) => dense ? (dense[r] || [])[c] : ws[XLSX.utils.encode_cell({ r, c })];
+  let hr = -1, hc = -1;
+  for (let r = rg.s.r; r <= rg.e.r; r++) for (let c = rg.s.c; c <= rg.e.c; c++) { const x = at(r, c); if (!x || x.v == null || x.t === 'e' || x.t === 'z') continue;
+    const cell = out.getCell(r + 1, c + 1); cell.value = x.v; if (x.z && x.z !== 'General' && typeof x.v === 'number') cell.numFmt = String(x.z);
+    if (hr < 0 && r < 12 && typeof x.v === 'string' && x.v.trim() === '科目') { hr = r; hc = c; } }
+  (ws['!merges'] || []).forEach(m => { try { out.mergeCells(m.s.r + 1, m.s.c + 1, m.e.r + 1, m.e.c + 1); } catch (e) { /* 重なり */ } });
+  if (hr >= 0) {
+    out.views = [{ state: 'frozen', xSplit: hc + 1, ySplit: hr + 1 }];
+    for (let c = rg.s.c; c <= rg.e.c; c++) { out.getColumn(c + 1).width = c < hc ? 4 : c === hc ? 24 : 11;
+      [hr - 1, hr].forEach(r => { if (r < 0) return; const z = out.getCell(r + 1, c + 1); if (z.value == null && r === hr - 1) return; z.font = { bold: true }; z.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: r === hr ? 'FFE8EEF6' : 'FFD6E0EE' } }; z.alignment = { horizontal: 'center' }; }); }
+  }
+  return out;
+}
 function plSheetName(name, used) { let b = String(name || 'シート').replace(/[\\\/\?\*\[\]:]/g, '').slice(0, 28) || 'シート', n = b, i = 2; while (used.has(n)) n = `${b}(${i++})`; used.add(n); return n; }
 /** 費用の差（＋＝予算より多い）。売上用の色分け（＋青・▲赤）にならないよう全角の＋／－ */
 const cman = v => (v >= 0 ? '＋' : '－') + man(Math.abs(v)), cpt = v => (v >= 0 ? '＋' : '－') + Math.abs(v * 100).toFixed(2) + 'pt';
@@ -3251,4 +3372,4 @@ function wdLines(lines, w) {
   });
   return out;
 }
-if (typeof module !== 'undefined') module.exports = { mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
