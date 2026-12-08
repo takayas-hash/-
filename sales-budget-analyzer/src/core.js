@@ -890,6 +890,76 @@ function extractPL(XLSX, ws, sheetName) {
   const keys = Object.keys(months).filter(k => months[k].act).sort();
   return { code: dm[1], name: plTxt(sheetName) && !/^(推移表|部門別推移表|sheet\d*)$/i.test(plTxt(sheetName)) ? plTxt(sheetName) : dm[2].replace(/^焼肉きんぐ|店$/g, ''), period: pm ? +pm[1] : null, lastAct: keys.length ? keys[keys.length - 1] : '', months };
 }
+/* ===== エリア損益（各店の部門別推移表を1つのExcelにまとめる） ===== */
+// 足し算できない行（率・単価）は、合計した金額から計算し直す：[分子の科目, 分母の科目, 小数の桁（null＝整数）]
+const PL_RATIO_ROWS = { '客単価': ['値引後売上高', '来客数', 0], '値引率': ['値引額', '値引後売上高', 3], '値引前原価率': ['売上原価', '値引前売上高', 3], 'ペイライン（社員時給）': ['社員人件費', '総時間', 1] };
+const plRatioDef = name => PL_RATIO_ROWS[name] || ((m => m ? ['売上高（' + m[1] + '）', '来客数（' + m[1] + '）', 0] : null)(name.match(/^客単価（(.+)）$/)));
+/** 1店のシートを {ym見出し, 列見出し, 何番目か} と科目で引ける形にする */
+function plGrid(XLSX, ws) {
+  const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
+  const hr = aoa.findIndex(r => r && r.some(v => plTxt(v) === '科目')); if (hr < 1) return null;
+  const P = aoa[hr - 1] || [], H = aoa[hr] || [], lc = H.findIndex(v => plTxt(v) === '科目');
+  const cols = []; let blk = '', seen = {};
+  for (let c = lc + 1; c < Math.max(P.length, H.length); c++) { const p = plTxt(P[c]); if (p) { blk = p; seen = {}; } const h = plTxt(H[c]); if (!h || !blk) continue; seen[h] = (seen[h] || 0) + 1; cols.push({ c, blk, h, n: seen[h], key: blk + '|' + h + '|' + seen[h] }); }
+  const rows = {}; aoa.slice(hr + 1).forEach((r, i) => { const k = r ? plTxt(r[lc]) : ''; if (k && rows[k] == null) rows[k] = hr + 1 + i; });
+  return { aoa, hr, lc, cols, rows };
+}
+const PL_AMT = ['予算', '実績', '前年実績', '見通し'];
+/**
+ * 各店のシート（items：[{name, code, ws}]）から、エリア合計のシートを作る。
+ * 金額の列は足し算、構成比は合計した金額÷売上高（時間の行は総時間）、〇〇比は合計どうしの割り算、率・単価の行は合計した金額から計算し直す。
+ */
+function buildAreaPL(XLSX, items, label) {
+  const G = items.map(x => ({ ...x, g: plGrid(XLSX, x.ws) })).filter(x => x.g);
+  if (!G.length) return null;
+  const T = G[0].g, out = T.aoa.slice(0, T.hr + 1).map(r => (r || []).slice());
+  out.forEach(r => r.forEach((v, j) => { if (/^部門\s*[:：]/.test(plTxt(v))) r[j] = `部門: エリア合計（${label ? label + '・' : ''}${G.length}店：${G.map(x => x.name).join('・')}）`; }));
+  const num = v => typeof v === 'number' && isFinite(v) ? v : (typeof v === 'string' && /^[-\d,.△▲]+$/.test(v.trim()) && v.trim() !== '-' ? plNum(v) : null);
+  const names = T.aoa.slice(T.hr + 1).map(r => r ? plTxt(r[T.lc]) : '');
+  const amtCols = T.cols.filter(x => PL_AMT.includes(x.h));
+  // 金額：科目×列（同じ見出しの列は店ごとに見出しで探す）
+  const val = {}; // name -> key -> number|null
+  names.forEach(nm => { if (!nm) return; val[nm] = {};
+    amtCols.forEach(col => { let s = null; G.forEach(x => { const ri = x.g.rows[nm]; if (ri == null) return; const cc = x.g.cols.find(y => y.key === col.key); if (!cc) return; const v = num(x.g.aoa[ri][cc.c]); if (v != null) s = (s || 0) + v; }); val[nm][col.key] = s; }); });
+  // 率・単価の行は計算し直す
+  names.forEach(nm => { const d = nm && plRatioDef(nm); if (!d || !val[d[0]] || !val[d[1]]) return;
+    amtCols.forEach(col => { const a = val[d[0]][col.key], b = val[d[1]][col.key]; val[nm][col.key] = a != null && b ? (d[2] ? Math.round(a / b * Math.pow(10, d[2])) / Math.pow(10, d[2]) : Math.round(a / b)) : (a == null && b == null ? null : 0); }); });
+  // 構成比の基準：直前の「売上高」か「総時間」の行
+  const baseOf = {}; let base = null; names.forEach(nm => { if (nm === '売上高' || nm === '総時間') base = nm; if (nm) baseOf[nm] = base; });
+  const r3 = v => Math.round(v * 1000) / 1000;
+  T.aoa.slice(T.hr + 1).forEach((src, i) => {
+    const row = (src || []).slice(0, T.lc + 1), nm = names[i]; out.push(row);
+    if (!nm) return;
+    T.cols.forEach(col => {
+      const blkCols = T.cols.filter(y => y.blk === col.blk), tv = src ? src[col.c] : null;
+      let v = null;
+      if (PL_AMT.includes(col.h)) v = val[nm][col.key];
+      else if (col.h === '構成比') {
+        const left = blkCols.filter(y => y.c < col.c && PL_AMT.includes(y.h)).pop(), b = baseOf[nm];
+        if (plTxt(tv) === '-' || !left || !b || plRatioDef(nm)) v = tv == null ? null : '-';
+        else { const a = val[nm][left.key], d = val[b][left.key]; v = a != null && d ? r3(a / d) : 0; }
+      } else if (/比$/.test(col.h)) {
+        const h = col.h.replace(/比$/, ''), m = h.match(/^(.+)-(.+)$/);
+        const first = lab => blkCols.find(y => y.h === lab);
+        const nCol = m ? first(m[1]) : blkCols.filter(y => y.c < col.c && y.h === '実績').pop() || blkCols.find(y => PL_AMT.includes(y.h)), dCol = m ? first(m[2]) : first(h);
+        const a = nCol ? val[nm][nCol.key] : null, d = dCol ? val[nm][dCol.key] : null;
+        v = a != null && d ? r3(a / d) || 0 : (tv == null ? null : '-');
+      } else v = tv;
+      row[col.c] = v;
+    });
+  });
+  const ws = XLSX.utils.aoa_to_sheet(out);
+  // 表示形式：金額は桁区切り、率・比は％
+  const pctRow = nm => nm && (/率$/.test(nm) && plRatioDef(nm));
+  out.forEach((r, ri) => { if (ri <= T.hr) return; const nm = names[ri - T.hr - 1];
+    T.cols.forEach(col => { const a = XLSX.utils.encode_cell({ r: ri, c: col.c }), cell = ws[a]; if (!cell || cell.t !== 'n') return;
+      cell.z = col.h === '構成比' || /比$/.test(col.h) || pctRow(nm) ? '0.0%' : Number.isInteger(cell.v) ? '#,##0' : '#,##0.0'; }); });
+  if (G[0].ws['!cols']) ws['!cols'] = G[0].ws['!cols'];
+  if (G[0].ws['!merges']) ws['!merges'] = G[0].ws['!merges'].filter(m => m.s.r <= T.hr);
+  return ws;
+}
+/** シート名（31文字まで・使えない記号を除く・重ならない） */
+function plSheetName(name, used) { let b = String(name || 'シート').replace(/[\\\/\?\*\[\]:]/g, '').slice(0, 28) || 'シート', n = b, i = 2; while (used.has(n)) n = `${b}(${i++})`; used.add(n); return n; }
 /** 費用の差（＋＝予算より多い）。売上用の色分け（＋青・▲赤）にならないよう全角の＋／－ */
 const cman = v => (v >= 0 ? '＋' : '－') + man(Math.abs(v)), cpt = v => (v >= 0 ? '＋' : '－') + Math.abs(v * 100).toFixed(2) + 'pt';
 const plYm = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -3105,4 +3175,4 @@ function wdLines(lines, w) {
   });
   return out;
 }
-if (typeof module !== 'undefined') module.exports = { fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };

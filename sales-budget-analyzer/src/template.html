@@ -868,6 +868,41 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     return out;
   }
   let S = null; // 表示中の月のデータ {cur, prev, pays, hourly, savedAt}
+  const PL_RAW = new Map(); // 損益の元ファイル（ファイルID→中身）。保存はしない
+  /** エリア損益：読み込んだ各店の部門別推移表を1つのExcelにまとめてダウンロード（先頭に「エリア合計」、続けて各店のシート） */
+  async function downloadAreaPL() {
+    const rows = S && S.pl ? [...S.pl.rows].sort((a, b) => a.code.localeCompare(b.code)) : [];
+    if (!rows.length) { setStatus('損益のファイルが読み込まれていません。', true); return; }
+    const btn = $('plXlsx'); if (btn) btn.disabled = true;
+    try {
+      setStatus('エリア損益のExcelを作っています…');
+      const books = {}, missing = [];
+      for (const r of rows) {
+        const key = r.src || r.fileId || r.file; if (books[key] !== undefined) continue;
+        let buf = PL_RAW.get(key);
+        if (!buf && GAS && r.fileId) { const x = await call('getFile', r.fileId), bin = atob(x.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); buf = u.buffer; PL_RAW.set(key, buf); }
+        books[key] = buf ? fixRefs(XLSX, XLSX.read(buf, { type: 'array', cellNF: true })) : null;
+        if (!buf) missing.push(r.file);
+      }
+      const items = [];
+      rows.forEach(r => { const wb = books[r.src || r.fileId || r.file]; if (!wb) return;
+        const n = wb.SheetNames.find(n => isPLSheet(XLSX, wb.Sheets[n]) && (extractPL(XLSX, wb.Sheets[n], n) || {}).code === r.code);
+        if (n) items.push({ name: r.name, code: r.code, ws: wb.Sheets[n] }); });
+      if (!items.length) throw new Error(missing.length ? `元のファイル（${missing.join('・')}）が手元にありません。損益のファイルをもう一度読み込んでください` : '損益のシートが見つかりません');
+      const label = shownLabel || (R && R.scopeLabel) || '';
+      const area = buildAreaPL(XLSX, items, label), out = XLSX.utils.book_new(), used = new Set();
+      if (area) XLSX.utils.book_append_sheet(out, area, plSheetName('エリア合計', used));
+      items.forEach(x => XLSX.utils.book_append_sheet(out, x.ws, plSheetName(x.name, used)));
+      const last = rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, ''), per = rows.find(r => r.period) ;
+      const fname = `エリア損益${per ? '_第' + per.period + '期' : ''}${last ? '_' + last.replace('-', '年').replace(/年0?/, '年') + '月まで' : ''}${label ? '_' + label.replace(/[\\/:*?"<>|]/g, '') : ''}.xlsx`;
+      const blob = new Blob([XLSX.write(out, { type: 'array', bookType: 'xlsx', compression: true })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+      setStatus(`「${fname}」をダウンロードしました（エリア合計＋${items.length}店${missing.length ? `。${missing.join('・')}は元のファイルがないため入っていません` : ''}）。`);
+    } catch (e) { console.error(e); setStatus('エリア損益のExcelを作れませんでした：' + (e.message || e), true); }
+    if (btn) btn.disabled = false;
+  }
+  document.addEventListener('click', e => { if (e.target && e.target.id === 'plXlsx') downloadAreaPL(); });
   // 読み取り処理を変えたら数字を上げる。保存してある元ファイルから自動で読み直す
   const DATA_VERSION = 7;
   async function reparse(v) {
@@ -915,7 +950,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       + (GAS && (EV || EV_ERR) ? `<li><span class="label">出来事表</span> ${EV ? `読み込み済み <span class="muted">${Object.keys(EV.stores || {}).length}店・期間限定${(EV.fairs || []).length}件・販促${(EV.promos || []).length}件</span>` : `<span class="neg">読めませんでした（${esc(EV_ERR)}）</span>`}</li>` : '')
       + (S.nps ? `<li><span class="label">NPS</span> ${esc(S.nps.name)} <span class="muted">${esc(S.nps.data.period)}・${Object.keys(S.nps.data.stores).length}店</span></li>` : '<li class="muted"><span class="label">NPS（訪問資料に使う）</span> なし</li>')
       + (S.mantaku ? `<li><span class="label">満卓率</span> ${esc(S.mantaku.name)} <span class="muted">${S.mantaku.data.latest ? ymTxt(S.mantaku.data.latest) + 'まで' : ''}・${Object.keys(S.mantaku.data.months).length}か月分</span></li>` : '<li class="muted"><span class="label">満卓率</span> なし</li>')
-      + (S.pl ? `<li><span class="label">損益（予算）</span> ${esc(S.pl.name)} <span class="muted">${S.pl.rows.length}店・実績は${(r => r ? r.replace('-', '年').replace(/^(\d+年)0?/, '$1') + '月' : 'なし')(S.pl.rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, ''))}まで</span></li>` : '<li class="muted"><span class="label">損益（原価・雑給の予算）</span> なし</li>')
+      + (S.pl ? `<li><span class="label">損益（予算）</span> ${esc(S.pl.name)} <span class="muted">${S.pl.rows.length}店・実績は${(r => r ? r.replace('-', '年').replace(/^(\d+年)0?/, '$1') + '月' : 'なし')(S.pl.rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, ''))}まで</span> <button type="button" class="btn ghost" id="plXlsx" style="padding:2px 10px;font-size:12px">エリア損益をExcelでダウンロード</button></li>` : '<li class="muted"><span class="label">損益（原価・雑給の予算）</span> なし</li>')
       + (S.master ? `<li><span class="label">店舗情報</span> ${esc(S.master.name)} <span class="muted">${S.master.rows.length}店・FC企業${new Set(S.master.rows.filter(r => r.company).map(r => r.company)).size}社</span></li>` : '<li class="muted"><span class="label">店舗情報（FC企業別に使う）</span> なし</li>')
       + ((S.invFiles || []).length ? `<li><span class="label">原価管理表</span> ${S.invFiles.map(x => esc(x.name)).join('、')} <span class="muted">${sum(S.invFiles, x => x.rows.length)}店・${fmtYM(S.invFiles[0].rows)}</span></li>` : '<li class="muted"><span class="label">原価管理表</span> なし</li>');
     $('savedAt').textContent = GAS ? `読み込み ${fmtTime(new Date(S.savedAt))}` : `保存日時 ${fmtTime(new Date(S.savedAt))}`;
@@ -1098,7 +1133,8 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
         else if (g.pl) {
           // 損益：店舗ごとにまとめる（1ファイルに全店でも、店舗ごとの別ファイルでもよい）。同じ店は実績が新しい方→更新が新しい方
           const old = ST.pl ? ST.pl.rows : [], byCode = {}; old.forEach(r => { byCode[r.code] = r; });
-          g.pl.forEach(r => { const x = { ...r, mtime: g.mtime || 0, file: g.name }, o = byCode[r.code];
+          const src = g.id || g.name; if (g.file && g.file.raw) PL_RAW.set(src, g.file.raw); // 元のファイル（エリア損益のExcelを作るとき使う）
+          g.pl.forEach(r => { const x = { ...r, mtime: g.mtime || 0, file: g.name, src, fileId: g.id || null }, o = byCode[r.code];
             if (!o || x.lastAct > o.lastAct || (x.lastAct === o.lastAct && x.mtime >= (o.mtime || 0))) byCode[r.code] = x; });
           const rows = Object.values(byCode).sort((a, b) => a.code.localeCompare(b.code)), files = [...new Set(rows.map(r => r.file).filter(Boolean))];
           ST.pl = { name: files.length > 1 ? `${files[0]} ほか${files.length - 1}ファイル` : (files[0] || g.name), rows, file: g.file, mtime: Math.max(...rows.map(r => r.mtime || 0)) };
