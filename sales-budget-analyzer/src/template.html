@@ -432,10 +432,13 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   <section class="card" id="plCard" data-tab="pl" hidden>
     <div class="row">
       <div><div class="label">損益（部門別推移表）</div><h2 id="plTitle"></h2><div class="small muted" id="plSub"></div></div>
-      <div class="row" style="gap:8px;flex-wrap:wrap"><select id="plStore" class="btn ghost" aria-label="店舗"></select><select id="plMonth" class="btn ghost" aria-label="月"></select>
-        <div class="seg" role="group" aria-label="期間"><button type="button" id="plOne" aria-pressed="true">単月</button><button type="button" id="plCum" aria-pressed="false">累計</button></div>
-        <div class="seg" role="group" aria-label="科目"><button type="button" id="plMain" aria-pressed="true">主要科目</button><button type="button" id="plAllBtn" aria-pressed="false">全科目</button></div>
-        <button type="button" class="btn ghost" id="plXlsx2" title="各店の部門別推移表のシートを、書式もそのまま1つのファイルにまとめます">Excel（各店そのまま）</button><button type="button" class="btn ghost" id="plXlsx3" title="先頭にサマリー・店舗比較・月別推移・全科目のシートを付けます">Excel（集計つき）</button></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn ghost" id="plXlsx2" title="各店の部門別推移表のシートを、書式もそのまま1つのファイルにまとめます">Excel（各店そのまま）</button><button type="button" class="btn ghost" id="plXlsx3" title="先頭にサマリー・店舗比較・月別推移・全科目のシートを付けます">Excel（集計つき）</button></div>
+    </div>
+    <div id="plBar" class="ld-bar">
+      <div class="ld-sel"><button type="button" class="btn ghost ld-step" data-pl="plStore" data-d="-1" aria-label="前の店">◀</button><select id="plStore" class="btn ghost" aria-label="店舗"></select><button type="button" class="btn ghost ld-step" data-pl="plStore" data-d="1" aria-label="次の店">▶</button></div>
+      <div class="ld-sel"><button type="button" class="btn ghost ld-step" data-pl="plMonth" data-d="-1" aria-label="前の月">◀</button><select id="plMonth" class="btn ghost" aria-label="月"></select><button type="button" class="btn ghost ld-step" data-pl="plMonth" data-d="1" aria-label="次の月">▶</button></div>
+      <div class="seg" role="group" aria-label="期間"><button type="button" id="plOne" aria-pressed="true">単月</button><button type="button" id="plCum" aria-pressed="false">累計</button></div>
+      <div class="seg" role="group" aria-label="科目"><button type="button" id="plMain" aria-pressed="true">主要科目</button><button type="button" id="plAllBtn" aria-pressed="false">全科目</button></div>
     </div>
     <div class="kpis" id="plKpis"></div>
     <div id="plBody">
@@ -2318,7 +2321,7 @@ window.__mergeOk = true;
       $('ldStoreTbl').innerHTML = head + '<tbody>' + C.codes.map(c => `<tr data-code="${esc(c)}"><td class="ld-name" style="white-space:nowrap" title="この店に切り替える">${esc(C.nameOf(c))}</td>${cells(bs[c] || {}, false)}</tr>`).join('')
         + `<tr style="font-weight:700"><td>合計</td>${cells(A2.byAcc[ldAcc] || {}, false)}</tr></tbody>`;
       $('ldStoreTbl').querySelectorAll('tr[data-code] td[data-ym]').forEach(td => { td.style.cursor = 'pointer'; td.addEventListener('click', () => { ldStore = td.parentElement.dataset.code; ldYm = td.dataset.ym; renderLedger(); ldToDetail(); }); });
-      $('ldStoreTbl').querySelectorAll('tr[data-code] td.ld-name').forEach(td => td.addEventListener('click', () => { ldStore = td.parentElement.dataset.code; renderLedger(); ldToTop(true); }));
+      $('ldStoreTbl').querySelectorAll('tr[data-code] td.ld-name').forEach(td => td.addEventListener('click', () => { ldStore = td.parentElement.dataset.code; keepView($('ldCard'), renderLedger); }));
     }
     // 取引先 × 月
     const cs = new Set(scope), byV = {};
@@ -2328,6 +2331,19 @@ window.__mergeOk = true;
     $('ldVendTbl').innerHTML = head + '<tbody>' + vs.slice(0, 40).map(x => `<tr><td style="white-space:nowrap">${esc(x.n)}</td>${cells(x.o, true)}</tr>`).join('') + '</tbody>';
     renderLedgerDetail();
   }
+  /** 切り替えても画面をそのままに：いま画面の上のほうに見えている見出し・表を覚えておき、描き直したあと同じ位置に来るようにスクロールを合わせる */
+  function keepView(card, fn) {
+    const bar = card.querySelector('.ld-bar'), lim = bar ? bar.getBoundingClientRect().bottom : 0;
+    const vis = e => e && e.offsetParent !== null, sel = 'h3[id], .kpis[id], table[id], div[id].tbl, #ldDetTop';
+    const cand = [...card.querySelectorAll(sel)].filter(vis).map(e => ({ id: e.id, top: e.getBoundingClientRect().top, bottom: e.getBoundingClientRect().bottom })).filter(x => x.id);
+    const i0 = cand.findIndex(x => x.bottom > lim + 4);
+    fn();
+    if (i0 < 0) return;
+    // いちばん上に見えていたものが消えたら（全店→1店で店舗×月の表がなくなるなど）、その次に見えていたものを合わせる
+    for (let i = i0; i < cand.length; i++) { const e = document.getElementById(cand[i].id); if (!vis(e)) continue;
+      const d = e.getBoundingClientRect().top - cand[i].top; if (Math.abs(d) > 1) window.scrollBy(0, d); return; }
+  }
+
   // 結果の先頭（固定した選択バーのすぐ下）へ。force でなければ、下にスクロールしているときだけ戻す
   function ldTopY() { const tb = document.querySelector('.topbar'); return $('ldCard').getBoundingClientRect().top + window.scrollY - (tb ? tb.offsetHeight : 0) - 4; }
   function ldToTop(force) { const y = ldTopY(); if (force || window.scrollY > y) window.scrollTo({ top: Math.max(0, y), behavior: 'auto' }); }
@@ -2377,6 +2393,7 @@ window.__mergeOk = true;
     const V = plView(list, codes, plSelYm, plCumOn);
     if (!V) { msg('この月の損益がありません。'); return; }
     $('plBody').hidden = false;
+    { const tb = document.querySelector('.topbar'); if (tb) $('plCard').style.setProperty('--ld-top', (tb.offsetHeight || 0) + 'px'); }
     const name = plSelStore === '*' ? `${shownLabel || (R && R.scopeLabel) || 'エリア'} 合計（${V.n}店）` : list.find(p => p.code === plSelStore).name;
     const per = list.find(p => p.period), aLab = V.fore ? (V.closedN ? '実績・見通し' : '見通し') : '実績';
     $('plTitle').textContent = `${name}　${plCumOn ? `${plYmTxt(V.ks[0])}〜${plYmTxt(plSelYm)}の累計` : plYmTxt(plSelYm)}`;
@@ -2410,7 +2427,7 @@ window.__mergeOk = true;
           const dS = (a['売上高'] || 0) - (b['売上高'] || 0), dO = (a['営業利益'] || 0) - (b['営業利益'] || 0), sel = p ? p.code === plSelStore : plSelStore === '*';
           return `<tr class="pick" tabindex="0" data-code="${p ? esc(p.code) : '*'}" aria-selected="${sel}"${p ? '' : ' style="font-weight:700"'}><td>${p ? esc(p.name) : '合計'}${v.fore ? ' <span class="small muted">見通し</span>' : ''}</td><td class="n">${man(a['売上高'] || 0)}</td><td class="n ${plCls('売上高', dS)}">${b['売上高'] ? pct((a['売上高'] || 0) / b['売上高']) : '－'}</td>`
             + cell('売上原価') + cell('人件費計') + `<td class="n">${pct(R2(a, 'パートナー等給与'))}</td><td class="n">${man(a['営業利益'] || 0)}</td><td class="n ${plCls('営業利益', dO)}">${(dO >= 0 ? '+' : '▲') + man(Math.abs(dO))}</td>` + (x => { const y = R2(b, '営業利益'), d = x != null && y != null ? x - y : null; return `<td class="n">${pct(x)}</td><td class="n ${plCls('営業利益', d)}">${d == null ? '－' : cpt(d)}</td>`; })(R2(a, '営業利益')) + '</tr>'; }).join('') + '</tbody>';
-      $('plCmp').querySelectorAll('tr.pick').forEach(tr => { const go = () => { plSelStore = tr.dataset.code; renderPL(); }; tr.addEventListener('click', go); tr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }); });
+      $('plCmp').querySelectorAll('tr.pick').forEach(tr => { const go = () => { plSelStore = tr.dataset.code; keepView($('plCard'), renderPL); }; tr.addEventListener('click', go); tr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }); });
     }
     // 月ごとの推移（期の各月・単月）
     const ms = V.months.filter(k => list.some(p => p.months[k] && p.months[k].budget && p.months[k].budget.sales));
@@ -3599,16 +3616,19 @@ window.__mergeOk = true;
   $('tabShift').addEventListener('click', () => setTab('shift'));
   $('tabPL').addEventListener('click', () => setTab('pl'));
   $('tabLedger').addEventListener('click', () => setTab('ledger'));
-  $('ldStore').addEventListener('change', e => { ldStore = e.target.value; renderLedger(); ldToTop(); });
-  $('ldAcc').addEventListener('change', e => { ldAcc = e.target.value; pref.set('ldAcc', ldAcc); renderLedger(); ldToTop(); });
+  $('ldStore').addEventListener('change', e => { ldStore = e.target.value; keepView($('ldCard'), renderLedger); });
+  $('ldAcc').addEventListener('change', e => { ldAcc = e.target.value; pref.set('ldAcc', ldAcc); keepView($('ldCard'), renderLedger); });
   document.querySelectorAll('#ldBar .ld-step').forEach(b => b.addEventListener('click', () => { const sel = $(b.dataset.step === 'store' ? 'ldStore' : 'ldAcc'), n = sel.options.length; if (n < 2) return;
     sel.selectedIndex = (sel.selectedIndex + Number(b.dataset.d) + n) % n; sel.dispatchEvent(new Event('change')); }));
   $('ldMonth').addEventListener('change', e => { ldYm = e.target.value; renderLedger(); });
   let ldQT = 0; $('ldQ').addEventListener('input', () => { clearTimeout(ldQT); ldQT = setTimeout(renderLedgerDetail, 200); });
-  $('plStore').addEventListener('change', e => { plSelStore = e.target.value; renderPL(); });
-  $('plMonth').addEventListener('change', e => { plSelYm = e.target.value; renderPL(); });
-  [['plOne', false], ['plCum', true]].forEach(([id, v]) => $(id).addEventListener('click', () => { plCumOn = v; pref.set('plCum', v); renderPL(); }));
-  [['plMain', false], ['plAllBtn', true]].forEach(([id, v]) => $(id).addEventListener('click', () => { plAllOn = v; pref.set('plAll', v); renderPL(); }));
+  $('plStore').addEventListener('change', e => { plSelStore = e.target.value; keepView($('plCard'), renderPL); });
+  $('plMonth').addEventListener('change', e => { plSelYm = e.target.value; keepView($('plCard'), renderPL); });
+  document.querySelectorAll('#plBar .ld-step').forEach(b => b.addEventListener('click', () => { const sel = $(b.dataset.pl), n = sel.options.length; if (n < 2) return;
+    let i = sel.selectedIndex + Number(b.dataset.d); if (sel.id === 'plMonth') { if (i < 0 || i >= n) return; } else i = (i + n) % n;
+    sel.selectedIndex = i; sel.dispatchEvent(new Event('change')); }));
+  [['plOne', false], ['plCum', true]].forEach(([id, v]) => $(id).addEventListener('click', () => { plCumOn = v; pref.set('plCum', v); keepView($('plCard'), renderPL); }));
+  [['plMain', false], ['plAllBtn', true]].forEach(([id, v]) => $(id).addEventListener('click', () => { plAllOn = v; pref.set('plAll', v); keepView($('plCard'), renderPL); }));
   $('plXlsx2').addEventListener('click', () => downloadAreaPL('raw'));
   $('plXlsx3').addEventListener('click', () => downloadAreaPL('report'));
   [['shPosA', ''], ['shPosH', 'H'], ['shPosK', 'K']].forEach(([id, p]) => $(id).addEventListener('click', () => { shPos = p; renderStore(); }));
