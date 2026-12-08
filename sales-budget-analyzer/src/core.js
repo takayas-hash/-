@@ -871,8 +871,10 @@ function extractPL(XLSX, ws, sheetName) {
     const off = {}; for (let c = j; c < stop; c++) { const h = plTxt(H[c]); if (h === '前年実績' || h === '予算' || h === '実績' || h === '見通し') if (off[h] == null) off[h] = c; }
     if (off['予算'] == null || (off['実績'] == null && off['見通し'] == null)) return;
     const val = col => { const o = {}; for (const [k, lab] of Object.entries(PL_ITEMS)) o[k] = col == null || !rowOf[lab] ? null : plNum(rowOf[lab][col]); return o; };
-    // 「見通し」がある月はまだ締まっていない（その月の「実績」は途中の数字なので使わない）
-    blocks.push({ mo: +m[1], prev: val(off['前年実績']), budget: val(off['予算']), act: off['実績'] != null && off['見通し'] == null ? val(off['実績']) : { sales: 0 }, fore: off['見通し'] != null ? val(off['見通し']) : null });
+    // 「見通し」がある月：実績が0でなく見通しと違えば締まった月（実績を使う）。実績が見通しと同じ（または0）ならまだ見通し
+    const A = off['実績'] != null ? val(off['実績']) : null, F = off['見通し'] != null ? val(off['見通し']) : null;
+    const closed = A && A.sales && (!F || Math.abs(A.sales - (F.sales || 0)) >= 1);
+    blocks.push({ mo: +m[1], prev: val(off['前年実績']), budget: val(off['予算']), act: closed ? A : { sales: 0 }, fore: off['見通し'] != null ? val(off['見通し']) : null });
   });
   if (!blocks.length) return null;
   // 年：実績のある最後の月を、出力日から決める（出力日が月の後なので、その月以前のいちばん近い年）
