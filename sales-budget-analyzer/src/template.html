@@ -371,6 +371,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   <div class="tabs" role="tablist" aria-label="分析の種類">
     <button type="button" role="tab" id="tabSales" aria-selected="true">売上分析</button>
     <button type="button" role="tab" id="tabCost" aria-selected="false">原価分析</button>
+    <button type="button" role="tab" id="tabPL" aria-selected="false">損益</button>
     <button type="button" role="tab" id="tabLabor" aria-selected="false">人（労働時間・雑給）</button>
     <button type="button" role="tab" id="tabShift" aria-selected="false">シフト</button>
     <button type="button" role="tab" id="tabGuest" aria-selected="false">NPS・満卓率</button>
@@ -416,6 +417,30 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     <h3>日別</h3><div class="tbl"><table class="perf" id="perfDayTbl"></table></div>
     <h3 style="margin-top:14px">着地見込 <span class="small muted" style="font-weight:400">着地見込＝今日までの実績＋残りの日の見込み（店長の予測。ない日は予算×ここまでの曜日区分別の予算比）</span></h3><div class="tbl"><table class="perf" id="perfLandTbl"></table></div>
     <h3 style="margin-top:14px">累計</h3><div class="tbl"><table class="perf" id="perfCumTbl"></table></div>
+  </section>
+
+  <section class="card" id="plCard" data-tab="pl" hidden>
+    <div class="row">
+      <div><div class="label">損益（部門別推移表）</div><h2 id="plTitle"></h2><div class="small muted" id="plSub"></div></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><select id="plStore" class="btn ghost" aria-label="店舗"></select><select id="plMonth" class="btn ghost" aria-label="月"></select>
+        <div class="seg" role="group" aria-label="期間"><button type="button" id="plOne" aria-pressed="true">単月</button><button type="button" id="plCum" aria-pressed="false">累計</button></div>
+        <div class="seg" role="group" aria-label="科目"><button type="button" id="plMain" aria-pressed="true">主要科目</button><button type="button" id="plAllBtn" aria-pressed="false">全科目</button></div>
+        <button type="button" class="btn ghost" id="plXlsx2">Excelでダウンロード</button></div>
+    </div>
+    <div class="kpis" id="plKpis"></div>
+    <div id="plBody">
+      <h3>損益計算書</h3>
+      <p class="small muted" style="margin:2px 0 8px">構成比＝売上高（値引後）に対する割合（時間の行は総時間に対する割合）。差の色：利益・売上は多いほど青、費用は少ないほど青。<span id="plForeNote"></span></p>
+      <div class="tbl"><table id="plTbl"></table></div>
+      <div id="plCmpBox">
+        <h3 style="margin-top:14px">店舗の比較</h3>
+        <p class="small muted" style="margin:2px 0 8px">行をクリックするとその店舗の損益を表示します。率の差は予算との差（pt）。</p>
+        <div class="tbl"><table id="plCmp"></table></div>
+      </div>
+      <h3 style="margin-top:14px">月ごとの推移</h3>
+      <p class="small muted" style="margin:2px 0 8px">期の各月。締まっていない月は見通し（斜体）。</p>
+      <div class="tbl"><table id="plTrend"></table></div>
+    </div>
   </section>
 
   <section class="card" id="coCard" data-tab="company" hidden>
@@ -1375,9 +1400,11 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     $('tabSales').setAttribute('aria-selected', tab === 'sales'); $('tabCost').setAttribute('aria-selected', tab === 'cost'); $('tabLabor').setAttribute('aria-selected', tab === 'labor'); $('tabShift').setAttribute('aria-selected', tab === 'shift'); $('tabTenure').setAttribute('aria-selected', tab === 'tenure'); $('tabGuest').setAttribute('aria-selected', tab === 'guest'); $('tabCompany').setAttribute('aria-selected', tab === 'company'); $('tabPerf').setAttribute('aria-selected', tab === 'perf');
     $('tabPerf').hidden = !perfOn();
     if (tab === 'perf' && !perfOn()) { tab = 'sales'; document.querySelectorAll('[data-tab]').forEach(el => { el.hidden = el.dataset.tab !== tab; }); $('tabSales').setAttribute('aria-selected', true); $('tabPerf').setAttribute('aria-selected', false); }
-    $('storeCard').hidden = tab === 'company' || tab === 'perf'; $('storeSelWrap').hidden = $('storeCard').hidden;
-    document.querySelector('#storeTbl').closest('section').hidden = tab === 'perf';
+    $('tabPL').setAttribute('aria-selected', tab === 'pl');
+    $('storeCard').hidden = tab === 'company' || tab === 'perf' || tab === 'pl'; $('storeSelWrap').hidden = $('storeCard').hidden;
+    document.querySelector('#storeTbl').closest('section').hidden = tab === 'perf' || tab === 'pl';
     document.querySelectorAll('[data-tab]').forEach(el => { el.hidden = el.dataset.tab !== tab; });
+    if (tab === 'pl') { $('planBanner').hidden = true; renderPL(); return; }
     // 予測月：売上の見込み（予算×直近の予算比）と、勤務予定による労働時間・標準比だけを出す
     $('planBanner').hidden = !R.plan;
     if (R.plan) {
@@ -2151,6 +2178,88 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     return { P, days };
   }
   const perfDayTxt = d => `${d.getMonth() + 1}月${d.getDate()}日（${WEEKDAYS[(d.getDay() + 6) % 7]}）`;
+  /* ---------- 損益タブ ---------- */
+  let plSelStore = '*', plSelYm = '', plCumOn = false, plAllOn = false;
+  const plN0 = v => v == null || !isFinite(v) ? '－' : Math.round(v).toLocaleString('ja-JP');
+  const plRateRow = n => /率/.test(n) && plRatioDef(n);
+  function plFmt(n, v) { if (v == null || !isFinite(v)) return '－'; if (plRateRow(n)) return (v * 100).toFixed(1) + '%'; if (/時間/.test(n)) return (Math.round(v * 10) / 10).toLocaleString('ja-JP'); if (/ペイライン/.test(n)) return (Math.round(v * 10) / 10).toLocaleString('ja-JP'); return plN0(v); }
+  function plDiffFmt(n, d) { if (d == null || !isFinite(d)) return '－'; if (plRateRow(n)) return (d >= 0 ? '+' : '▲') + Math.abs(d * 100).toFixed(1) + 'pt'; const t = /時間|ペイライン/.test(n) ? (Math.round(Math.abs(d) * 10) / 10).toLocaleString('ja-JP') : Math.round(Math.abs(d)).toLocaleString('ja-JP'); return (d >= 0 ? '+' : '▲') + t; }
+  const plCls = (n, d) => { const dir = plDir(n); if (!dir || d == null || !isFinite(d) || Math.abs(d) < 1e-9) return ''; return d * dir > 0 ? 'pos' : 'neg'; };
+  const plYmTxt = k => { const [y, m] = k.split('-').map(Number); return `${y}年${m}月`; };
+  function renderPL() {
+    const pls = S && S.pl ? S.pl.rows : [];
+    $('areaTitle').textContent = '損益';
+    const msg = t => { $('plTitle').textContent = ''; $('plSub').textContent = ''; $('plKpis').innerHTML = ''; $('plBody').hidden = true; $('plKpis').innerHTML = `<p class="small muted">${t}</p>`; };
+    if (!pls.length) { msg('損益（部門別推移表）が読み込まれていません。エリアのフォルダに各店の部門別推移表（xlsx）を入れて、読み込み直してください。'); return; }
+    if (!pls.some(p => p.items)) { msg('損益の読み取り結果が古い形式です。「最新のデータを読み込む」でもう一度読み込んでください。'); return; }
+    const inScope = new Set(R ? R.stores.map(s => s.code) : []);
+    let list = pls.filter(p => p.items && inScope.has(p.code)); if (!list.length) list = pls.filter(p => p.items);
+    list = [...list].sort((a, b) => a.code.localeCompare(b.code));
+    if (plSelStore !== '*' && !list.some(p => p.code === plSelStore)) plSelStore = '*';
+    if (list.length === 1) plSelStore = list[0].code;
+    // 月：予算のある月。最初は実績のある最後の月
+    const months = [...new Set(list.flatMap(p => Object.keys(p.months).filter(k => p.months[k].budget && p.months[k].budget.sales)))].sort();
+    const lastAct = list.reduce((m, p) => p.lastAct > m ? p.lastAct : m, '');
+    if (!months.includes(plSelYm)) plSelYm = lastAct && months.includes(lastAct) ? lastAct : months[months.length - 1] || '';
+    $('plStore').innerHTML = (list.length > 1 ? `<option value="*">エリア合計（${list.length}店）</option>` : '') + list.map(p => `<option value="${esc(p.code)}">${esc(p.name)}</option>`).join('');
+    $('plStore').value = plSelStore;
+    $('plMonth').innerHTML = months.map(k => { const fo = list.some(p => { const m = p.months[k]; return m && m.all && !m.all.a && m.all.f; }); return `<option value="${k}">${plYmTxt(k)}${fo ? '（見通し）' : ''}</option>`; }).join('');
+    $('plMonth').value = plSelYm;
+    $('plOne').setAttribute('aria-pressed', !plCumOn); $('plCum').setAttribute('aria-pressed', plCumOn);
+    $('plMain').setAttribute('aria-pressed', !plAllOn); $('plAllBtn').setAttribute('aria-pressed', plAllOn);
+    const codes = plSelStore === '*' ? list.map(p => p.code) : [plSelStore];
+    const V = plView(list, codes, plSelYm, plCumOn);
+    if (!V) { msg('この月の損益がありません。'); return; }
+    $('plBody').hidden = false;
+    const name = plSelStore === '*' ? `${shownLabel || (R && R.scopeLabel) || 'エリア'} 合計（${V.n}店）` : list.find(p => p.code === plSelStore).name;
+    const per = list.find(p => p.period), aLab = V.fore ? (V.closedN ? '実績・見通し' : '見通し') : '実績';
+    $('plTitle').textContent = `${name}　${plCumOn ? `${plYmTxt(V.ks[0])}〜${plYmTxt(plSelYm)}の累計` : plYmTxt(plSelYm)}`;
+    $('plSub').textContent = `${per ? `第${per.period}期・` : ''}損益の実績は${lastAct ? plYmTxt(lastAct) : 'なし'}まで。${V.missing.length ? `${V.missing.join('・')}はこの${plCumOn ? '期間' : '月'}の実績・見通しがないため合計に入れていません（${V.n}店の合計）。` : ''}${V.fore ? (V.closedN ? `${aLab}：締まっていない月・店は見通しで合算しています。` : '締まっていない月のため、実績の代わりに見通しを表示しています。') : ''}`;
+    $('plForeNote').textContent = V.fore ? '「実績」の列は、締まっていない分を見通しで表示しています。' : '';
+    const { B, A, P } = V, rt = (T, n) => { const b = V.baseOf[n]; return b && T[b] ? (T[n] || 0) / T[b] : null; };
+    const sales = n => n === '値引後売上高' ? '売上高' : n;
+    // KPI
+    const k1 = (lab, n, rate) => { const a = rate ? rt(A, n) : A[n], b = rate ? rt(B, n) : B[n], p = rate ? rt(P, n) : P[n]; if (a == null) return '';
+      const d = a - (b || 0), f = v => rate ? pct(v) : man(v), df = v => rate ? cpt(v) : (v >= 0 ? '+' : '▲') + man(Math.abs(v));
+      return kpi(lab, f(a), `予算 ${f(b)}（${df(d)}）${p != null ? `・前年 ${f(p)}` : ''}`, plCls(rate ? n : sales(n), d)); };
+    $('plKpis').innerHTML = k1(`売上高（${aLab}）`, '売上高') + k1('原価率', '売上原価', true) + k1('人件費率', '人件費計', true) + k1('営業利益', '営業利益') + k1('営業利益率', '営業利益', true);
+    // 損益計算書
+    const shown = V.items.filter(it => plAllOn ? [B, A, P].some(T => T[it.n]) : PL_MAIN.includes(it.n));
+    $('plTbl').innerHTML = `<thead><tr><th>科目</th><th class="n">予算</th><th class="n">構成比</th><th class="n">${aLab}</th><th class="n">構成比</th><th class="n">予算差</th><th class="n">予算比</th><th class="n">前年実績</th><th class="n">前年差</th><th class="n">前年比</th></tr></thead><tbody>`
+      + shown.map(it => { const n = it.n, a = A[n], b = B[n], p = P[n], rr = plRateRow(n), bold = /^(値引後売上高|売上高|売上総利益|営業利益|経常利益|経費合計)$/.test(n);
+        const cb = rt(B, n), ca = rt(A, n), dB = a != null && b != null ? a - b : null, dP = a != null && p != null ? a - p : null;
+        const ratio = (x, y) => !rr && x != null && y ? pct(x / y) : '－';
+        return `<tr${bold ? ' style="font-weight:700"' : ''}><td style="padding-left:${8 + (plAllOn ? it.lv : 0) * 12}px">${esc(n)}</td><td class="n">${plFmt(n, b)}</td><td class="n muted">${cb != null ? pct(cb) : ''}</td><td class="n">${plFmt(n, a)}</td><td class="n muted">${ca != null ? pct(ca) : ''}</td>`
+          + `<td class="n ${plCls(n, dB)}">${plDiffFmt(n, dB)}</td><td class="n ${plCls(n, dB)}">${ratio(a, b)}</td><td class="n">${plFmt(n, p)}</td><td class="n ${plCls(n, dP)}">${plDiffFmt(n, dP)}</td><td class="n ${plCls(n, dP)}">${ratio(a, p)}</td></tr>`; }).join('') + '</tbody>';
+    // 店舗の比較
+    $('plCmpBox').hidden = list.length < 2;
+    if (list.length > 1) {
+      const rowsC = list.map(p => ({ p, v: plView(list, [p.code], plSelYm, plCumOn) })).filter(x => x.v && !x.v.missing.length).concat([{ p: null, v: plView(list, list.map(p => p.code), plSelYm, plCumOn) }]);
+      $('plCmp').innerHTML = `<thead><tr><th>店舗</th><th class="n">売上高</th><th class="n">予算比</th><th class="n">原価率</th><th class="n">予算差</th><th class="n">人件費率</th><th class="n">予算差</th><th class="n">パート給与率</th><th class="n">営業利益</th><th class="n">予算差</th><th class="n">営業利益率</th><th class="n">予算差</th></tr></thead><tbody>`
+        + rowsC.map(({ p, v }) => { const R2 = (T, n) => T['売上高'] ? (T[n] || 0) / T['売上高'] : null, a = v.A, b = v.B;
+          const cell = n => { const x = R2(a, n), y = R2(b, n), d = x != null && y != null ? x - y : null; return `<td class="n">${pct(x)}</td><td class="n ${plCls(n, d)}">${d == null ? '－' : cpt(d)}</td>`; };
+          const dS = (a['売上高'] || 0) - (b['売上高'] || 0), dO = (a['営業利益'] || 0) - (b['営業利益'] || 0), sel = p ? p.code === plSelStore : plSelStore === '*';
+          return `<tr class="pick" tabindex="0" data-code="${p ? esc(p.code) : '*'}" aria-selected="${sel}"${p ? '' : ' style="font-weight:700"'}><td>${p ? esc(p.name) : '合計'}${v.fore ? ' <span class="small muted">見通し</span>' : ''}</td><td class="n">${man(a['売上高'] || 0)}</td><td class="n ${plCls('売上高', dS)}">${b['売上高'] ? pct((a['売上高'] || 0) / b['売上高']) : '－'}</td>`
+            + cell('売上原価') + cell('人件費計') + `<td class="n">${pct(R2(a, 'パートナー等給与'))}</td><td class="n">${man(a['営業利益'] || 0)}</td><td class="n ${plCls('営業利益', dO)}">${(dO >= 0 ? '+' : '▲') + man(Math.abs(dO))}</td>` + (x => { const y = R2(b, '営業利益'), d = x != null && y != null ? x - y : null; return `<td class="n">${pct(x)}</td><td class="n ${plCls('営業利益', d)}">${d == null ? '－' : cpt(d)}</td>`; })(R2(a, '営業利益')) + '</tr>'; }).join('') + '</tbody>';
+      $('plCmp').querySelectorAll('tr.pick').forEach(tr => { const go = () => { plSelStore = tr.dataset.code; renderPL(); }; tr.addEventListener('click', go); tr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }); });
+    }
+    // 月ごとの推移（期の各月・単月）
+    const ms = V.months.filter(k => list.some(p => p.months[k] && p.months[k].budget && p.months[k].budget.sales));
+    const per1 = ms.map(k => ({ k, v: plView(list, codes, k, false) }));
+    const line = (lab, f) => `<tr><th style="text-align:left;white-space:nowrap">${lab}</th>${per1.map(({ k, v }) => { if (!v) return '<td></td>'; const r = f(v); return `<td class="n ${r.c || ''}" style="${v.fore ? 'font-style:italic;' : ''}${k === plSelYm ? 'background:var(--hl, rgba(0,0,0,.04))' : ''}">${r.t}</td>`; }).join('')}</tr>`;
+    const rr = (T, n) => T['売上高'] ? (T[n] || 0) / T['売上高'] : null;
+    $('plTrend').innerHTML = `<thead><tr><th></th>${per1.map(({ k, v }) => `<th class="n">${Number(k.split('-')[1])}月${v && v.fore ? '<br><span class="small muted">見通し</span>' : ''}</th>`).join('')}</tr></thead><tbody>`
+      + line('売上高（予算）', v => ({ t: man(v.B['売上高'] || 0) }))
+      + line('売上高（実績）', v => { const d = (v.A['売上高'] || 0) - (v.B['売上高'] || 0); return { t: man(v.A['売上高'] || 0), c: plCls('売上高', d) }; })
+      + line('予算比', v => { const d = (v.A['売上高'] || 0) - (v.B['売上高'] || 0); return { t: v.B['売上高'] ? pct((v.A['売上高'] || 0) / v.B['売上高']) : '－', c: plCls('売上高', d) }; })
+      + line('原価率', v => { const d = rr(v.A, '売上原価') - rr(v.B, '売上原価'); return { t: `${pct(rr(v.A, '売上原価'))}<br><span class="small muted">予算${pct(rr(v.B, '売上原価'))}</span>`, c: plCls('売上原価', d) }; })
+      + line('人件費率', v => { const d = rr(v.A, '人件費計') - rr(v.B, '人件費計'); return { t: `${pct(rr(v.A, '人件費計'))}<br><span class="small muted">予算${pct(rr(v.B, '人件費計'))}</span>`, c: plCls('人件費計', d) }; })
+      + line('営業利益（予算）', v => ({ t: man(v.B['営業利益'] || 0) }))
+      + line('営業利益（実績）', v => { const d = (v.A['営業利益'] || 0) - (v.B['営業利益'] || 0); return { t: man(v.A['営業利益'] || 0), c: plCls('営業利益', d) }; })
+      + line('営業利益率', v => { const d = rr(v.A, '営業利益') - rr(v.B, '営業利益'); return { t: pct(rr(v.A, '営業利益')), c: plCls('営業利益', d) }; })
+      + '</tbody>';
+    setCmt('areaComment', '');
+  }
   function renderPerf() {
     $('areaTitle').textContent = '業績速報'; $('kpis').innerHTML = '';
     if (R.plan) { perfBtn(); setCmt('areaComment', ''); $('perfTitle').textContent = '予測月は業績速報を出せません'; ['perfDayTbl', 'perfLandTbl', 'perfCumTbl'].forEach(id => { $(id).innerHTML = ''; }); return; }
@@ -3319,6 +3428,12 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   $('tabCost').addEventListener('click', () => setTab('cost'));
   $('tabLabor').addEventListener('click', () => setTab('labor'));
   $('tabShift').addEventListener('click', () => setTab('shift'));
+  $('tabPL').addEventListener('click', () => setTab('pl'));
+  $('plStore').addEventListener('change', e => { plSelStore = e.target.value; renderPL(); });
+  $('plMonth').addEventListener('change', e => { plSelYm = e.target.value; renderPL(); });
+  [['plOne', false], ['plCum', true]].forEach(([id, v]) => $(id).addEventListener('click', () => { plCumOn = v; pref.set('plCum', v); renderPL(); }));
+  [['plMain', false], ['plAllBtn', true]].forEach(([id, v]) => $(id).addEventListener('click', () => { plAllOn = v; pref.set('plAll', v); renderPL(); }));
+  $('plXlsx2').addEventListener('click', () => downloadAreaPL());
   [['shPosA', ''], ['shPosH', 'H'], ['shPosK', 'K']].forEach(([id, p]) => $(id).addEventListener('click', () => { shPos = p; renderStore(); }));
   [['shViewN', 'n'], ['shViewD', 'd']].forEach(([id, v]) => $(id).addEventListener('click', () => { shView = v; renderStore(); }));
   $('tabTenure').addEventListener('click', () => setTab('tenure'));
@@ -3350,7 +3465,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   });
 
   // 前回の表示設定
-  scope = pref.get('scope', 'direct'); areaSel = pref.get('area', ''); detail = pref.get('detail', false); tab = pref.get('tab', 'sales'); yb = pref.get('yoyBase', 'cust');
+  scope = pref.get('scope', 'direct'); areaSel = pref.get('area', ''); detail = pref.get('detail', false); tab = pref.get('tab', 'sales'); plCumOn = pref.get('plCum', false); plAllOn = pref.get('plAll', false); yb = pref.get('yoyBase', 'cust');
   if (detail !== 'sum' && detail !== true) detail = false; modeBtns(); $('copySum').hidden = tab !== 'sales';
   $('ybCust').setAttribute('aria-pressed', yb === 'cust'); $('ybSales').setAttribute('aria-pressed', yb === 'sales');
   try { run(sampleRows(2026), sampleRows(2025)); } catch (e) { console.error(e); setStatus('サンプルの表示に失敗しました：' + e.message, true); }
