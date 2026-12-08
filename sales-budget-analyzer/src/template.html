@@ -653,8 +653,10 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>window.__coreErr = ''; window.addEventListener('error', function (e) { if (!window.__coreErr && e && e.message) window.__coreErr = e.message + '（' + (e.lineno || '?') + '行' + (e.colno || '?') + '列）'; });</script>
 <script>
 /*CORE*/
+window.__coreOk = true;
 </script>
 <script>
 (() => {
@@ -3620,6 +3622,8 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   if (detail !== 'sum' && detail !== true) detail = false; modeBtns(); $('copySum').hidden = tab !== 'sales';
   $('ybCust').setAttribute('aria-pressed', yb === 'cust'); $('ybSales').setAttribute('aria-pressed', yb === 'sales');
   try { run(sampleRows(2026), sampleRows(2025)); } catch (e) { console.error(e); setStatus('サンプルの表示に失敗しました：' + e.message, true); }
+  // 読み取りの部分（core）が読み込めなかったとき、原因（エラーと場所）を画面に出す
+  if (!window.__coreOk) setTimeout(() => setStatus(`アプリの読み取り部分を読み込めませんでした：${window.__coreErr || '原因不明'}。この画面を管理者に送ってください。`, true), 1500);
   if (GAS) startDrive();
   else store.getK('history').then(h => { HIST = h || null; return store.get(); }).then(async v0 => {
     let v = toStore(v0);
@@ -3757,7 +3761,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
         for (const [a, ids] of Object.entries(byArea)) { try { movedAll += (await call('archiveFiles', a, ids)) || 0; } catch (e) { console.warn('古いファイルを移せませんでした（編集権限がない場合）', e); } }
         if (movedAll && !stale()) setStatus($('status').textContent + `　使わなくなった古いファイル${movedAll}件を「過去/置き換え済み」へ移しました。`);
       }
-    } catch (e) { console.error(e); if (!stale()) setStatus(`「${label}」を読み込めませんでした：${e.message || e}。` + (shownLabel ? `画面は「${shownLabel}」の表示のままです。` : ''), true); }
+    } catch (e) { console.error(e); if (!stale()) setStatus(`「${label}」を読み込めませんでした：${e.message || e}。` + (window.__coreOk ? '' : `（読み取り部分のエラー：${window.__coreErr || '原因不明'}。この画面を管理者に送ってください）`) + (shownLabel ? `画面は「${shownLabel}」の表示のままです。` : ''), true); }
     if (!stale()) $('driveLoad').disabled = false;
   }
   $('driveLoad').addEventListener('click', loadDrive);
