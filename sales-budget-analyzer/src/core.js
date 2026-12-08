@@ -1156,6 +1156,95 @@ function copySheetToExcelJS(XLSX, wb, name, ws, C) {
   }
   return out;
 }
+/**
+ * xlsx のシートを、書式ごと（中身のXMLをそのまま）1つのファイルにまとめる。部門別推移表を「そのまま」まとめる用。
+ * parts = [{ buf（ArrayBuffer/Uint8Array）, sheet（元のシート名。省略で先頭）, name（まとめた後のシート名）}]
+ * 書式（styles.xml）は2つめ以降のファイルが1つめと同じならそのまま、違えば足して番号を付け直す。文字列（sharedStrings）は1つにまとめる
+ */
+function mergeXlsxSheets(CFB, parts) {
+  const dec = new TextDecoder('utf-8'), enc = new TextEncoder();
+  const rd = (z, p) => { const f = CFB.find(z, p) || CFB.find(z, '/' + p); return f && f.content ? dec.decode(f.content instanceof Uint8Array ? f.content : new Uint8Array(f.content)) : null; };
+  const attr = (s, a) => { const m = s.match(new RegExp('\\s' + a + '="([^"]*)"')); return m ? m[1] : null; };
+  const xesc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const list = (xml, tag, item) => { const m = xml.match(new RegExp('<' + tag + '\\b[^>]*?(?:/>|>([\\s\\S]*?)</' + tag + '>)')); if (!m) return null;
+    const body = m[1] || '', items = body.match(new RegExp('<' + item + '\\b[^>]*?(?:/>|>[\\s\\S]*?</' + item + '>)', 'g')) || []; return { full: m[0], items }; };
+  const pkgs = parts.map(p => {
+    const z = CFB.read(p.buf instanceof Uint8Array ? p.buf : new Uint8Array(p.buf), { type: 'array' });
+    const wbx = rd(z, 'xl/workbook.xml'), rels = rd(z, 'xl/_rels/workbook.xml.rels') || '';
+    const sheets = (wbx.match(/<sheet\b[^>]*\/>/g) || []).map((s, i) => ({ i, name: attr(s, 'name').replace(/&amp;/g, '&'), rid: attr(s, 'r:id') }));
+    const sh = p.sheet != null ? sheets.find(s => s.name === p.sheet) || sheets[0] : sheets[0];
+    const rel = (rels.match(/<Relationship\b[^>]*\/>/g) || []).find(r => attr(r, 'Id') === sh.rid);
+    let target = attr(rel, 'Target').replace(/^\//, ''); if (!/^xl\//.test(target)) target = 'xl/' + target;
+    const sstRel = (rels.match(/<Relationship\b[^>]*\/>/g) || []).find(r => /sharedStrings$/.test(attr(r, 'Type') || ''));
+    const stRel = (rels.match(/<Relationship\b[^>]*\/>/g) || []).find(r => /\/styles$/.test(attr(r, 'Type') || ''));
+    const fix = t => { t = t.replace(/^\//, ''); return /^xl\//.test(t) ? t : 'xl/' + t; };
+    // シートの印刷範囲・印刷タイトル（そのシートの分だけ）
+    const names = (wbx.match(/<definedName\b[^>]*>[\s\S]*?<\/definedName>/g) || []).filter(d => attr(d, 'localSheetId') === String(sh.i));
+    return { z, p, sheetXml: rd(z, target), sst: sstRel ? rd(z, fix(attr(sstRel, 'Target'))) : null, styles: stRel ? rd(z, fix(attr(stRel, 'Target'))) : null, names, oldName: sh.name };
+  });
+  const base = pkgs[0], baseStyles = base.styles;
+  // ---- 書式：違うファイルの分は足す ----
+  let styles = baseStyles;
+  const styleMap = pkgs.map((k, pi) => {
+    if (!pi || !k.styles || k.styles === baseStyles) return null;
+    const get = (xml, tag, item) => list(xml, tag, item) || { full: null, items: [] };
+    const S0 = { fonts: get(styles, 'fonts', 'font'), fills: get(styles, 'fills', 'fill'), borders: get(styles, 'borders', 'border'), xfs: get(styles, 'cellXfs', 'xf'), dxfs: get(styles, 'dxfs', 'dxf'), nf: get(styles, 'numFmts', 'numFmt') };
+    const S1 = { fonts: get(k.styles, 'fonts', 'font'), fills: get(k.styles, 'fills', 'fill'), borders: get(k.styles, 'borders', 'border'), xfs: get(k.styles, 'cellXfs', 'xf'), dxfs: get(k.styles, 'dxfs', 'dxf'), nf: get(k.styles, 'numFmts', 'numFmt') };
+    const off = { font: S0.fonts.items.length, fill: S0.fills.items.length, border: S0.borders.items.length, xf: S0.xfs.items.length, dxf: S0.dxfs.items.length };
+    // 表示形式：同じ書式は同じ番号、ない書式は新しい番号
+    const nfCode = {}; S0.nf.items.forEach(n => { nfCode[attr(n, 'formatCode')] = Number(attr(n, 'numFmtId')); });
+    let nextNf = Math.max(163, ...S0.nf.items.map(n => Number(attr(n, 'numFmtId')))) + 1; const nfMap = {}, nfAdd = [];
+    S1.nf.items.forEach(n => { const code = attr(n, 'formatCode'), id = Number(attr(n, 'numFmtId')); if (nfCode[code] != null) nfMap[id] = nfCode[code]; else { nfMap[id] = nfCode[code] = nextNf++; nfAdd.push(`<numFmt numFmtId="${nfMap[id]}" formatCode="${code}"/>`); } });
+    const xfAdd = S1.xfs.items.map(x => x.replace(/\s(fontId|fillId|borderId|numFmtId|xfId)="(\d+)"/g, (m, a, v) => { v = Number(v);
+      if (a === 'fontId') v += off.font; else if (a === 'fillId') v += off.fill; else if (a === 'borderId') v += off.border; else if (a === 'numFmtId') v = nfMap[v] != null ? nfMap[v] : v; else if (a === 'xfId') v = 0; return ` ${a}="${v}"`; }));
+    const put = (xml, tag, item, L, add) => { if (!add.length) return xml; const all = L.items.concat(add), inner = `<${tag} count="${all.length}">${all.join('')}</${tag}>`;
+      if (L.full) return xml.replace(L.full, inner);
+      const after = { numFmts: /<styleSheet\b[^>]*>/, dxfs: /<\/cellStyles>|<\/cellXfs>/ }[tag]; return xml.replace(after, m => m + inner); };
+    styles = put(styles, 'numFmts', 'numFmt', S0.nf, nfAdd);
+    styles = put(styles, 'fonts', 'font', S0.fonts, S1.fonts.items);
+    styles = put(styles, 'fills', 'fill', S0.fills, S1.fills.items);
+    styles = put(styles, 'borders', 'border', S0.borders, S1.borders.items);
+    styles = put(styles, 'cellXfs', 'xf', S0.xfs, xfAdd);
+    styles = put(styles, 'dxfs', 'dxf', S0.dxfs, S1.dxfs.items);
+    return off;
+  });
+  // ---- 文字列：1つにまとめる ----
+  const sstItems = [], sstIdx = new Map();
+  const sstMap = pkgs.map(k => { const L = k.sst ? (list(k.sst, 'sst', 'si') || { items: [] }).items : []; return L.map(si => { if (!sstIdx.has(si)) { sstIdx.set(si, sstItems.length); sstItems.push(si); } return sstIdx.get(si); }); });
+  let sstCount = 0;
+  // ---- シート ----
+  const sheetsOut = pkgs.map((k, pi) => {
+    const off = styleMap[pi], sm = sstMap[pi];
+    let x = k.sheetXml;
+    x = x.replace(/<c\b([^>]*?)(\/>|>([\s\S]*?)<\/c>)/g, (m, a, end, body) => {
+      if (off) a = a.replace(/\ss="(\d+)"/, (q, v) => ` s="${Number(v) + off.xf}"`);
+      if (body != null && /\st="s"/.test(a)) { sstCount++; body = body.replace(/<v>(\d+)<\/v>/, (q, v) => `<v>${sm[Number(v)]}</v>`); }
+      return body == null ? `<c${a}/>` : `<c${a}>${body}</c>`; });
+    if (off) { x = x.replace(/<row\b[^>]*>/g, r => r.replace(/\ss="(\d+)"/, (q, v) => ` s="${Number(v) + off.xf}"`)).replace(/<col\b[^>]*\/>/g, r => r.replace(/\sstyle="(\d+)"/, (q, v) => ` style="${Number(v) + off.xf}"`)).replace(/\sdxfId="(\d+)"/g, (q, v) => ` dxfId="${Number(v) + off.dxf}"`); }
+    // 図形・コメント・プリンター設定など別ファイルへの参照は外す（表の中身と書式だけ）
+    x = x.replace(/<(drawing|legacyDrawing|legacyDrawingHF|picture|oleObjects|controls|tableParts)\b[\s\S]*?(\/>|<\/\1>)/g, '').replace(/(<pageSetup\b[^>]*?)\sr:id="[^"]*"/, '$1');
+    x = x.replace(/\stabSelected="1"/g, ''); if (!pi) x = x.replace(/<sheetView\b/, '<sheetView tabSelected="1"');
+    return x;
+  });
+  // ---- 組み立て ----
+  const out = CFB.utils.cfb_new(), add = (p, s) => CFB.utils.cfb_add(out, p, typeof s === 'string' ? enc.encode(s) : s);
+  const H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  const used = new Set(), sheetNames = parts.map((p, i) => { let n = String(p.name || pkgs[i].oldName).replace(/[\\/?*[\]:]/g, '').slice(0, 31) || 'Sheet'; let b = n, j = 2; while (used.has(n.toLowerCase())) n = (b.slice(0, 28) + '(' + j++ + ')'); used.add(n.toLowerCase()); return n; });
+  sheetsOut.forEach((x, i) => add(`xl/worksheets/sheet${i + 1}.xml`, x));
+  const sst = `${H}<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${sstCount}" uniqueCount="${sstItems.length}">${sstItems.join('')}</sst>`;
+  add('xl/sharedStrings.xml', sst);
+  if (styles) add('xl/styles.xml', styles);
+  const theme = (base.z.FullPaths || []).find(p => /xl\/theme\/theme\d*\.xml$/.test(p)); const themeXml = theme ? rd(base.z, theme.replace(/^Root Entry\//, '').replace(/^\//, '')) : null;
+  if (themeXml) add('xl/theme/theme1.xml', themeXml);
+  const names = pkgs.flatMap((k, i) => k.names.map(d => d.replace(/\slocalSheetId="\d+"/, ` localSheetId="${i}"`).replace(new RegExp(`'?${k.oldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'?!`, 'g'), `'${sheetNames[i].replace(/'/g, "''")}'!`)));
+  add('xl/workbook.xml', `${H}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView activeTab="0"/></bookViews><sheets>${sheetNames.map((n, i) => `<sheet name="${xesc(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets>${names.length ? `<definedNames>${names.join('')}</definedNames>` : ''}<calcPr fullCalcOnLoad="1"/></workbook>`);
+  const n = sheetNames.length, R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  add('xl/_rels/workbook.xml.rels', `${H}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheetNames.map((s, i) => `<Relationship Id="rId${i + 1}" Type="${R}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${n + 1}" Type="${R}/sharedStrings" Target="sharedStrings.xml"/>${styles ? `<Relationship Id="rId${n + 2}" Type="${R}/styles" Target="styles.xml"/>` : ''}${themeXml ? `<Relationship Id="rId${n + 3}" Type="${R}/theme" Target="theme/theme1.xml"/>` : ''}</Relationships>`);
+  add('_rels/.rels', `${H}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+  const CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml';
+  add('[Content_Types].xml', `${H}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${CT}.sheet.main+xml"/>${sheetNames.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${CT}.worksheet+xml"/>`).join('')}<Override PartName="/xl/sharedStrings.xml" ContentType="${CT}.sharedStrings+xml"/>${styles ? `<Override PartName="/xl/styles.xml" ContentType="${CT}.styles+xml"/>` : ''}${themeXml ? '<Override PartName="/xl/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>' : ''}</Types>`);
+  return CFB.write(out, { fileType: 'zip', type: 'array', compression: true });
+}
 function plSheetName(name, used) { let b = String(name || 'シート').replace(/[\\\/\?\*\[\]:]/g, '').slice(0, 28) || 'シート', n = b, i = 2; while (used.has(n)) n = `${b}(${i++})`; used.add(n); return n; }
 /** 費用の差（＋＝予算より多い）。売上用の色分け（＋青・▲赤）にならないよう全角の＋／－ */
 const cman = v => (v >= 0 ? '＋' : '－') + man(Math.abs(v)), cpt = v => (v >= 0 ? '＋' : '－') + Math.abs(v * 100).toFixed(2) + 'pt';
@@ -3372,4 +3461,4 @@ function wdLines(lines, w) {
   });
   return out;
 }
-if (typeof module !== 'undefined') module.exports = { buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { mergeXlsxSheets, buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };

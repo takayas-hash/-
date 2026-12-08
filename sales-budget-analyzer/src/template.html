@@ -429,7 +429,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       <div class="row" style="gap:8px;flex-wrap:wrap"><select id="plStore" class="btn ghost" aria-label="店舗"></select><select id="plMonth" class="btn ghost" aria-label="月"></select>
         <div class="seg" role="group" aria-label="期間"><button type="button" id="plOne" aria-pressed="true">単月</button><button type="button" id="plCum" aria-pressed="false">累計</button></div>
         <div class="seg" role="group" aria-label="科目"><button type="button" id="plMain" aria-pressed="true">主要科目</button><button type="button" id="plAllBtn" aria-pressed="false">全科目</button></div>
-        <button type="button" class="btn ghost" id="plXlsx2">Excelでダウンロード</button></div>
+        <button type="button" class="btn ghost" id="plXlsx2" title="各店の部門別推移表のシートを、書式もそのまま1つのファイルにまとめます">Excel（各店そのまま）</button><button type="button" class="btn ghost" id="plXlsx3" title="先頭にサマリー・店舗比較・月別推移・全科目のシートを付けます">Excel（集計つき）</button></div>
     </div>
     <div class="kpis" id="plKpis"></div>
     <div id="plBody">
@@ -922,48 +922,53 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   let S = null; // 表示中の月のデータ {cur, prev, pays, hourly, savedAt}
   const PL_RAW = new Map(); // 損益の元ファイル（ファイルID→中身）。保存はしない
   /** エリア損益：読み込んだ各店の部門別推移表を1つのExcelにまとめてダウンロード（先頭に「エリア合計」、続けて各店のシート） */
-  async function downloadAreaPL() {
+  async function downloadAreaPL(mode) {
     const rows = S && S.pl ? [...S.pl.rows].sort((a, b) => a.code.localeCompare(b.code)) : [];
     if (!rows.length) { setStatus('損益のファイルが読み込まれていません。', true); return; }
-    const btn = $('plXlsx'); if (btn) btn.disabled = true;
+    const btns = ['plXlsx', 'plXlsxR', 'plXlsx2', 'plXlsx3'].map(id => $(id)).filter(Boolean); btns.forEach(b => { b.disabled = true; });
     try {
       setStatus('エリア損益のExcelを作っています…');
-      const books = {}, missing = [];
+      const books = {}, bufs = {}, missing = [];
       for (const r of rows) {
         const key = r.src || r.fileId || r.file; if (books[key] !== undefined) continue;
         let buf = PL_RAW.get(key);
         if (!buf && GAS && r.fileId) { const x = await call('getFile', r.fileId), bin = atob(x.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); buf = u.buffer; PL_RAW.set(key, buf); }
-        books[key] = buf ? fixRefs(XLSX, XLSX.read(buf, { type: 'array', cellNF: true })) : null;
+        bufs[key] = buf; books[key] = buf ? fixRefs(XLSX, XLSX.read(buf, { type: 'array', cellNF: true })) : null;
         if (!buf) missing.push(r.file);
       }
       const items = [];
       rows.forEach(r => { const wb = books[r.src || r.fileId || r.file]; if (!wb) return;
         const n = wb.SheetNames.find(n => isPLSheet(XLSX, wb.Sheets[n]) && (extractPL(XLSX, wb.Sheets[n], n) || {}).code === r.code);
-        if (n) items.push({ name: r.name, code: r.code, ws: wb.Sheets[n] }); });
+        if (n) items.push({ name: r.name, code: r.code, ws: wb.Sheets[n], sheet: n, buf: bufs[r.src || r.fileId || r.file] }); });
       if (!items.length) throw new Error(missing.length ? `元のファイル（${missing.join('・')}）が手元にありません。損益のファイルをもう一度読み込んでください` : '損益のシートが見つかりません');
       const label = shownLabel || (R && R.scopeLabel) || '';
-      const area = buildAreaPL(XLSX, items, label);
       const last = rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, ''), per = rows.find(r => r.period) ;
-      const fname = `エリア損益${per ? '_第' + per.period + '期' : ''}${last ? '_' + last.replace('-', '年').replace(/年0?/, '年') + '月まで' : ''}${label ? '_' + label.replace(/[\\/:*?"<>|]/g, '') : ''}.xlsx`;
+      const fname = `${mode === 'report' ? 'エリア損益' : '部門別推移表_各店'}${per ? '_第' + per.period + '期' : ''}${last ? '_' + last.replace('-', '年').replace(/年0?/, '年') + '月まで' : ''}${label ? '_' + label.replace(/[\\/:*?"<>|]/g, '') : ''}.xlsx`;
       // 読みやすい版（サマリー・店舗比較・月別推移・全科目＋元の形式）。ExcelJS を読めなければ元の形式だけ
-      let data = null;
-      try {
+      let data = null, what = '';
+      if (mode !== 'report') {
+        // 各店の推移表のシートを、中身のXMLごとそのまま（書式・列幅・色も元のまま）1つのファイルに
+        data = mergeXlsxSheets(XLSX.CFB, items.map(x => ({ buf: x.buf, sheet: x.sheet, name: x.name })));
+        what = `各店の推移表${items.length}店をそのまままとめました`;
+      }
+      const area = data ? null : buildAreaPL(XLSX, items, label);
+      if (!data) try {
         await loadJs('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');
         const book = buildPLBook(window.ExcelJS, XLSX, { pls: rows.filter(r => r.items && items.some(x => x.code === r.code)), ym: last, label, area, raws: items });
-        if (book) data = await book.xlsx.writeBuffer();
+        if (book) { data = await book.xlsx.writeBuffer(); what = `サマリー・店舗比較・月別推移・全科目、元の形式のエリア合計＋${items.length}店`; }
       } catch (e) { console.warn('読みやすい版を作れませんでした', e); }
       if (!data) { const out = XLSX.utils.book_new(), used = new Set();
         if (area) XLSX.utils.book_append_sheet(out, area, plSheetName('エリア合計', used));
         items.forEach(x => XLSX.utils.book_append_sheet(out, x.ws, plSheetName(x.name, used)));
-        data = XLSX.write(out, { type: 'array', bookType: 'xlsx', compression: true }); }
+        data = XLSX.write(out, { type: 'array', bookType: 'xlsx', compression: true }); what = `エリア合計＋${items.length}店`; }
       const blob = new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click();
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
-      setStatus(`「${fname}」をダウンロードしました（サマリー・店舗比較・月別推移・全科目、元の形式のエリア合計＋${items.length}店${missing.length ? `。${missing.join('・')}は元のファイルがないため入っていません` : ''}）。`);
+      setStatus(`「${fname}」をダウンロードしました（${what}${missing.length ? `。${missing.join('・')}は元のファイルがないため入っていません` : ''}）。`);
     } catch (e) { console.error(e); setStatus('エリア損益のExcelを作れませんでした：' + (e.message || e), true); }
-    if (btn) btn.disabled = false;
+    btns.forEach(b => { b.disabled = false; });
   }
-  document.addEventListener('click', e => { if (e.target && e.target.id === 'plXlsx') downloadAreaPL(); });
+  document.addEventListener('click', e => { if (e.target && e.target.id === 'plXlsx') downloadAreaPL('raw'); if (e.target && e.target.id === 'plXlsxR') downloadAreaPL('report'); });
   // 読み取り処理を変えたら数字を上げる。保存してある元ファイルから自動で読み直す
   const DATA_VERSION = 7;
   async function reparse(v) {
@@ -1012,7 +1017,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       + (S.nps ? `<li><span class="label">NPS</span> ${esc(S.nps.name)} <span class="muted">${esc(S.nps.data.period)}・${Object.keys(S.nps.data.stores).length}店</span></li>` : '<li class="muted"><span class="label">NPS（訪問資料に使う）</span> なし</li>')
       + (S.mantaku ? `<li><span class="label">満卓率</span> ${esc(S.mantaku.name)} <span class="muted">${S.mantaku.data.latest ? ymTxt(S.mantaku.data.latest) + 'まで' : ''}・${Object.keys(S.mantaku.data.months).length}か月分</span></li>` : '<li class="muted"><span class="label">満卓率</span> なし</li>')
       + (Object.keys(LEDGER).length ? `<li><span class="label">元帳</span> ${(ks => ks.length > 2 ? `${Number(ks[0].slice(5, 7))}月〜${Number(ks[ks.length - 1].slice(5, 7))}月の${ks.length}か月分` : ks.map(k => esc(LEDGER[k].name)).join('・'))(Object.keys(LEDGER).sort())} <span class="muted">（元帳タブで見られます。毎月8日ごろ、前の月の分が増えます）</span></li>` : '')
-      + (S.pl ? `<li><span class="label">損益（予算）</span> ${esc(S.pl.name)} <span class="muted">${S.pl.rows.length}店・実績は${(r => r ? r.replace('-', '年').replace(/^(\d+年)0?/, '$1') + '月' : 'なし')(S.pl.rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, ''))}まで</span> <button type="button" class="btn ghost" id="plXlsx" style="padding:2px 10px;font-size:12px">エリア損益をExcelでダウンロード</button></li>` : '<li class="muted"><span class="label">損益（原価・雑給の予算）</span> なし</li>')
+      + (S.pl ? `<li><span class="label">損益（予算）</span> ${esc(S.pl.name)} <span class="muted">${S.pl.rows.length}店・実績は${(r => r ? r.replace('-', '年').replace(/^(\d+年)0?/, '$1') + '月' : 'なし')(S.pl.rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, ''))}まで</span> <button type="button" class="btn ghost" id="plXlsx" style="padding:2px 10px;font-size:12px" title="各店の部門別推移表のシートを、書式もそのまま1つのファイルにまとめます">各店の推移表を1つのExcelにまとめる</button> <button type="button" class="btn ghost" id="plXlsxR" style="padding:2px 10px;font-size:12px">集計つきExcel</button></li>` : '<li class="muted"><span class="label">損益（原価・雑給の予算）</span> なし</li>')
       + (S.master ? `<li><span class="label">店舗情報</span> ${esc(S.master.name)} <span class="muted">${S.master.rows.length}店・FC企業${new Set(S.master.rows.filter(r => r.company).map(r => r.company)).size}社</span></li>` : '<li class="muted"><span class="label">店舗情報（FC企業別に使う）</span> なし</li>')
       + ((S.invFiles || []).length ? `<li><span class="label">原価管理表</span> ${S.invFiles.map(x => esc(x.name)).join('、')} <span class="muted">${sum(S.invFiles, x => x.rows.length)}店・${fmtYM(S.invFiles[0].rows)}</span></li>` : '<li class="muted"><span class="label">原価管理表</span> なし</li>');
     $('savedAt').textContent = GAS ? `読み込み ${fmtTime(new Date(S.savedAt))}` : `保存日時 ${fmtTime(new Date(S.savedAt))}`;
@@ -3578,7 +3583,8 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   $('plMonth').addEventListener('change', e => { plSelYm = e.target.value; renderPL(); });
   [['plOne', false], ['plCum', true]].forEach(([id, v]) => $(id).addEventListener('click', () => { plCumOn = v; pref.set('plCum', v); renderPL(); }));
   [['plMain', false], ['plAllBtn', true]].forEach(([id, v]) => $(id).addEventListener('click', () => { plAllOn = v; pref.set('plAll', v); renderPL(); }));
-  $('plXlsx2').addEventListener('click', () => downloadAreaPL());
+  $('plXlsx2').addEventListener('click', () => downloadAreaPL('raw'));
+  $('plXlsx3').addEventListener('click', () => downloadAreaPL('report'));
   [['shPosA', ''], ['shPosH', 'H'], ['shPosK', 'K']].forEach(([id, p]) => $(id).addEventListener('click', () => { shPos = p; renderStore(); }));
   [['shViewN', 'n'], ['shViewD', 'd']].forEach(([id, v]) => $(id).addEventListener('click', () => { shView = v; renderStore(); }));
   $('tabTenure').addEventListener('click', () => setTab('tenure'));

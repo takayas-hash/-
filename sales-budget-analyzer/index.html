@@ -431,7 +431,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       <div class="row" style="gap:8px;flex-wrap:wrap"><select id="plStore" class="btn ghost" aria-label="店舗"></select><select id="plMonth" class="btn ghost" aria-label="月"></select>
         <div class="seg" role="group" aria-label="期間"><button type="button" id="plOne" aria-pressed="true">単月</button><button type="button" id="plCum" aria-pressed="false">累計</button></div>
         <div class="seg" role="group" aria-label="科目"><button type="button" id="plMain" aria-pressed="true">主要科目</button><button type="button" id="plAllBtn" aria-pressed="false">全科目</button></div>
-        <button type="button" class="btn ghost" id="plXlsx2">Excelでダウンロード</button></div>
+        <button type="button" class="btn ghost" id="plXlsx2" title="各店の部門別推移表のシートを、書式もそのまま1つのファイルにまとめます">Excel（各店そのまま）</button><button type="button" class="btn ghost" id="plXlsx3" title="先頭にサマリー・店舗比較・月別推移・全科目のシートを付けます">Excel（集計つき）</button></div>
     </div>
     <div class="kpis" id="plKpis"></div>
     <div id="plBody">
@@ -1813,6 +1813,95 @@ function copySheetToExcelJS(XLSX, wb, name, ws, C) {
       [hr - 1, hr].forEach(r => { if (r < 0) return; const z = out.getCell(r + 1, c + 1); if (z.value == null && r === hr - 1) return; z.font = { bold: true }; z.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: r === hr ? 'FFE8EEF6' : 'FFD6E0EE' } }; z.alignment = { horizontal: 'center' }; }); }
   }
   return out;
+}
+/**
+ * xlsx のシートを、書式ごと（中身のXMLをそのまま）1つのファイルにまとめる。部門別推移表を「そのまま」まとめる用。
+ * parts = [{ buf（ArrayBuffer/Uint8Array）, sheet（元のシート名。省略で先頭）, name（まとめた後のシート名）}]
+ * 書式（styles.xml）は2つめ以降のファイルが1つめと同じならそのまま、違えば足して番号を付け直す。文字列（sharedStrings）は1つにまとめる
+ */
+function mergeXlsxSheets(CFB, parts) {
+  const dec = new TextDecoder('utf-8'), enc = new TextEncoder();
+  const rd = (z, p) => { const f = CFB.find(z, p) || CFB.find(z, '/' + p); return f && f.content ? dec.decode(f.content instanceof Uint8Array ? f.content : new Uint8Array(f.content)) : null; };
+  const attr = (s, a) => { const m = s.match(new RegExp('\\s' + a + '="([^"]*)"')); return m ? m[1] : null; };
+  const xesc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const list = (xml, tag, item) => { const m = xml.match(new RegExp('<' + tag + '\\b[^>]*?(?:/>|>([\\s\\S]*?)</' + tag + '>)')); if (!m) return null;
+    const body = m[1] || '', items = body.match(new RegExp('<' + item + '\\b[^>]*?(?:/>|>[\\s\\S]*?</' + item + '>)', 'g')) || []; return { full: m[0], items }; };
+  const pkgs = parts.map(p => {
+    const z = CFB.read(p.buf instanceof Uint8Array ? p.buf : new Uint8Array(p.buf), { type: 'array' });
+    const wbx = rd(z, 'xl/workbook.xml'), rels = rd(z, 'xl/_rels/workbook.xml.rels') || '';
+    const sheets = (wbx.match(/<sheet\b[^>]*\/>/g) || []).map((s, i) => ({ i, name: attr(s, 'name').replace(/&amp;/g, '&'), rid: attr(s, 'r:id') }));
+    const sh = p.sheet != null ? sheets.find(s => s.name === p.sheet) || sheets[0] : sheets[0];
+    const rel = (rels.match(/<Relationship\b[^>]*\/>/g) || []).find(r => attr(r, 'Id') === sh.rid);
+    let target = attr(rel, 'Target').replace(/^\//, ''); if (!/^xl\//.test(target)) target = 'xl/' + target;
+    const sstRel = (rels.match(/<Relationship\b[^>]*\/>/g) || []).find(r => /sharedStrings$/.test(attr(r, 'Type') || ''));
+    const stRel = (rels.match(/<Relationship\b[^>]*\/>/g) || []).find(r => /\/styles$/.test(attr(r, 'Type') || ''));
+    const fix = t => { t = t.replace(/^\//, ''); return /^xl\//.test(t) ? t : 'xl/' + t; };
+    // シートの印刷範囲・印刷タイトル（そのシートの分だけ）
+    const names = (wbx.match(/<definedName\b[^>]*>[\s\S]*?<\/definedName>/g) || []).filter(d => attr(d, 'localSheetId') === String(sh.i));
+    return { z, p, sheetXml: rd(z, target), sst: sstRel ? rd(z, fix(attr(sstRel, 'Target'))) : null, styles: stRel ? rd(z, fix(attr(stRel, 'Target'))) : null, names, oldName: sh.name };
+  });
+  const base = pkgs[0], baseStyles = base.styles;
+  // ---- 書式：違うファイルの分は足す ----
+  let styles = baseStyles;
+  const styleMap = pkgs.map((k, pi) => {
+    if (!pi || !k.styles || k.styles === baseStyles) return null;
+    const get = (xml, tag, item) => list(xml, tag, item) || { full: null, items: [] };
+    const S0 = { fonts: get(styles, 'fonts', 'font'), fills: get(styles, 'fills', 'fill'), borders: get(styles, 'borders', 'border'), xfs: get(styles, 'cellXfs', 'xf'), dxfs: get(styles, 'dxfs', 'dxf'), nf: get(styles, 'numFmts', 'numFmt') };
+    const S1 = { fonts: get(k.styles, 'fonts', 'font'), fills: get(k.styles, 'fills', 'fill'), borders: get(k.styles, 'borders', 'border'), xfs: get(k.styles, 'cellXfs', 'xf'), dxfs: get(k.styles, 'dxfs', 'dxf'), nf: get(k.styles, 'numFmts', 'numFmt') };
+    const off = { font: S0.fonts.items.length, fill: S0.fills.items.length, border: S0.borders.items.length, xf: S0.xfs.items.length, dxf: S0.dxfs.items.length };
+    // 表示形式：同じ書式は同じ番号、ない書式は新しい番号
+    const nfCode = {}; S0.nf.items.forEach(n => { nfCode[attr(n, 'formatCode')] = Number(attr(n, 'numFmtId')); });
+    let nextNf = Math.max(163, ...S0.nf.items.map(n => Number(attr(n, 'numFmtId')))) + 1; const nfMap = {}, nfAdd = [];
+    S1.nf.items.forEach(n => { const code = attr(n, 'formatCode'), id = Number(attr(n, 'numFmtId')); if (nfCode[code] != null) nfMap[id] = nfCode[code]; else { nfMap[id] = nfCode[code] = nextNf++; nfAdd.push(`<numFmt numFmtId="${nfMap[id]}" formatCode="${code}"/>`); } });
+    const xfAdd = S1.xfs.items.map(x => x.replace(/\s(fontId|fillId|borderId|numFmtId|xfId)="(\d+)"/g, (m, a, v) => { v = Number(v);
+      if (a === 'fontId') v += off.font; else if (a === 'fillId') v += off.fill; else if (a === 'borderId') v += off.border; else if (a === 'numFmtId') v = nfMap[v] != null ? nfMap[v] : v; else if (a === 'xfId') v = 0; return ` ${a}="${v}"`; }));
+    const put = (xml, tag, item, L, add) => { if (!add.length) return xml; const all = L.items.concat(add), inner = `<${tag} count="${all.length}">${all.join('')}</${tag}>`;
+      if (L.full) return xml.replace(L.full, inner);
+      const after = { numFmts: /<styleSheet\b[^>]*>/, dxfs: /<\/cellStyles>|<\/cellXfs>/ }[tag]; return xml.replace(after, m => m + inner); };
+    styles = put(styles, 'numFmts', 'numFmt', S0.nf, nfAdd);
+    styles = put(styles, 'fonts', 'font', S0.fonts, S1.fonts.items);
+    styles = put(styles, 'fills', 'fill', S0.fills, S1.fills.items);
+    styles = put(styles, 'borders', 'border', S0.borders, S1.borders.items);
+    styles = put(styles, 'cellXfs', 'xf', S0.xfs, xfAdd);
+    styles = put(styles, 'dxfs', 'dxf', S0.dxfs, S1.dxfs.items);
+    return off;
+  });
+  // ---- 文字列：1つにまとめる ----
+  const sstItems = [], sstIdx = new Map();
+  const sstMap = pkgs.map(k => { const L = k.sst ? (list(k.sst, 'sst', 'si') || { items: [] }).items : []; return L.map(si => { if (!sstIdx.has(si)) { sstIdx.set(si, sstItems.length); sstItems.push(si); } return sstIdx.get(si); }); });
+  let sstCount = 0;
+  // ---- シート ----
+  const sheetsOut = pkgs.map((k, pi) => {
+    const off = styleMap[pi], sm = sstMap[pi];
+    let x = k.sheetXml;
+    x = x.replace(/<c\b([^>]*?)(\/>|>([\s\S]*?)<\/c>)/g, (m, a, end, body) => {
+      if (off) a = a.replace(/\ss="(\d+)"/, (q, v) => ` s="${Number(v) + off.xf}"`);
+      if (body != null && /\st="s"/.test(a)) { sstCount++; body = body.replace(/<v>(\d+)<\/v>/, (q, v) => `<v>${sm[Number(v)]}</v>`); }
+      return body == null ? `<c${a}/>` : `<c${a}>${body}</c>`; });
+    if (off) { x = x.replace(/<row\b[^>]*>/g, r => r.replace(/\ss="(\d+)"/, (q, v) => ` s="${Number(v) + off.xf}"`)).replace(/<col\b[^>]*\/>/g, r => r.replace(/\sstyle="(\d+)"/, (q, v) => ` style="${Number(v) + off.xf}"`)).replace(/\sdxfId="(\d+)"/g, (q, v) => ` dxfId="${Number(v) + off.dxf}"`); }
+    // 図形・コメント・プリンター設定など別ファイルへの参照は外す（表の中身と書式だけ）
+    x = x.replace(/<(drawing|legacyDrawing|legacyDrawingHF|picture|oleObjects|controls|tableParts)\b[\s\S]*?(\/>|<\/\1>)/g, '').replace(/(<pageSetup\b[^>]*?)\sr:id="[^"]*"/, '$1');
+    x = x.replace(/\stabSelected="1"/g, ''); if (!pi) x = x.replace(/<sheetView\b/, '<sheetView tabSelected="1"');
+    return x;
+  });
+  // ---- 組み立て ----
+  const out = CFB.utils.cfb_new(), add = (p, s) => CFB.utils.cfb_add(out, p, typeof s === 'string' ? enc.encode(s) : s);
+  const H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  const used = new Set(), sheetNames = parts.map((p, i) => { let n = String(p.name || pkgs[i].oldName).replace(/[\\/?*[\]:]/g, '').slice(0, 31) || 'Sheet'; let b = n, j = 2; while (used.has(n.toLowerCase())) n = (b.slice(0, 28) + '(' + j++ + ')'); used.add(n.toLowerCase()); return n; });
+  sheetsOut.forEach((x, i) => add(`xl/worksheets/sheet${i + 1}.xml`, x));
+  const sst = `${H}<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${sstCount}" uniqueCount="${sstItems.length}">${sstItems.join('')}</sst>`;
+  add('xl/sharedStrings.xml', sst);
+  if (styles) add('xl/styles.xml', styles);
+  const theme = (base.z.FullPaths || []).find(p => /xl\/theme\/theme\d*\.xml$/.test(p)); const themeXml = theme ? rd(base.z, theme.replace(/^Root Entry\//, '').replace(/^\//, '')) : null;
+  if (themeXml) add('xl/theme/theme1.xml', themeXml);
+  const names = pkgs.flatMap((k, i) => k.names.map(d => d.replace(/\slocalSheetId="\d+"/, ` localSheetId="${i}"`).replace(new RegExp(`'?${k.oldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'?!`, 'g'), `'${sheetNames[i].replace(/'/g, "''")}'!`)));
+  add('xl/workbook.xml', `${H}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView activeTab="0"/></bookViews><sheets>${sheetNames.map((n, i) => `<sheet name="${xesc(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets>${names.length ? `<definedNames>${names.join('')}</definedNames>` : ''}<calcPr fullCalcOnLoad="1"/></workbook>`);
+  const n = sheetNames.length, R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  add('xl/_rels/workbook.xml.rels', `${H}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheetNames.map((s, i) => `<Relationship Id="rId${i + 1}" Type="${R}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${n + 1}" Type="${R}/sharedStrings" Target="sharedStrings.xml"/>${styles ? `<Relationship Id="rId${n + 2}" Type="${R}/styles" Target="styles.xml"/>` : ''}${themeXml ? `<Relationship Id="rId${n + 3}" Type="${R}/theme" Target="theme/theme1.xml"/>` : ''}</Relationships>`);
+  add('_rels/.rels', `${H}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+  const CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml';
+  add('[Content_Types].xml', `${H}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${CT}.sheet.main+xml"/>${sheetNames.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${CT}.worksheet+xml"/>`).join('')}<Override PartName="/xl/sharedStrings.xml" ContentType="${CT}.sharedStrings+xml"/>${styles ? `<Override PartName="/xl/styles.xml" ContentType="${CT}.styles+xml"/>` : ''}${themeXml ? '<Override PartName="/xl/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>' : ''}</Types>`);
+  return CFB.write(out, { fileType: 'zip', type: 'array', compression: true });
 }
 function plSheetName(name, used) { let b = String(name || 'シート').replace(/[\\\/\?\*\[\]:]/g, '').slice(0, 28) || 'シート', n = b, i = 2; while (used.has(n)) n = `${b}(${i++})`; used.add(n); return n; }
 /** 費用の差（＋＝予算より多い）。売上用の色分け（＋青・▲赤）にならないよう全角の＋／－ */
@@ -4030,7 +4119,7 @@ function wdLines(lines, w) {
   });
   return out;
 }
-if (typeof module !== 'undefined') module.exports = { buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { mergeXlsxSheets, buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
 
 </script>
 <script>
@@ -4102,7 +4191,7 @@ if (typeof module !== 'undefined') module.exports = { buildPLBook, copySheetToEx
    * このブラウザの IndexedDB に置き、45日使わなかったものは消す
    */
   /* ---------- 読み取り結果の共有（共有ドライブの「読み取り結果」フォルダ）：使う項目だけを JSON にして gzip 圧縮 ---------- */
-  const PC_VER = '0554cca'; // 読み取り方の版（build.py が core.js と readOneInner から作る。画面だけの変更では変わらない）
+  const PC_VER = 'fa41ffb'; // 読み取り方の版（build.py が core.js と readOneInner から作る。画面だけの変更では変わらない）
   const PC_OK = typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined';
   // 日付・NaN などは JSON にすると壊れるので印を付けて残す
   const pcRep = function (k, v) { const raw = this[k]; if (raw instanceof Date) return { $d: isNaN(raw) ? null : raw.getTime() }; if (typeof raw === 'number' && !isFinite(raw)) return { $n: String(raw) }; if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw) || (typeof File !== 'undefined' && raw instanceof File)) return undefined; return v; };
@@ -4299,48 +4388,53 @@ if (typeof module !== 'undefined') module.exports = { buildPLBook, copySheetToEx
   let S = null; // 表示中の月のデータ {cur, prev, pays, hourly, savedAt}
   const PL_RAW = new Map(); // 損益の元ファイル（ファイルID→中身）。保存はしない
   /** エリア損益：読み込んだ各店の部門別推移表を1つのExcelにまとめてダウンロード（先頭に「エリア合計」、続けて各店のシート） */
-  async function downloadAreaPL() {
+  async function downloadAreaPL(mode) {
     const rows = S && S.pl ? [...S.pl.rows].sort((a, b) => a.code.localeCompare(b.code)) : [];
     if (!rows.length) { setStatus('損益のファイルが読み込まれていません。', true); return; }
-    const btn = $('plXlsx'); if (btn) btn.disabled = true;
+    const btns = ['plXlsx', 'plXlsxR', 'plXlsx2', 'plXlsx3'].map(id => $(id)).filter(Boolean); btns.forEach(b => { b.disabled = true; });
     try {
       setStatus('エリア損益のExcelを作っています…');
-      const books = {}, missing = [];
+      const books = {}, bufs = {}, missing = [];
       for (const r of rows) {
         const key = r.src || r.fileId || r.file; if (books[key] !== undefined) continue;
         let buf = PL_RAW.get(key);
         if (!buf && GAS && r.fileId) { const x = await call('getFile', r.fileId), bin = atob(x.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); buf = u.buffer; PL_RAW.set(key, buf); }
-        books[key] = buf ? fixRefs(XLSX, XLSX.read(buf, { type: 'array', cellNF: true })) : null;
+        bufs[key] = buf; books[key] = buf ? fixRefs(XLSX, XLSX.read(buf, { type: 'array', cellNF: true })) : null;
         if (!buf) missing.push(r.file);
       }
       const items = [];
       rows.forEach(r => { const wb = books[r.src || r.fileId || r.file]; if (!wb) return;
         const n = wb.SheetNames.find(n => isPLSheet(XLSX, wb.Sheets[n]) && (extractPL(XLSX, wb.Sheets[n], n) || {}).code === r.code);
-        if (n) items.push({ name: r.name, code: r.code, ws: wb.Sheets[n] }); });
+        if (n) items.push({ name: r.name, code: r.code, ws: wb.Sheets[n], sheet: n, buf: bufs[r.src || r.fileId || r.file] }); });
       if (!items.length) throw new Error(missing.length ? `元のファイル（${missing.join('・')}）が手元にありません。損益のファイルをもう一度読み込んでください` : '損益のシートが見つかりません');
       const label = shownLabel || (R && R.scopeLabel) || '';
-      const area = buildAreaPL(XLSX, items, label);
       const last = rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, ''), per = rows.find(r => r.period) ;
-      const fname = `エリア損益${per ? '_第' + per.period + '期' : ''}${last ? '_' + last.replace('-', '年').replace(/年0?/, '年') + '月まで' : ''}${label ? '_' + label.replace(/[\\/:*?"<>|]/g, '') : ''}.xlsx`;
+      const fname = `${mode === 'report' ? 'エリア損益' : '部門別推移表_各店'}${per ? '_第' + per.period + '期' : ''}${last ? '_' + last.replace('-', '年').replace(/年0?/, '年') + '月まで' : ''}${label ? '_' + label.replace(/[\\/:*?"<>|]/g, '') : ''}.xlsx`;
       // 読みやすい版（サマリー・店舗比較・月別推移・全科目＋元の形式）。ExcelJS を読めなければ元の形式だけ
-      let data = null;
-      try {
+      let data = null, what = '';
+      if (mode !== 'report') {
+        // 各店の推移表のシートを、中身のXMLごとそのまま（書式・列幅・色も元のまま）1つのファイルに
+        data = mergeXlsxSheets(XLSX.CFB, items.map(x => ({ buf: x.buf, sheet: x.sheet, name: x.name })));
+        what = `各店の推移表${items.length}店をそのまままとめました`;
+      }
+      const area = data ? null : buildAreaPL(XLSX, items, label);
+      if (!data) try {
         await loadJs('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');
         const book = buildPLBook(window.ExcelJS, XLSX, { pls: rows.filter(r => r.items && items.some(x => x.code === r.code)), ym: last, label, area, raws: items });
-        if (book) data = await book.xlsx.writeBuffer();
+        if (book) { data = await book.xlsx.writeBuffer(); what = `サマリー・店舗比較・月別推移・全科目、元の形式のエリア合計＋${items.length}店`; }
       } catch (e) { console.warn('読みやすい版を作れませんでした', e); }
       if (!data) { const out = XLSX.utils.book_new(), used = new Set();
         if (area) XLSX.utils.book_append_sheet(out, area, plSheetName('エリア合計', used));
         items.forEach(x => XLSX.utils.book_append_sheet(out, x.ws, plSheetName(x.name, used)));
-        data = XLSX.write(out, { type: 'array', bookType: 'xlsx', compression: true }); }
+        data = XLSX.write(out, { type: 'array', bookType: 'xlsx', compression: true }); what = `エリア合計＋${items.length}店`; }
       const blob = new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click();
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
-      setStatus(`「${fname}」をダウンロードしました（サマリー・店舗比較・月別推移・全科目、元の形式のエリア合計＋${items.length}店${missing.length ? `。${missing.join('・')}は元のファイルがないため入っていません` : ''}）。`);
+      setStatus(`「${fname}」をダウンロードしました（${what}${missing.length ? `。${missing.join('・')}は元のファイルがないため入っていません` : ''}）。`);
     } catch (e) { console.error(e); setStatus('エリア損益のExcelを作れませんでした：' + (e.message || e), true); }
-    if (btn) btn.disabled = false;
+    btns.forEach(b => { b.disabled = false; });
   }
-  document.addEventListener('click', e => { if (e.target && e.target.id === 'plXlsx') downloadAreaPL(); });
+  document.addEventListener('click', e => { if (e.target && e.target.id === 'plXlsx') downloadAreaPL('raw'); if (e.target && e.target.id === 'plXlsxR') downloadAreaPL('report'); });
   // 読み取り処理を変えたら数字を上げる。保存してある元ファイルから自動で読み直す
   const DATA_VERSION = 7;
   async function reparse(v) {
@@ -4389,7 +4483,7 @@ if (typeof module !== 'undefined') module.exports = { buildPLBook, copySheetToEx
       + (S.nps ? `<li><span class="label">NPS</span> ${esc(S.nps.name)} <span class="muted">${esc(S.nps.data.period)}・${Object.keys(S.nps.data.stores).length}店</span></li>` : '<li class="muted"><span class="label">NPS（訪問資料に使う）</span> なし</li>')
       + (S.mantaku ? `<li><span class="label">満卓率</span> ${esc(S.mantaku.name)} <span class="muted">${S.mantaku.data.latest ? ymTxt(S.mantaku.data.latest) + 'まで' : ''}・${Object.keys(S.mantaku.data.months).length}か月分</span></li>` : '<li class="muted"><span class="label">満卓率</span> なし</li>')
       + (Object.keys(LEDGER).length ? `<li><span class="label">元帳</span> ${(ks => ks.length > 2 ? `${Number(ks[0].slice(5, 7))}月〜${Number(ks[ks.length - 1].slice(5, 7))}月の${ks.length}か月分` : ks.map(k => esc(LEDGER[k].name)).join('・'))(Object.keys(LEDGER).sort())} <span class="muted">（元帳タブで見られます。毎月8日ごろ、前の月の分が増えます）</span></li>` : '')
-      + (S.pl ? `<li><span class="label">損益（予算）</span> ${esc(S.pl.name)} <span class="muted">${S.pl.rows.length}店・実績は${(r => r ? r.replace('-', '年').replace(/^(\d+年)0?/, '$1') + '月' : 'なし')(S.pl.rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, ''))}まで</span> <button type="button" class="btn ghost" id="plXlsx" style="padding:2px 10px;font-size:12px">エリア損益をExcelでダウンロード</button></li>` : '<li class="muted"><span class="label">損益（原価・雑給の予算）</span> なし</li>')
+      + (S.pl ? `<li><span class="label">損益（予算）</span> ${esc(S.pl.name)} <span class="muted">${S.pl.rows.length}店・実績は${(r => r ? r.replace('-', '年').replace(/^(\d+年)0?/, '$1') + '月' : 'なし')(S.pl.rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, ''))}まで</span> <button type="button" class="btn ghost" id="plXlsx" style="padding:2px 10px;font-size:12px" title="各店の部門別推移表のシートを、書式もそのまま1つのファイルにまとめます">各店の推移表を1つのExcelにまとめる</button> <button type="button" class="btn ghost" id="plXlsxR" style="padding:2px 10px;font-size:12px">集計つきExcel</button></li>` : '<li class="muted"><span class="label">損益（原価・雑給の予算）</span> なし</li>')
       + (S.master ? `<li><span class="label">店舗情報</span> ${esc(S.master.name)} <span class="muted">${S.master.rows.length}店・FC企業${new Set(S.master.rows.filter(r => r.company).map(r => r.company)).size}社</span></li>` : '<li class="muted"><span class="label">店舗情報（FC企業別に使う）</span> なし</li>')
       + ((S.invFiles || []).length ? `<li><span class="label">原価管理表</span> ${S.invFiles.map(x => esc(x.name)).join('、')} <span class="muted">${sum(S.invFiles, x => x.rows.length)}店・${fmtYM(S.invFiles[0].rows)}</span></li>` : '<li class="muted"><span class="label">原価管理表</span> なし</li>');
     $('savedAt').textContent = GAS ? `読み込み ${fmtTime(new Date(S.savedAt))}` : `保存日時 ${fmtTime(new Date(S.savedAt))}`;
@@ -6955,7 +7049,8 @@ if (typeof module !== 'undefined') module.exports = { buildPLBook, copySheetToEx
   $('plMonth').addEventListener('change', e => { plSelYm = e.target.value; renderPL(); });
   [['plOne', false], ['plCum', true]].forEach(([id, v]) => $(id).addEventListener('click', () => { plCumOn = v; pref.set('plCum', v); renderPL(); }));
   [['plMain', false], ['plAllBtn', true]].forEach(([id, v]) => $(id).addEventListener('click', () => { plAllOn = v; pref.set('plAll', v); renderPL(); }));
-  $('plXlsx2').addEventListener('click', () => downloadAreaPL());
+  $('plXlsx2').addEventListener('click', () => downloadAreaPL('raw'));
+  $('plXlsx3').addEventListener('click', () => downloadAreaPL('report'));
   [['shPosA', ''], ['shPosH', 'H'], ['shPosK', 'K']].forEach(([id, p]) => $(id).addEventListener('click', () => { shPos = p; renderStore(); }));
   [['shViewN', 'n'], ['shViewD', 'd']].forEach(([id, v]) => $(id).addEventListener('click', () => { shView = v; renderStore(); }));
   $('tabTenure').addEventListener('click', () => setTab('tenure'));
@@ -7053,7 +7148,7 @@ if (typeof module !== 'undefined') module.exports = { buildPLBook, copySheetToEx
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = '5c4b109'; // 版（build.py が書き込む）
+  const APP_VERSION = '9f9ad63'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
