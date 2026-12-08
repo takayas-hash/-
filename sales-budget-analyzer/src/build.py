@@ -32,6 +32,8 @@ _a = c.index('// ==MERGE-START=='); _b = c.index('// ==MERGE-END==')
 c_merge = c[_a:_b]; c = c[:_a] + c[_b:]
 t = t.replace('/*MERGE*/', c_merge)
 page = t.replace('/*CORE*/', c)
+# Apps Script は「http://」（httpsでないURL）以降を消すため、スクリプトが壊れる（文字列なら 'http:\/\/…' と書く）
+if 'http://' in page: raise SystemExit('ページに「http://」があります。文字列の中なら http:\\/\\/ と書いてください: 行 ' + str(page[:page.index('http://')].count('\n') + 1))
 # Apps Script の HtmlService は「<?」をテンプレートの記号として扱い、その先のスクリプトが壊れる（「SHEET_CUR is not defined」）
 if '<?' in page: raise SystemExit('ページに「<?」があります。\'<\' + \'?\' のように分けて書いてください: 行 ' + str(page[:page.index('<?')].count('\n') + 1))
 os.makedirs(os.path.join(root, 'dist'), exist_ok=True)
