@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = '6f2b521';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '2679121';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -72,6 +72,8 @@ function refreshFolders() {
   PropertiesService.getScriptProperties().setProperty(TREE_KEY, JSON.stringify(t));
   Logger.log('フォルダの一覧を更新しました：共通 ' + (t.common ? 'あり' : 'なし') + '、エリア ' + t.areas.length + '件\n' + t.areas.map(a => (a.block ? a.block + ' / ' : '') + a.name).join('\n'));
 }
+/** 診断用：この人がドライブ自体を使えるか（マイドライブを開けるか）。使えなければその理由 */
+function driveOk_() { try { DriveApp.getRootFolder().getName(); return true; } catch (e) { return String(e && e.message || e); } }
 const canOpen_ = id => { try { return DriveApp.getFolderById(id).getName() != null; } catch (e) { return false; } };
 
 /** 画面の初期表示に使う：見られるエリアのフォルダ（ブロックつき）、共通フォルダ、店舗設定 */
@@ -80,16 +82,16 @@ function getConfig() {
   try { user = Session.getActiveUser().getEmail(); } catch (e) { /* 取得できなくても続ける */ }
   try { tree = folderTree_(); } catch (e) { return { areas: [], error: e.message, user: user, diag: { user: user, total: 0 }, stdSettings: getStdSettings_(), actions: getActions_(), version: APP_VERSION }; }
   const me = String(user).toLowerCase();
-  const areas = [];
+  const areas = [], errs = [];
   tree.areas.forEach(a => {
-    let f; try { f = DriveApp.getFolderById(a.id); f.getName(); } catch (e) { return; } // 開けないエリアは出さない
+    let f; try { f = DriveApp.getFolderById(a.id); f.getName(); } catch (e) { errs.push(a.name + '：' + (e && e.message || e)); return; } // 開けないエリアは出さない（理由は診断用に控える）
     // 自分が直接「編集者」になっているエリア＝自分のエリア（最初に選ぶ）
     let mine = false;
     if (me) { try { mine = f.getEditors().some(u => String(u.getEmail()).toLowerCase() === me) || String(f.getOwner() && f.getOwner().getEmail()).toLowerCase() === me; } catch (e) { /* 取れないときは false */ } }
     areas.push({ id: a.id, name: a.name, block: a.block || '', mine: mine });
   });
   const common = tree.common && canOpen_(tree.common) ? tree.common : null;
-  return { areas: areas, common: common, user: user, diag: { user: user, total: tree.areas.length, names: areas.length ? [] : tree.areas.map(a => a.name) }, stdSettings: getStdSettings_(), actions: getActions_(), version: APP_VERSION, perfAreas: perfAreas_(), chatAreas: Object.keys(chatHooks_()) };
+  return { areas: areas, common: common, user: user, diag: { user: user, total: tree.areas.length, names: areas.length ? [] : tree.areas.map(a => a.name), errs: areas.length ? [] : errs.slice(0, 3), drive: areas.length ? true : driveOk_() }, stdSettings: getStdSettings_(), actions: getActions_(), version: APP_VERSION, perfAreas: perfAreas_(), chatAreas: Object.keys(chatHooks_()) };
 }
 
 /** エリアのフォルダ（複数可）と共通フォルダのファイル一覧。新しい順 */
