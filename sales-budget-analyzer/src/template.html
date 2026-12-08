@@ -92,6 +92,12 @@ section.card { background: var(--panel); border: 1px solid var(--line); border-r
 .pill.ok { background: color-mix(in oklab, var(--pos) 18%, transparent); color: var(--pos-ink); }
 .pill.ng { background: color-mix(in oklab, var(--neg) 18%, transparent); color: var(--neg-ink); }
 
+.ld-bar { position: sticky; top: var(--ld-top, 96px); z-index: 20; background: var(--card, #fff); display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px 0; margin: 6px 0 4px; border-bottom: 1px solid var(--line, #ddd); }
+.ld-bar .ld-sel { display: flex; gap: 2px; align-items: center; }
+.ld-bar .ld-step { padding: 4px 8px; min-width: 0; font-size: 12px; }
+.ld-bar select { max-width: 220px; }
+.ld-bar .ld-sum { flex: 1 1 260px; min-width: 0; }
+#ldStoreTbl td.ld-name { cursor: pointer; text-decoration: underline dotted; }
 button.pl-ld { margin-left: 6px; padding: 0 6px; font-size: 11px; line-height: 18px; border: 1px solid var(--line, #ccc); border-radius: 9px; background: transparent; color: var(--accent, #2563eb); cursor: pointer; white-space: nowrap; }
 button.pl-ld.bad { border-color: currentColor; font-weight: 700; }
 td.ld-sel { background: var(--hl, rgba(0,0,0,.05)); font-weight: 700; }
@@ -448,23 +454,26 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   </section>
 
   <section class="card" id="ldCard" data-tab="ledger" hidden>
-    <div class="row">
-      <div><div class="label">元帳（勘定科目ごとの明細）</div><h2 id="ldTitle"></h2><div class="small muted" id="ldSub"></div></div>
-      <div class="row" style="gap:8px;flex-wrap:wrap"><select id="ldStore" class="btn ghost" aria-label="店舗"></select><select id="ldAcc" class="btn ghost" aria-label="勘定科目"></select><select id="ldMonth" class="btn ghost" aria-label="月"></select></div>
+    <div class="label">元帳（勘定科目ごとの明細）</div><div class="small muted" id="ldSub"></div>
+    <div id="ldBar" class="ld-bar">
+      <div class="ld-sel"><button type="button" class="btn ghost ld-step" data-step="store" data-d="-1" aria-label="前の店">◀</button><select id="ldStore" class="btn ghost" aria-label="店舗"></select><button type="button" class="btn ghost ld-step" data-step="store" data-d="1" aria-label="次の店">▶</button></div>
+      <div class="ld-sel"><button type="button" class="btn ghost ld-step" data-step="acc" data-d="-1" aria-label="前の勘定科目">◀</button><select id="ldAcc" class="btn ghost" aria-label="勘定科目"></select><button type="button" class="btn ghost ld-step" data-step="acc" data-d="1" aria-label="次の勘定科目">▶</button></div>
+      <div class="ld-sel"><select id="ldMonth" class="btn ghost" aria-label="明細の月"></select></div>
+      <div class="ld-sum"><b id="ldTitle"></b> <span id="ldSumTxt" class="small"></span></div>
     </div>
     <div id="ldBody">
-      <h3>勘定科目 × 月</h3>
-      <p class="small muted" style="margin:2px 0 8px">金額＝借方−貸方（円）。行をクリックすると、その勘定科目の内訳を下に表示します。</p>
-      <div class="tbl"><table id="ldAccTbl"></table></div>
       <div id="ldStoreBox">
-        <h3 style="margin-top:14px" id="ldStoreH"></h3>
-        <p class="small muted" style="margin:2px 0 8px">数字をクリックすると、その店・月の明細を表示します。</p>
+        <h3 style="margin-top:10px" id="ldStoreH"></h3>
+        <p class="small muted" style="margin:2px 0 8px">店名をクリックするとその店に切り替え、数字をクリックするとその店・月の明細を表示します。</p>
         <div class="tbl"><table id="ldStoreTbl"></table></div>
       </div>
       <h3 style="margin-top:14px" id="ldVendH"></h3>
       <div class="tbl"><table id="ldVendTbl"></table></div>
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-top:14px"><h3 id="ldDetH" style="margin:0"></h3><input id="ldQ" type="search" class="btn ghost" placeholder="取引先・摘要で絞り込み" aria-label="明細の絞り込み" style="min-width:220px;text-align:left"></div>
+      <div id="ldDetTop" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-top:14px"><h3 id="ldDetH" style="margin:0"></h3><input id="ldQ" type="search" class="btn ghost" placeholder="取引先・摘要で絞り込み" aria-label="明細の絞り込み" style="min-width:220px;text-align:left"></div>
       <div class="tbl"><table id="ldDetTbl"></table></div>
+      <h3 style="margin-top:22px" id="ldAccH">勘定科目の一覧（月ごと）</h3>
+      <p class="small muted" style="margin:2px 0 8px">金額＝借方−貸方（円）。行をクリックすると、その勘定科目に切り替えて上に戻ります。</p>
+      <div class="tbl"><table id="ldAccTbl"></table></div>
     </div>
   </section>
 
@@ -1024,7 +1033,7 @@ window.__mergeOk = true;
       + (S.nps ? `<li><span class="label">NPS</span> ${esc(S.nps.name)} <span class="muted">${esc(S.nps.data.period)}・${Object.keys(S.nps.data.stores).length}店</span></li>` : '<li class="muted"><span class="label">NPS（訪問資料に使う）</span> なし</li>')
       + (S.mantaku ? `<li><span class="label">満卓率</span> ${esc(S.mantaku.name)} <span class="muted">${S.mantaku.data.latest ? ymTxt(S.mantaku.data.latest) + 'まで' : ''}・${Object.keys(S.mantaku.data.months).length}か月分</span></li>` : '<li class="muted"><span class="label">満卓率</span> なし</li>')
       + (Object.keys(LEDGER).length ? `<li><span class="label">元帳</span> ${(ks => ks.length > 2 ? `${Number(ks[0].slice(5, 7))}月〜${Number(ks[ks.length - 1].slice(5, 7))}月の${ks.length}か月分` : ks.map(k => esc(LEDGER[k].name)).join('・'))(Object.keys(LEDGER).sort())} <span class="muted">（元帳タブで見られます。毎月8日ごろ、前の月の分が増えます）</span></li>` : '')
-      + (S.pl ? `<li><span class="label">損益（予算）</span> ${esc(S.pl.name)} <span class="muted">${S.pl.rows.length}店・実績は${(r => r ? r.replace('-', '年').replace(/^(\d+年)0?/, '$1') + '月' : 'なし')(S.pl.rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, ''))}まで</span> <button type="button" class="btn ghost" id="plXlsx" style="padding:2px 10px;font-size:12px" title="各店の部門別推移表のシートを、書式もそのまま1つのファイルにまとめます">各店の推移表を1つのExcelにまとめる</button> <button type="button" class="btn ghost" id="plXlsxR" style="padding:2px 10px;font-size:12px">集計つきExcel</button></li>` : '<li class="muted"><span class="label">損益（原価・雑給の予算）</span> なし</li>')
+      + (S.pl ? `<li><span class="label">損益（予算）</span> ${esc(S.pl.name)} <span class="muted">${S.pl.rows.length}店・実績は${(r => r ? r.replace('-', '年').replace(/^(\d+年)0?/, '$1') + '月' : 'なし')(S.pl.rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, ''))}まで</span></li>` : '<li class="muted"><span class="label">損益（原価・雑給の予算）</span> なし</li>')
       + (S.master ? `<li><span class="label">店舗情報</span> ${esc(S.master.name)} <span class="muted">${S.master.rows.length}店・FC企業${new Set(S.master.rows.filter(r => r.company).map(r => r.company)).size}社</span></li>` : '<li class="muted"><span class="label">店舗情報（FC企業別に使う）</span> なし</li>')
       + ((S.invFiles || []).length ? `<li><span class="label">原価管理表</span> ${S.invFiles.map(x => esc(x.name)).join('、')} <span class="muted">${sum(S.invFiles, x => x.rows.length)}店・${fmtYM(S.invFiles[0].rows)}</span></li>` : '<li class="muted"><span class="label">原価管理表</span> なし</li>');
     $('savedAt').textContent = GAS ? `読み込み ${fmtTime(new Date(S.savedAt))}` : `保存日時 ${fmtTime(new Date(S.savedAt))}`;
@@ -2243,7 +2252,7 @@ window.__mergeOk = true;
   }
   function plToLedger(acc) {
     ldStore = plSelStore; ldAcc = acc; if (LEDGER[plSelYm]) ldYm = plSelYm; pref.set('ldAcc', acc);
-    setTab('ledger'); setTimeout(() => { const c = $('ldCard'); if (c) c.scrollIntoView({ block: 'start' }); }, 0);
+    setTab('ledger'); setTimeout(() => ldToTop(true), 0);
   }
   const LEDGER_SRC = {}; // 月 → ファイル名 → 元帳（同じ名前は新しいほう。業態別など名前が違うファイルはまとめる）
   function ldPut(g) {
@@ -2276,7 +2285,7 @@ window.__mergeOk = true;
     return { byAcc, byStore, accName };
   }
   function renderLedger() {
-    const C = ldCtx(), msg = t => { $('ldTitle').textContent = ''; $('ldSub').innerHTML = t; $('ldBody').hidden = true; ['ldStore', 'ldAcc', 'ldMonth'].forEach(id => { $(id).innerHTML = ''; }); };
+    const C = ldCtx(), msg = t => { $('ldTitle').textContent = ''; $('ldSumTxt').textContent = ''; $('ldSub').innerHTML = t; $('ldBody').hidden = true; ['ldStore', 'ldAcc', 'ldMonth'].forEach(id => { $(id).innerHTML = ''; }); };
     $('areaTitle').textContent = '元帳';
     if (!C.yms.length) { msg('元帳が読み込まれていません。会計システムから出した月ごとの元帳（「部門コード・勘定科目名・取引先名・摘要・借方金額・貸方金額」のある xlsx）を<b>共通フォルダ</b>に入れて、読み込み直してください。1ファイル＝1か月、全店分のままで大丈夫です（各AMには自分のエリアの店だけが表示されます）。'); return; }
     if (!C.codes.length) { msg('いま開いているエリアの店舗が、元帳に見つかりません。'); return; }
@@ -2291,21 +2300,25 @@ window.__mergeOk = true;
     $('ldMonth').innerHTML = C.yms.map(k => `<option value="${k}">${ldYmTxt(k)}</option>`).join(''); $('ldMonth').value = ldYm;
     const sName = ldStore === '*' ? `${shownLabel || (R && R.scopeLabel) || 'エリア'}の全店（${C.codes.length}店）` : C.nameOf(ldStore), aName = A.accName[ldAcc] || ldAcc;
     $('ldTitle').textContent = `${sName}　${aName}`;
+    { const o = (A.byAcc[ldAcc] || {}), tot = C.yms.reduce((t, k) => t + (o[k] || 0), 0);
+      $('ldSumTxt').textContent = `${ldYmTxt(ldYm)} ${ldN(o[ldYm] || 0)}円${C.yms.length > 1 ? `／${C.yms.length}か月計 ${ldN(tot)}円（月平均 ${ldN(tot / C.yms.length)}円）` : ''}`; }
+    { const tb = document.querySelector('.topbar'); if (tb) $('ldCard').style.setProperty('--ld-top', (tb.offsetHeight || 0) + 'px'); }
     $('ldSub').textContent = `元帳は${ldYmTxt(C.yms[0])}${C.yms.length > 1 ? `〜${ldYmTxt(C.yms[C.yms.length - 1])}（${C.yms.length}か月）` : 'のみ'}。${C.yms.length > 2 ? '経理の元帳フォルダから毎月自動で読み込み' : C.yms.map(k => LEDGER[k].name).join('・')}`;
     const head = `<thead><tr><th></th>${C.yms.map(k => `<th class="n">${ldM(k)}</th>`).join('')}${C.yms.length > 1 ? '<th class="n">合計</th><th class="n">月平均</th>' : ''}</tr></thead>`;
     const cells = (o, sel) => { const vs = C.yms.map(k => o[k] || 0), tot = vs.reduce((a, b) => a + b, 0);
       return C.yms.map((k, i) => `<td class="n${sel && k === ldYm ? ' ld-sel' : ''}" data-ym="${k}">${vs[i] ? ldN(vs[i]) : '<span class="muted">0</span>'}</td>`).join('') + (C.yms.length > 1 ? `<td class="n"><b>${ldN(tot)}</b></td><td class="n muted">${ldN(tot / C.yms.length)}</td>` : ''); };
     // 勘定科目 × 月
     $('ldAccTbl').innerHTML = head + '<tbody>' + accs.map(a => `<tr class="pick" tabindex="0" data-acc="${esc(a)}" aria-selected="${a === ldAcc}"><td style="white-space:nowrap">${esc(A.accName[a] || a)}</td>${cells(A.byAcc[a], a === ldAcc)}</tr>`).join('') + '</tbody>';
-    $('ldAccTbl').querySelectorAll('tr.pick').forEach(tr => { const go = () => { ldAcc = tr.dataset.acc; pref.set('ldAcc', ldAcc); renderLedger(); }; tr.addEventListener('click', go); tr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }); });
+    $('ldAccTbl').querySelectorAll('tr.pick').forEach(tr => { const go = () => { ldAcc = tr.dataset.acc; pref.set('ldAcc', ldAcc); renderLedger(); ldToTop(true); }; tr.addEventListener('click', go); tr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }); });
     // 店舗 × 月（その勘定科目）
     $('ldStoreBox').hidden = ldStore !== '*' || C.codes.length < 2;
     if (!$('ldStoreBox').hidden) {
       const A2 = ldAgg(C.yms, C.codes), bs = A2.byStore[ldAcc] || {};
       $('ldStoreH').textContent = `店舗 × 月（${aName}）`;
-      $('ldStoreTbl').innerHTML = head + '<tbody>' + C.codes.map(c => `<tr data-code="${esc(c)}"><td style="white-space:nowrap">${esc(C.nameOf(c))}</td>${cells(bs[c] || {}, false)}</tr>`).join('')
+      $('ldStoreTbl').innerHTML = head + '<tbody>' + C.codes.map(c => `<tr data-code="${esc(c)}"><td class="ld-name" style="white-space:nowrap" title="この店に切り替える">${esc(C.nameOf(c))}</td>${cells(bs[c] || {}, false)}</tr>`).join('')
         + `<tr style="font-weight:700"><td>合計</td>${cells(A2.byAcc[ldAcc] || {}, false)}</tr></tbody>`;
-      $('ldStoreTbl').querySelectorAll('tr[data-code] td[data-ym]').forEach(td => { td.style.cursor = 'pointer'; td.addEventListener('click', () => { ldStore = td.parentElement.dataset.code; ldYm = td.dataset.ym; renderLedger(); $('ldDetH').scrollIntoView({ behavior: 'smooth', block: 'start' }); }); });
+      $('ldStoreTbl').querySelectorAll('tr[data-code] td[data-ym]').forEach(td => { td.style.cursor = 'pointer'; td.addEventListener('click', () => { ldStore = td.parentElement.dataset.code; ldYm = td.dataset.ym; renderLedger(); ldToDetail(); }); });
+      $('ldStoreTbl').querySelectorAll('tr[data-code] td.ld-name').forEach(td => td.addEventListener('click', () => { ldStore = td.parentElement.dataset.code; renderLedger(); ldToTop(true); }));
     }
     // 取引先 × 月
     const cs = new Set(scope), byV = {};
@@ -2315,6 +2328,10 @@ window.__mergeOk = true;
     $('ldVendTbl').innerHTML = head + '<tbody>' + vs.slice(0, 40).map(x => `<tr><td style="white-space:nowrap">${esc(x.n)}</td>${cells(x.o, true)}</tr>`).join('') + '</tbody>';
     renderLedgerDetail();
   }
+  // 結果の先頭（固定した選択バーのすぐ下）へ。force でなければ、下にスクロールしているときだけ戻す
+  function ldTopY() { const tb = document.querySelector('.topbar'); return $('ldCard').getBoundingClientRect().top + window.scrollY - (tb ? tb.offsetHeight : 0) - 4; }
+  function ldToTop(force) { const y = ldTopY(); if (force || window.scrollY > y) window.scrollTo({ top: Math.max(0, y), behavior: 'auto' }); }
+  function ldToDetail() { const tb = document.querySelector('.topbar'), bar = $('ldBar'); const y = $('ldDetTop').getBoundingClientRect().top + window.scrollY - (tb ? tb.offsetHeight : 0) - (bar ? bar.offsetHeight : 0) - 8; window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' }); }
   function renderLedgerDetail() {
     const C = ldCtx(); if (!C.yms.length || !LEDGER[ldYm]) return;
     const L = LEDGER[ldYm], scope = new Set(ldStore === '*' ? C.codes : [ldStore]), q = $('ldQ').value.trim().toLowerCase();
@@ -3582,8 +3599,10 @@ window.__mergeOk = true;
   $('tabShift').addEventListener('click', () => setTab('shift'));
   $('tabPL').addEventListener('click', () => setTab('pl'));
   $('tabLedger').addEventListener('click', () => setTab('ledger'));
-  $('ldStore').addEventListener('change', e => { ldStore = e.target.value; renderLedger(); });
-  $('ldAcc').addEventListener('change', e => { ldAcc = e.target.value; pref.set('ldAcc', ldAcc); renderLedger(); });
+  $('ldStore').addEventListener('change', e => { ldStore = e.target.value; renderLedger(); ldToTop(); });
+  $('ldAcc').addEventListener('change', e => { ldAcc = e.target.value; pref.set('ldAcc', ldAcc); renderLedger(); ldToTop(); });
+  document.querySelectorAll('#ldBar .ld-step').forEach(b => b.addEventListener('click', () => { const sel = $(b.dataset.step === 'store' ? 'ldStore' : 'ldAcc'), n = sel.options.length; if (n < 2) return;
+    sel.selectedIndex = (sel.selectedIndex + Number(b.dataset.d) + n) % n; sel.dispatchEvent(new Event('change')); }));
   $('ldMonth').addEventListener('change', e => { ldYm = e.target.value; renderLedger(); });
   let ldQT = 0; $('ldQ').addEventListener('input', () => { clearTimeout(ldQT); ldQT = setTimeout(renderLedgerDetail, 200); });
   $('plStore').addEventListener('change', e => { plSelStore = e.target.value; renderPL(); });
