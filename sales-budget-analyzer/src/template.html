@@ -653,10 +653,14 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script>window.__coreErr = ''; window.addEventListener('error', function (e) { if (!window.__coreErr && e && e.message) window.__coreErr = e.message + '（' + (e.lineno || '?') + '行' + (e.colno || '?') + '列）'; });</script>
-<script>
+<script>window.__coreErr = ''; window.__coreAt = null; window.addEventListener('error', function (e) { if (!window.__coreErr && e && e.message) { window.__coreErr = e.message + '（' + (e.lineno || '?') + '行' + (e.colno || '?') + '列）'; window.__coreAt = [e.lineno, e.colno]; } });</script>
+<script>window.__coreMark = (function () { try { throw new Error('mark'); } catch (e) { return String(e.stack || ''); } })();</script><script>
 /*CORE*/
 window.__coreOk = true;
+</script>
+<script>window.__mergeMark = (function () { try { throw new Error('mark'); } catch (e) { return String(e.stack || ''); } })();</script><script>
+/*MERGE*/
+window.__mergeOk = true;
 </script>
 <script>
 (() => {
@@ -950,6 +954,7 @@ window.__coreOk = true;
       let data = null, what = '';
       if (mode !== 'report') {
         // 各店の推移表のシートを、中身のXMLごとそのまま（書式・列幅・色も元のまま）1つのファイルに
+        if (!window.__mergeOk || typeof mergeXlsxSheets !== 'function') throw new Error(`まとめる部分を読み込めませんでした：${window.__coreErr || '原因不明'}${coreErrSnippet(window.__mergeMark, 'window.__mergeOk = true')}。「Excel（集計つき）」は使えます。この画面を管理者に送ってください`);
         data = mergeXlsxSheets(XLSX.CFB, items.map(x => ({ buf: x.buf, sheet: x.sheet, name: x.name })));
         what = `各店の推移表${items.length}店をそのまままとめました`;
       }
@@ -3623,7 +3628,20 @@ window.__coreOk = true;
   $('ybCust').setAttribute('aria-pressed', yb === 'cust'); $('ybSales').setAttribute('aria-pressed', yb === 'sales');
   try { run(sampleRows(2026), sampleRows(2025)); } catch (e) { console.error(e); setStatus('サンプルの表示に失敗しました：' + e.message, true); }
   // 読み取りの部分（core）が読み込めなかったとき、原因（エラーと場所）を画面に出す
-  if (!window.__coreOk) setTimeout(() => setStatus(`アプリの読み取り部分を読み込めませんでした：${window.__coreErr || '原因不明'}。この画面を管理者に送ってください。`, true), 1500);
+  // 壊れている場所の文字（実際に届いたスクリプトの中身）を取り出す。印の行＝読み取り部分の1行目
+  function coreErrSnippet(mark = window.__coreMark, ok = 'window.__coreOk = true') {
+    try {
+      const at = window.__coreAt, m = String(mark || '').match(/:(\d+):\d+\)?\s*(\n|$)/);
+      const sc = [...document.scripts].find(x => x.text.includes(ok) && !x.text.includes('__coreSnip'));
+      if (!at || !m || !sc) return '';
+      const lines = sc.text.split('\n'), k = at[0] - Number(m[1]), ln = lines[k];
+      if (ln == null) return `（場所：${k}行目／全${lines.length}行）`;
+      const c = Math.max(0, (at[1] || 1) - 1), cut = t => t.replace(/\s+/g, ' ');
+      return `［${k}行目：…${cut(ln.slice(Math.max(0, c - 50), c))}【ここ】${cut(ln.slice(c, c + 40))}…］`;
+    } catch (e) { return ''; }
+  }
+  window.__coreSnip = () => coreErrSnippet();
+  if (!window.__coreOk) setTimeout(() => setStatus(`アプリの読み取り部分を読み込めませんでした：${window.__coreErr || '原因不明'}${coreErrSnippet()}。この画面を管理者に送ってください。`, true), 1500);
   if (GAS) startDrive();
   else store.getK('history').then(h => { HIST = h || null; return store.get(); }).then(async v0 => {
     let v = toStore(v0);
@@ -3761,7 +3779,7 @@ window.__coreOk = true;
         for (const [a, ids] of Object.entries(byArea)) { try { movedAll += (await call('archiveFiles', a, ids)) || 0; } catch (e) { console.warn('古いファイルを移せませんでした（編集権限がない場合）', e); } }
         if (movedAll && !stale()) setStatus($('status').textContent + `　使わなくなった古いファイル${movedAll}件を「過去/置き換え済み」へ移しました。`);
       }
-    } catch (e) { console.error(e); if (!stale()) setStatus(`「${label}」を読み込めませんでした：${e.message || e}。` + (window.__coreOk ? '' : `（読み取り部分のエラー：${window.__coreErr || '原因不明'}。この画面を管理者に送ってください）`) + (shownLabel ? `画面は「${shownLabel}」の表示のままです。` : ''), true); }
+    } catch (e) { console.error(e); if (!stale()) setStatus(`「${label}」を読み込めませんでした：${e.message || e}。` + (window.__coreOk ? '' : `（読み取り部分のエラー：${window.__coreErr || '原因不明'}${window.__coreSnip ? window.__coreSnip() : ''}。この画面を管理者に送ってください）`) + (shownLabel ? `画面は「${shownLabel}」の表示のままです。` : ''), true); }
     if (!stale()) $('driveLoad').disabled = false;
   }
   $('driveLoad').addEventListener('click', loadDrive);

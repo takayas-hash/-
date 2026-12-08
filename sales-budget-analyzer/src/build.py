@@ -27,6 +27,10 @@ t = t.replace('/*VER*/', ver)
 _i = t.index('async function readOneInner'); _j = t.index('\n  }\n', _i)
 pver = hashlib.sha1((c + t[_i:_j]).encode('utf-8')).hexdigest()[:7]
 t = t.replace('/*PVER*/', pver)
+# 各店の推移表をまとめる部分は別の<script>へ（Apps Script で読めなくても、ほかの機能は動くように）
+_a = c.index('// ==MERGE-START=='); _b = c.index('// ==MERGE-END==')
+c_merge = c[_a:_b]; c = c[:_a] + c[_b:]
+t = t.replace('/*MERGE*/', c_merge)
 page = t.replace('/*CORE*/', c)
 # Apps Script の HtmlService は「<?」をテンプレートの記号として扱い、その先のスクリプトが壊れる（「SHEET_CUR is not defined」）
 if '<?' in page: raise SystemExit('ページに「<?」があります。\'<\' + \'?\' のように分けて書いてください: 行 ' + str(page[:page.index('<?')].count('\n') + 1))

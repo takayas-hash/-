@@ -1156,6 +1156,7 @@ function copySheetToExcelJS(XLSX, wb, name, ws, C) {
   }
   return out;
 }
+// ==MERGE-START== （ここから ==MERGE-END== までは、ページでは別の<script>に入れる。読めなくてもアプリ全体は止まらない）
 /**
  * xlsx のシートを、書式ごと（中身のXMLをそのまま）1つのファイルにまとめる。部門別推移表を「そのまま」まとめる用。
  * parts = [{ buf（ArrayBuffer/Uint8Array）, sheet（元のシート名。省略で先頭）, name（まとめた後のシート名）}]
@@ -1165,13 +1166,13 @@ function mergeXlsxSheets(CFB, parts) {
   const dec = new TextDecoder('utf-8'), enc = new TextEncoder();
   const rd = (z, p) => { const f = CFB.find(z, p) || CFB.find(z, '/' + p); return f && f.content ? dec.decode(f.content instanceof Uint8Array ? f.content : new Uint8Array(f.content)) : null; };
   const attr = (s, a) => { const m = s.match(new RegExp('\\s' + a + '="([^"]*)"')); return m ? m[1] : null; };
-  const xesc = s => String(s).replace(/&/g, '&amp;').replace(/\x3c/g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const xesc = s => String(s).replace(/\x26/g, '\x26amp;').replace(/\x3c/g, '\x26lt;').replace(/>/g, '\x26gt;').replace(/"/g, '\x26quot;');
   const list = (xml, tag, item) => { const m = xml.match(new RegExp('\x3c' + tag + '\\b[^>]*?(?:/>|>([\\s\\S]*?)\x3c/' + tag + '>)')); if (!m) return null;
     const body = m[1] || '', items = body.match(new RegExp('\x3c' + item + '\\b[^>]*?(?:/>|>[\\s\\S]*?\x3c/' + item + '>)', 'g')) || []; return { full: m[0], items }; };
   const pkgs = parts.map(p => {
     const z = CFB.read(p.buf instanceof Uint8Array ? p.buf : new Uint8Array(p.buf), { type: 'array' });
     const wbx = rd(z, 'xl/workbook.xml'), rels = rd(z, 'xl/_rels/workbook.xml.rels') || '';
-    const sheets = (wbx.match(/\x3csheet\b[^>]*\/>/g) || []).map((s, i) => ({ i, name: attr(s, 'name').replace(/&amp;/g, '&'), rid: attr(s, 'r:id') }));
+    const sheets = (wbx.match(/\x3csheet\b[^>]*\/>/g) || []).map((s, i) => ({ i, name: attr(s, 'name').replace(/\x26amp;/g, '\x26'), rid: attr(s, 'r:id') }));
     const sh = p.sheet != null ? sheets.find(s => s.name === p.sheet) || sheets[0] : sheets[0];
     const rel = (rels.match(/\x3cRelationship\b[^>]*\/>/g) || []).find(r => attr(r, 'Id') === sh.rid);
     let target = attr(rel, 'Target').replace(/^\//, ''); if (!/^xl\//.test(target)) target = 'xl/' + target;
@@ -1237,7 +1238,7 @@ function mergeXlsxSheets(CFB, parts) {
   if (styles) add('xl/styles.xml', styles);
   const theme = (base.z.FullPaths || []).find(p => /xl\/theme\/theme\d*\.xml$/.test(p)); const themeXml = theme ? rd(base.z, theme.replace(/^Root Entry\//, '').replace(/^\//, '')) : null;
   if (themeXml) add('xl/theme/theme1.xml', themeXml);
-  const names = pkgs.flatMap((k, i) => k.names.map(d => d.replace(/\slocalSheetId="\d+"/, ` localSheetId="${i}"`).replace(new RegExp(`'?${k.oldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'?!`, 'g'), `'${sheetNames[i].replace(/'/g, "''")}'!`)));
+  const names = pkgs.flatMap((k, i) => k.names.map(d => d.replace(/\slocalSheetId="\d+"/, ` localSheetId="${i}"`).replace(new RegExp(`'?${k.oldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$\x26')}'?!`, 'g'), `'${sheetNames[i].replace(/'/g, "''")}'!`)));
   add('xl/workbook.xml', `${H}\x3cworkbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">\x3cbookViews>\x3cworkbookView activeTab="0"/>\x3c/bookViews>\x3csheets>${sheetNames.map((n, i) => `\x3csheet name="${xesc(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}\x3c/sheets>${names.length ? `\x3cdefinedNames>${names.join('')}\x3c/definedNames>` : ''}\x3ccalcPr fullCalcOnLoad="1"/>\x3c/workbook>`);
   const n = sheetNames.length, R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   add('xl/_rels/workbook.xml.rels', `${H}\x3cRelationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheetNames.map((s, i) => `\x3cRelationship Id="rId${i + 1}" Type="${R}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}\x3cRelationship Id="rId${n + 1}" Type="${R}/sharedStrings" Target="sharedStrings.xml"/>${styles ? `\x3cRelationship Id="rId${n + 2}" Type="${R}/styles" Target="styles.xml"/>` : ''}${themeXml ? `\x3cRelationship Id="rId${n + 3}" Type="${R}/theme" Target="theme/theme1.xml"/>` : ''}\x3c/Relationships>`);
@@ -1246,6 +1247,7 @@ function mergeXlsxSheets(CFB, parts) {
   add('[Content_Types].xml', `${H}\x3cTypes xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\x3cDefault Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\x3cDefault Extension="xml" ContentType="application/xml"/>\x3cOverride PartName="/xl/workbook.xml" ContentType="${CT}.sheet.main+xml"/>${sheetNames.map((s, i) => `\x3cOverride PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${CT}.worksheet+xml"/>`).join('')}\x3cOverride PartName="/xl/sharedStrings.xml" ContentType="${CT}.sharedStrings+xml"/>${styles ? `\x3cOverride PartName="/xl/styles.xml" ContentType="${CT}.styles+xml"/>` : ''}${themeXml ? '\x3cOverride PartName="/xl/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>' : ''}\x3c/Types>`);
   return CFB.write(out, { fileType: 'zip', type: 'array', compression: true });
 }
+// ==MERGE-END==
 function plSheetName(name, used) { let b = String(name || 'シート').replace(/[\\\/\?\*\[\]:]/g, '').slice(0, 28) || 'シート', n = b, i = 2; while (used.has(n)) n = `${b}(${i++})`; used.add(n); return n; }
 /** 費用の差（＋＝予算より多い）。売上用の色分け（＋青・▲赤）にならないよう全角の＋／－ */
 const cman = v => (v >= 0 ? '＋' : '－') + man(Math.abs(v)), cpt = v => (v >= 0 ? '＋' : '－') + Math.abs(v * 100).toFixed(2) + 'pt';
