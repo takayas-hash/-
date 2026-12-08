@@ -6430,7 +6430,9 @@ if (typeof module !== 'undefined') module.exports = { staffShortDays, staffShort
         $('driveArea').innerHTML = '<option value="">見られるエリアがありません</option>';
         setStatus(cfg.error ? cfg.error : `見られるエリアのフォルダがありません。${who ? `いま「${who}」としてアプリを開いています。` : 'だれのアカウントで開いているか取得できませんでした（会社のアカウントでログインしているか確認してください）。'}`
           + (d.total ? `アプリに登録されたエリア${d.total}件（${(d.names || []).slice(0, 8).join('・')}${d.total > 8 ? '…' : ''}）のどれも、このアカウントでは開けませんでした。` : '')
-          + (d.drive && d.drive !== true ? `【原因】このアカウントではGoogleドライブ自体が使えません（${d.drive}）。会社のGoogle Workspace管理者に、このアカウントのドライブを有効にしてもらう必要があります。` : '')
+          + (d.drive && d.drive !== true ? (/permission|権限|scope|auth/i.test(d.drive)
+            ? `【原因】最初に開いたときの承認で、ドライブの権限が許可されていません（${d.drive}）。https://myaccount.google.com/connections で「予算差異アナライザー」のアクセスを削除してからアプリを開き直し、承認画面ではすべての項目にチェックを入れて「許可」してください。`
+            : `【原因】このアカウントではGoogleドライブ自体が使えません（${d.drive}）。会社のGoogle Workspace管理者に、このアカウントのドライブを有効にしてもらう必要があります。`) : '')
           + (d.errs && d.errs.length ? `【開けなかった理由】${d.errs.join('／')}。` : '')
           + `管理者に、このアカウントがエリアのフォルダに共有されているか確認してもらってください。共有されている場合は、ブラウザで別のGoogleアカウントにもログインしていないか確認し、会社のアカウントだけで開き直してください（シークレットウィンドウで開くと確実です）。`, true);
         return;
@@ -6458,7 +6460,7 @@ if (typeof module !== 'undefined') module.exports = { staffShortDays, staffShort
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = '2679121'; // 版（build.py が書き込む）
+  const APP_VERSION = '87ec06e'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
