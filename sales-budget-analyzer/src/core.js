@@ -992,6 +992,39 @@ function plView(pls, codes, ym, cum) {
   if (missing.length === use.length) return null;
   return { items, B, A, P, fore, closedN, n: use.length - missing.length, missing, months, ks, baseOf };
 }
+/* ===== 元帳（全店の勘定科目ごとの明細。1ファイル＝1か月） ===== */
+function isLedgerSheet(XLSX, ws) {
+  const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null, sheetRows: 5 });
+  return headerIndex(aoa, ['部門コード', '勘定科目名', '借方金額', '貸方金額'], 5) >= 0;
+}
+/**
+ * 元帳：{ ym, stores:{code:name}, accs:{code:name}, v:[取引先], rows:[[店コード, 科目コード, 日(YYYYMMDD), 取引先の番号, 摘要, 金額(借方−貸方), 備考]] }
+ * 取引先名の後ろの番号（「㈱○○　27488」）は除く
+ */
+function extractLedger(XLSX, ws) {
+  const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
+  const hr = headerIndex(aoa, ['部門コード', '勘定科目名', '借方金額', '貸方金額'], 5); if (hr < 0) return null;
+  const H = aoa[hr].map(v => String(v == null ? '' : v).trim()), c = n => H.indexOf(n);
+  const C = { code: c('部門コード'), store: c('部門名'), acc: c('勘定科目コード'), accN: c('勘定科目名'), date: c('取引年月日'), vend: c('取引先名'), memo: c('摘要'), dr: c('借方金額'), cr: c('貸方金額'), note: c('備考') };
+  const t = v => String(v == null ? '' : v).trim(), stores = {}, accs = {}, vIdx = {}, v = [], rows = [], ymc = {};
+  for (let i = hr + 1; i < aoa.length; i++) {
+    const r = aoa[i]; if (!r || r[C.code] == null || r[C.code] === '') continue;
+    const code = t(r[C.code]).replace(/^0+(?=\d)/, ''), ac = t(r[C.acc]) || t(r[C.accN]);
+    if (!stores[code]) stores[code] = t(r[C.store]).replace(/^焼肉[\s　]*/, '').replace(/店$/, '');
+    if (!accs[ac]) accs[ac] = t(r[C.accN]);
+    let d = r[C.date]; d = d instanceof Date ? d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate() : parseInt(t(d).replace(/[\/-]/g, ''), 10) || 0;
+    if (d) { const k = Math.floor(d / 100); ymc[k] = (ymc[k] || 0) + 1; }
+    const nk = x => x.normalize('NFKC'); // 半角カナ（ｼﾝﾌﾟﾛﾒﾝﾃ㈱）を読みやすく（シンプロメンテ(株)）
+    const vn = nk(t(r[C.vend])).replace(/[\s　]+\d+$/, '');
+    let vi = vIdx[vn]; if (vi == null) { vi = vIdx[vn] = v.length; v.push(vn); }
+    const amt = plNum(r[C.dr]) - plNum(r[C.cr]);
+    rows.push([code, ac, d, vi, nk(t(r[C.memo])), amt, C.note >= 0 ? nk(t(r[C.note])) : '']);
+  }
+  const top = Object.entries(ymc).sort((a, b) => b[1] - a[1])[0];
+  if (!top || !rows.length) return null;
+  const ym = `${String(top[0]).slice(0, 4)}-${String(top[0]).slice(4, 6)}`;
+  return { ym, stores, accs, v, rows };
+}
 /** シート名（31文字まで・使えない記号を除く・重ならない） */
 function plSheetName(name, used) { let b = String(name || 'シート').replace(/[\\\/\?\*\[\]:]/g, '').slice(0, 28) || 'シート', n = b, i = 2; while (used.has(n)) n = `${b}(${i++})`; used.add(n); return n; }
 /** 費用の差（＋＝予算より多い）。売上用の色分け（＋青・▲赤）にならないよう全角の＋／－ */
@@ -3209,4 +3242,4 @@ function wdLines(lines, w) {
   });
   return out;
 }
-if (typeof module !== 'undefined') module.exports = { plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };

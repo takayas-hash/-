@@ -94,6 +94,7 @@ section.card { background: var(--panel); border: 1px solid var(--line); border-r
 .pill.ok { background: color-mix(in oklab, var(--pos) 18%, transparent); color: var(--pos-ink); }
 .pill.ng { background: color-mix(in oklab, var(--neg) 18%, transparent); color: var(--neg-ink); }
 
+td.ld-sel { background: var(--hl, rgba(0,0,0,.05)); font-weight: 700; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .seg button { font: inherit; font-size: .85rem; border: 0; background: transparent; color: var(--fg); padding: 6px 12px; cursor: pointer; }
 .seg button:disabled { color: var(--muted); opacity: .5; cursor: not-allowed; }
@@ -374,6 +375,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     <button type="button" role="tab" id="tabSales" aria-selected="true">売上分析</button>
     <button type="button" role="tab" id="tabCost" aria-selected="false">原価分析</button>
     <button type="button" role="tab" id="tabPL" aria-selected="false">損益</button>
+    <button type="button" role="tab" id="tabLedger" aria-selected="false">元帳</button>
     <button type="button" role="tab" id="tabLabor" aria-selected="false">人（労働時間・雑給）</button>
     <button type="button" role="tab" id="tabShift" aria-selected="false">シフト</button>
     <button type="button" role="tab" id="tabGuest" aria-selected="false">NPS・満卓率</button>
@@ -442,6 +444,27 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       <h3 style="margin-top:14px">月ごとの推移</h3>
       <p class="small muted" style="margin:2px 0 8px">期の各月。締まっていない月は見通し（斜体）。</p>
       <div class="tbl"><table id="plTrend"></table></div>
+    </div>
+  </section>
+
+  <section class="card" id="ldCard" data-tab="ledger" hidden>
+    <div class="row">
+      <div><div class="label">元帳（勘定科目ごとの明細）</div><h2 id="ldTitle"></h2><div class="small muted" id="ldSub"></div></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><select id="ldStore" class="btn ghost" aria-label="店舗"></select><select id="ldAcc" class="btn ghost" aria-label="勘定科目"></select><select id="ldMonth" class="btn ghost" aria-label="月"></select></div>
+    </div>
+    <div id="ldBody">
+      <h3>勘定科目 × 月</h3>
+      <p class="small muted" style="margin:2px 0 8px">金額＝借方−貸方（円）。行をクリックすると、その勘定科目の内訳を下に表示します。</p>
+      <div class="tbl"><table id="ldAccTbl"></table></div>
+      <div id="ldStoreBox">
+        <h3 style="margin-top:14px" id="ldStoreH"></h3>
+        <p class="small muted" style="margin:2px 0 8px">数字をクリックすると、その店・月の明細を表示します。</p>
+        <div class="tbl"><table id="ldStoreTbl"></table></div>
+      </div>
+      <h3 style="margin-top:14px" id="ldVendH"></h3>
+      <div class="tbl"><table id="ldVendTbl"></table></div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-top:14px"><h3 id="ldDetH" style="margin:0"></h3><input id="ldQ" type="search" class="btn ghost" placeholder="取引先・摘要で絞り込み" aria-label="明細の絞り込み" style="min-width:220px;text-align:left"></div>
+      <div class="tbl"><table id="ldDetTbl"></table></div>
     </div>
   </section>
 
@@ -1624,6 +1647,39 @@ function plView(pls, codes, ym, cum) {
   const baseOf = {}; let base = null; items.forEach(it => { if (it.n === '売上高' || it.n === '総時間') base = it.n; baseOf[it.n] = plRatioDef(it.n) || it.n === base ? null : base; });
   if (missing.length === use.length) return null;
   return { items, B, A, P, fore, closedN, n: use.length - missing.length, missing, months, ks, baseOf };
+}
+/* ===== 元帳（全店の勘定科目ごとの明細。1ファイル＝1か月） ===== */
+function isLedgerSheet(XLSX, ws) {
+  const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null, sheetRows: 5 });
+  return headerIndex(aoa, ['部門コード', '勘定科目名', '借方金額', '貸方金額'], 5) >= 0;
+}
+/**
+ * 元帳：{ ym, stores:{code:name}, accs:{code:name}, v:[取引先], rows:[[店コード, 科目コード, 日(YYYYMMDD), 取引先の番号, 摘要, 金額(借方−貸方), 備考]] }
+ * 取引先名の後ろの番号（「㈱○○　27488」）は除く
+ */
+function extractLedger(XLSX, ws) {
+  const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
+  const hr = headerIndex(aoa, ['部門コード', '勘定科目名', '借方金額', '貸方金額'], 5); if (hr < 0) return null;
+  const H = aoa[hr].map(v => String(v == null ? '' : v).trim()), c = n => H.indexOf(n);
+  const C = { code: c('部門コード'), store: c('部門名'), acc: c('勘定科目コード'), accN: c('勘定科目名'), date: c('取引年月日'), vend: c('取引先名'), memo: c('摘要'), dr: c('借方金額'), cr: c('貸方金額'), note: c('備考') };
+  const t = v => String(v == null ? '' : v).trim(), stores = {}, accs = {}, vIdx = {}, v = [], rows = [], ymc = {};
+  for (let i = hr + 1; i < aoa.length; i++) {
+    const r = aoa[i]; if (!r || r[C.code] == null || r[C.code] === '') continue;
+    const code = t(r[C.code]).replace(/^0+(?=\d)/, ''), ac = t(r[C.acc]) || t(r[C.accN]);
+    if (!stores[code]) stores[code] = t(r[C.store]).replace(/^焼肉[\s　]*/, '').replace(/店$/, '');
+    if (!accs[ac]) accs[ac] = t(r[C.accN]);
+    let d = r[C.date]; d = d instanceof Date ? d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate() : parseInt(t(d).replace(/[\/-]/g, ''), 10) || 0;
+    if (d) { const k = Math.floor(d / 100); ymc[k] = (ymc[k] || 0) + 1; }
+    const nk = x => x.normalize('NFKC'); // 半角カナ（ｼﾝﾌﾟﾛﾒﾝﾃ㈱）を読みやすく（シンプロメンテ(株)）
+    const vn = nk(t(r[C.vend])).replace(/[\s　]+\d+$/, '');
+    let vi = vIdx[vn]; if (vi == null) { vi = vIdx[vn] = v.length; v.push(vn); }
+    const amt = plNum(r[C.dr]) - plNum(r[C.cr]);
+    rows.push([code, ac, d, vi, nk(t(r[C.memo])), amt, C.note >= 0 ? nk(t(r[C.note])) : '']);
+  }
+  const top = Object.entries(ymc).sort((a, b) => b[1] - a[1])[0];
+  if (!top || !rows.length) return null;
+  const ym = `${String(top[0]).slice(0, 4)}-${String(top[0]).slice(4, 6)}`;
+  return { ym, stores, accs, v, rows };
 }
 /** シート名（31文字まで・使えない記号を除く・重ならない） */
 function plSheetName(name, used) { let b = String(name || 'シート').replace(/[\\\/\?\*\[\]:]/g, '').slice(0, 28) || 'シート', n = b, i = 2; while (used.has(n)) n = `${b}(${i++})`; used.add(n); return n; }
@@ -3842,7 +3898,7 @@ function wdLines(lines, w) {
   });
   return out;
 }
-if (typeof module !== 'undefined') module.exports = { plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
 
 </script>
 <script>
@@ -3914,7 +3970,7 @@ if (typeof module !== 'undefined') module.exports = { plView, plDir, PL_MAIN, bu
    * このブラウザの IndexedDB に置き、45日使わなかったものは消す
    */
   /* ---------- 読み取り結果の共有（共有ドライブの「読み取り結果」フォルダ）：使う項目だけを JSON にして gzip 圧縮 ---------- */
-  const PC_VER = '79a9d2b'; // 読み取り方の版（build.py が core.js と readOneInner から作る。画面だけの変更では変わらない）
+  const PC_VER = 'eb5dc38'; // 読み取り方の版（build.py が core.js と readOneInner から作る。画面だけの変更では変わらない）
   const PC_OK = typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined';
   // 日付・NaN などは JSON にすると壊れるので印を付けて残す
   const pcRep = function (k, v) { const raw = this[k]; if (raw instanceof Date) return { $d: isNaN(raw) ? null : raw.getTime() }; if (typeof raw === 'number' && !isFinite(raw)) return { $n: String(raw) }; if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw) || (typeof File !== 'undefined' && raw instanceof File)) return undefined; return v; };
@@ -3998,6 +4054,8 @@ if (typeof module !== 'undefined') module.exports = { plView, plDir, PL_MAIN, bu
     if (isNpsBook(XLSX, wb)) return { name: f.name, nps: extractNps(XLSX, wb) };
     // 満卓率（【58期11月】時間帯月平均・時間帯週別のシート）
     if (isMantakuBook(wb)) return { name: f.name, mantaku: extractMantaku(XLSX, wb) };
+    // 元帳（全店の勘定科目ごとの明細）
+    { const n0 = wb.SheetNames.find(n => isLedgerSheet(XLSX, wb.Sheets[n])); if (n0) { const L = extractLedger(XLSX, wb.Sheets[n0]); if (L) return { name: f.name, ledger: L }; } }
     // 損益（部門別推移表）：店舗ごとのシート。期の各月の前年実績・予算・実績
     const pls = wb.SheetNames.filter(n => isPLSheet(XLSX, wb.Sheets[n])).map(n => extractPL(XLSX, wb.Sheets[n], n)).filter(Boolean);
     if (pls.length) return { name: f.name, pl: pls };
@@ -4189,6 +4247,7 @@ if (typeof module !== 'undefined') module.exports = { plView, plDir, PL_MAIN, bu
       + (GAS && (EV || EV_ERR) ? `<li><span class="label">出来事表</span> ${EV ? `読み込み済み <span class="muted">${Object.keys(EV.stores || {}).length}店・期間限定${(EV.fairs || []).length}件・販促${(EV.promos || []).length}件</span>` : `<span class="neg">読めませんでした（${esc(EV_ERR)}）</span>`}</li>` : '')
       + (S.nps ? `<li><span class="label">NPS</span> ${esc(S.nps.name)} <span class="muted">${esc(S.nps.data.period)}・${Object.keys(S.nps.data.stores).length}店</span></li>` : '<li class="muted"><span class="label">NPS（訪問資料に使う）</span> なし</li>')
       + (S.mantaku ? `<li><span class="label">満卓率</span> ${esc(S.mantaku.name)} <span class="muted">${S.mantaku.data.latest ? ymTxt(S.mantaku.data.latest) + 'まで' : ''}・${Object.keys(S.mantaku.data.months).length}か月分</span></li>` : '<li class="muted"><span class="label">満卓率</span> なし</li>')
+      + (Object.keys(LEDGER).length ? `<li><span class="label">元帳</span> ${Object.keys(LEDGER).sort().map(k => esc(LEDGER[k].name)).join('・')} <span class="muted">${Object.keys(LEDGER).sort().map(k => Number(k.slice(5, 7)) + '月').join('・')}（元帳タブで見られます）</span></li>` : '')
       + (S.pl ? `<li><span class="label">損益（予算）</span> ${esc(S.pl.name)} <span class="muted">${S.pl.rows.length}店・実績は${(r => r ? r.replace('-', '年').replace(/^(\d+年)0?/, '$1') + '月' : 'なし')(S.pl.rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, ''))}まで</span> <button type="button" class="btn ghost" id="plXlsx" style="padding:2px 10px;font-size:12px">エリア損益をExcelでダウンロード</button></li>` : '<li class="muted"><span class="label">損益（原価・雑給の予算）</span> なし</li>')
       + (S.master ? `<li><span class="label">店舗情報</span> ${esc(S.master.name)} <span class="muted">${S.master.rows.length}店・FC企業${new Set(S.master.rows.filter(r => r.company).map(r => r.company)).size}社</span></li>` : '<li class="muted"><span class="label">店舗情報（FC企業別に使う）</span> なし</li>')
       + ((S.invFiles || []).length ? `<li><span class="label">原価管理表</span> ${S.invFiles.map(x => esc(x.name)).join('、')} <span class="muted">${sum(S.invFiles, x => x.rows.length)}店・${fmtYM(S.invFiles[0].rows)}</span></li>` : '<li class="muted"><span class="label">原価管理表</span> なし</li>');
@@ -4354,6 +4413,7 @@ if (typeof module !== 'undefined') module.exports = { plView, plDir, PL_MAIN, bu
       for (const g of got) {
         if (g.shift) { shiftLocal(g.shift); continue; }
         if (g.members) { MEM = g.members; continue; }
+        if (g.ledger) { const o = LEDGER[g.ledger.ym]; if (!o || (g.mtime || 0) >= (o.mtime || 0)) LEDGER[g.ledger.ym] = { ...g.ledger, name: g.name, mtime: g.mtime || 0 }; continue; }
         const k = kOf(g);
         if (g.cur) { const m = M(k); m.cur = { name: g.name, rows: g.cur, file: g.file }; m.prev = g.prev.length ? { name: g.name + '（前年シート）', rows: g.prev, file: g.file, sheet: 'prev' } : (m.prev || null); loadedCur.push(k); }
         else if (g.raw) { if (isPrevRaw(k)) M(k + 12).prev = { name: g.name, rows: g.raw, file: g.file }; else { M(k).cur = { name: g.name, rows: g.raw, file: g.file }; loadedCur.push(k); } }
@@ -4614,11 +4674,13 @@ if (typeof module !== 'undefined') module.exports = { plView, plDir, PL_MAIN, bu
     $('tabSales').setAttribute('aria-selected', tab === 'sales'); $('tabCost').setAttribute('aria-selected', tab === 'cost'); $('tabLabor').setAttribute('aria-selected', tab === 'labor'); $('tabShift').setAttribute('aria-selected', tab === 'shift'); $('tabTenure').setAttribute('aria-selected', tab === 'tenure'); $('tabGuest').setAttribute('aria-selected', tab === 'guest'); $('tabCompany').setAttribute('aria-selected', tab === 'company'); $('tabPerf').setAttribute('aria-selected', tab === 'perf');
     $('tabPerf').hidden = !perfOn();
     if (tab === 'perf' && !perfOn()) { tab = 'sales'; document.querySelectorAll('[data-tab]').forEach(el => { el.hidden = el.dataset.tab !== tab; }); $('tabSales').setAttribute('aria-selected', true); $('tabPerf').setAttribute('aria-selected', false); }
-    $('tabPL').setAttribute('aria-selected', tab === 'pl');
-    $('storeCard').hidden = tab === 'company' || tab === 'perf' || tab === 'pl'; $('storeSelWrap').hidden = $('storeCard').hidden;
-    document.querySelector('#storeTbl').closest('section').hidden = tab === 'perf' || tab === 'pl';
+    $('tabPL').setAttribute('aria-selected', tab === 'pl'); $('tabLedger').setAttribute('aria-selected', tab === 'ledger');
+    const own = tab === 'company' || tab === 'perf' || tab === 'pl' || tab === 'ledger';
+    $('storeCard').hidden = own; $('storeSelWrap').hidden = $('storeCard').hidden;
+    document.querySelector('#storeTbl').closest('section').hidden = tab === 'perf' || tab === 'pl' || tab === 'ledger';
     document.querySelectorAll('[data-tab]').forEach(el => { el.hidden = el.dataset.tab !== tab; });
     if (tab === 'pl') { $('planBanner').hidden = true; renderPL(); return; }
+    if (tab === 'ledger') { $('planBanner').hidden = true; renderLedger(); return; }
     // 予測月：売上の見込み（予算×直近の予算比）と、勤務予定による労働時間・標準比だけを出す
     $('planBanner').hidden = !R.plan;
     if (R.plan) {
@@ -5392,6 +5454,80 @@ if (typeof module !== 'undefined') module.exports = { plView, plDir, PL_MAIN, bu
     return { P, days };
   }
   const perfDayTxt = d => `${d.getMonth() + 1}月${d.getDate()}日（${WEEKDAYS[(d.getDay() + 6) % 7]}）`;
+  /* ---------- 元帳タブ ---------- */
+  const LEDGER = {}; // 月（'2026-10'）→ 元帳。共通フォルダの全店分。表示はいま開いている店だけ
+  let ldStore = '*', ldAcc = '', ldYm = '';
+  const ldYmTxt = k => `${Number(k.slice(0, 4))}年${Number(k.slice(5, 7))}月`, ldM = k => `${Number(k.slice(5, 7))}月`;
+  const ldN = v => Math.round(v).toLocaleString('ja-JP');
+  function ldCtx() {
+    const yms = Object.keys(LEDGER).sort();
+    const inScope = R ? R.stores.map(s => s.code) : [];
+    const have = new Set(yms.flatMap(k => Object.keys(LEDGER[k].stores)));
+    let codes = inScope.filter(c => have.has(c)); if (!codes.length && !R) codes = [...have];
+    const nameOf = c => { const s = R && R.stores.find(x => x.code === c); if (s) return s.name; for (const k of yms) if (LEDGER[k].stores[c]) return LEDGER[k].stores[c]; return c; };
+    return { yms, codes, nameOf };
+  }
+  // 店・科目・月の合計（rows を1回なめる）
+  function ldAgg(yms, codes) {
+    const cs = new Set(codes), byAcc = {}, byStore = {}, accName = {};
+    yms.forEach(k => { const L = LEDGER[k]; Object.assign(accName, L.accs);
+      L.rows.forEach(r => { if (!cs.has(r[0])) return; const a = r[1];
+        const x = (byAcc[a] = byAcc[a] || {}); x[k] = (x[k] || 0) + r[5];
+        const y = ((byStore[a] = byStore[a] || {})[r[0]] = byStore[a][r[0]] || {}); y[k] = (y[k] || 0) + r[5]; }); });
+    return { byAcc, byStore, accName };
+  }
+  function renderLedger() {
+    const C = ldCtx(), msg = t => { $('ldTitle').textContent = ''; $('ldSub').innerHTML = t; $('ldBody').hidden = true; ['ldStore', 'ldAcc', 'ldMonth'].forEach(id => { $(id).innerHTML = ''; }); };
+    $('areaTitle').textContent = '元帳';
+    if (!C.yms.length) { msg('元帳が読み込まれていません。会計システムから出した月ごとの元帳（「部門コード・勘定科目名・取引先名・摘要・借方金額・貸方金額」のある xlsx）を<b>共通フォルダ</b>に入れて、読み込み直してください。1ファイル＝1か月、全店分のままで大丈夫です（各AMには自分のエリアの店だけが表示されます）。'); return; }
+    if (!C.codes.length) { msg('いま開いているエリアの店舗が、元帳に見つかりません。'); return; }
+    $('ldBody').hidden = false;
+    if (ldStore !== '*' && !C.codes.includes(ldStore)) ldStore = '*';
+    const scope = ldStore === '*' ? C.codes : [ldStore];
+    const A = ldAgg(C.yms, scope), accs = Object.keys(A.byAcc).sort((a, b) => a.localeCompare(b, 'ja', { numeric: true }));
+    if (!accs.includes(ldAcc)) ldAcc = accs.find(a => A.accName[a] === '修繕費') || accs[0] || '';
+    if (!C.yms.includes(ldYm)) ldYm = C.yms[C.yms.length - 1];
+    $('ldStore').innerHTML = (C.codes.length > 1 ? `<option value="*">エリアの全店（${C.codes.length}店）</option>` : '') + C.codes.map(c => `<option value="${esc(c)}">${esc(C.nameOf(c))}</option>`).join(''); $('ldStore').value = C.codes.length > 1 ? ldStore : C.codes[0];
+    $('ldAcc').innerHTML = accs.map(a => `<option value="${esc(a)}">${esc(A.accName[a] || a)}</option>`).join(''); $('ldAcc').value = ldAcc;
+    $('ldMonth').innerHTML = C.yms.map(k => `<option value="${k}">${ldYmTxt(k)}</option>`).join(''); $('ldMonth').value = ldYm;
+    const sName = ldStore === '*' ? `${shownLabel || (R && R.scopeLabel) || 'エリア'}の全店（${C.codes.length}店）` : C.nameOf(ldStore), aName = A.accName[ldAcc] || ldAcc;
+    $('ldTitle').textContent = `${sName}　${aName}`;
+    $('ldSub').textContent = `元帳は${ldYmTxt(C.yms[0])}${C.yms.length > 1 ? `〜${ldYmTxt(C.yms[C.yms.length - 1])}（${C.yms.length}か月）` : 'のみ'}。${C.yms.map(k => LEDGER[k].name).join('・')}`;
+    const head = `<thead><tr><th></th>${C.yms.map(k => `<th class="n">${ldM(k)}</th>`).join('')}${C.yms.length > 1 ? '<th class="n">合計</th><th class="n">月平均</th>' : ''}</tr></thead>`;
+    const cells = (o, sel) => { const vs = C.yms.map(k => o[k] || 0), tot = vs.reduce((a, b) => a + b, 0);
+      return C.yms.map((k, i) => `<td class="n${sel && k === ldYm ? ' ld-sel' : ''}" data-ym="${k}">${vs[i] ? ldN(vs[i]) : '<span class="muted">0</span>'}</td>`).join('') + (C.yms.length > 1 ? `<td class="n"><b>${ldN(tot)}</b></td><td class="n muted">${ldN(tot / C.yms.length)}</td>` : ''); };
+    // 勘定科目 × 月
+    $('ldAccTbl').innerHTML = head + '<tbody>' + accs.map(a => `<tr class="pick" tabindex="0" data-acc="${esc(a)}" aria-selected="${a === ldAcc}"><td style="white-space:nowrap">${esc(A.accName[a] || a)}</td>${cells(A.byAcc[a], a === ldAcc)}</tr>`).join('') + '</tbody>';
+    $('ldAccTbl').querySelectorAll('tr.pick').forEach(tr => { const go = () => { ldAcc = tr.dataset.acc; pref.set('ldAcc', ldAcc); renderLedger(); }; tr.addEventListener('click', go); tr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }); });
+    // 店舗 × 月（その勘定科目）
+    $('ldStoreBox').hidden = ldStore !== '*' || C.codes.length < 2;
+    if (!$('ldStoreBox').hidden) {
+      const A2 = ldAgg(C.yms, C.codes), bs = A2.byStore[ldAcc] || {};
+      $('ldStoreH').textContent = `店舗 × 月（${aName}）`;
+      $('ldStoreTbl').innerHTML = head + '<tbody>' + C.codes.map(c => `<tr data-code="${esc(c)}"><td style="white-space:nowrap">${esc(C.nameOf(c))}</td>${cells(bs[c] || {}, false)}</tr>`).join('')
+        + `<tr style="font-weight:700"><td>合計</td>${cells(A2.byAcc[ldAcc] || {}, false)}</tr></tbody>`;
+      $('ldStoreTbl').querySelectorAll('tr[data-code] td[data-ym]').forEach(td => { td.style.cursor = 'pointer'; td.addEventListener('click', () => { ldStore = td.parentElement.dataset.code; ldYm = td.dataset.ym; renderLedger(); $('ldDetH').scrollIntoView({ behavior: 'smooth', block: 'start' }); }); });
+    }
+    // 取引先 × 月
+    const cs = new Set(scope), byV = {};
+    C.yms.forEach(k => { const L = LEDGER[k]; L.rows.forEach(r => { if (r[1] !== ldAcc || !cs.has(r[0])) return; const vn = L.v[r[3]] || '（取引先なし）'; const o = (byV[vn] = byV[vn] || {}); o[k] = (o[k] || 0) + r[5]; }); });
+    const vs = Object.entries(byV).map(([n, o]) => ({ n, o, t: Object.values(o).reduce((a, b) => a + b, 0) })).sort((a, b) => Math.abs(b.t) - Math.abs(a.t));
+    $('ldVendH').textContent = `取引先 × 月（${aName}${vs.length > 40 ? `・金額の大きい40件／${vs.length}件` : `・${vs.length}件`}）`;
+    $('ldVendTbl').innerHTML = head + '<tbody>' + vs.slice(0, 40).map(x => `<tr><td style="white-space:nowrap">${esc(x.n)}</td>${cells(x.o, true)}</tr>`).join('') + '</tbody>';
+    renderLedgerDetail();
+  }
+  function renderLedgerDetail() {
+    const C = ldCtx(); if (!C.yms.length || !LEDGER[ldYm]) return;
+    const L = LEDGER[ldYm], scope = new Set(ldStore === '*' ? C.codes : [ldStore]), q = $('ldQ').value.trim().toLowerCase();
+    const norm = x => x.normalize('NFKC').toLowerCase(), qq = q ? norm(q) : '';
+    const rs = L.rows.filter(r => r[1] === ldAcc && scope.has(r[0]) && (!qq || norm(`${L.v[r[3]]} ${r[4]} ${r[6]}`).includes(qq))).sort((a, b) => Math.abs(b[5]) - Math.abs(a[5]));
+    const tot = rs.reduce((a, r) => a + r[5], 0), dTxt = d => d ? `${Math.floor(d / 100) % 100}/${d % 100}` : '';
+    $('ldDetH').textContent = `明細（${ldYmTxt(ldYm)}・${L.accs[ldAcc] || ldAcc}・${ldStore === '*' ? '全店' : C.nameOf(ldStore)}）${rs.length}件・合計 ${ldN(tot)}円`;
+    $('ldDetTbl').innerHTML = `<thead><tr><th>日付</th>${ldStore === '*' ? '<th>店舗</th>' : ''}<th>取引先</th><th>摘要</th><th class="n">金額</th><th>備考</th></tr></thead><tbody>`
+      + rs.slice(0, 500).map(r => `<tr><td class="muted">${dTxt(r[2])}</td>${ldStore === '*' ? `<td style="white-space:nowrap">${esc(C.nameOf(r[0]))}</td>` : ''}<td>${esc(L.v[r[3]] || '')}</td><td>${esc(r[4])}</td><td class="n${r[5] < 0 ? ' neg' : ''}">${ldN(r[5])}</td><td class="small muted">${esc(r[6])}</td></tr>`).join('')
+      + (rs.length > 500 ? `<tr><td colspan="6" class="muted">ほか${rs.length - 500}件（絞り込みで探してください）</td></tr>` : '') + '</tbody>';
+  }
+
   /* ---------- 損益タブ ---------- */
   let plSelStore = '*', plSelYm = '', plCumOn = false, plAllOn = false;
   const plN0 = v => v == null || !isFinite(v) ? '－' : Math.round(v).toLocaleString('ja-JP');
@@ -6643,6 +6779,11 @@ if (typeof module !== 'undefined') module.exports = { plView, plDir, PL_MAIN, bu
   $('tabLabor').addEventListener('click', () => setTab('labor'));
   $('tabShift').addEventListener('click', () => setTab('shift'));
   $('tabPL').addEventListener('click', () => setTab('pl'));
+  $('tabLedger').addEventListener('click', () => setTab('ledger'));
+  $('ldStore').addEventListener('change', e => { ldStore = e.target.value; renderLedger(); });
+  $('ldAcc').addEventListener('change', e => { ldAcc = e.target.value; pref.set('ldAcc', ldAcc); renderLedger(); });
+  $('ldMonth').addEventListener('change', e => { ldYm = e.target.value; renderLedger(); });
+  let ldQT = 0; $('ldQ').addEventListener('input', () => { clearTimeout(ldQT); ldQT = setTimeout(renderLedgerDetail, 200); });
   $('plStore').addEventListener('change', e => { plSelStore = e.target.value; renderPL(); });
   $('plMonth').addEventListener('change', e => { plSelYm = e.target.value; renderPL(); });
   [['plOne', false], ['plCum', true]].forEach(([id, v]) => $(id).addEventListener('click', () => { plCumOn = v; pref.set('plCum', v); renderPL(); }));
@@ -6679,7 +6820,7 @@ if (typeof module !== 'undefined') module.exports = { plView, plDir, PL_MAIN, bu
   });
 
   // 前回の表示設定
-  scope = pref.get('scope', 'direct'); areaSel = pref.get('area', ''); detail = pref.get('detail', false); tab = pref.get('tab', 'sales'); plCumOn = pref.get('plCum', false); plAllOn = pref.get('plAll', false); yb = pref.get('yoyBase', 'cust');
+  scope = pref.get('scope', 'direct'); areaSel = pref.get('area', ''); detail = pref.get('detail', false); tab = pref.get('tab', 'sales'); ldAcc = pref.get('ldAcc', ''); plCumOn = pref.get('plCum', false); plAllOn = pref.get('plAll', false); yb = pref.get('yoyBase', 'cust');
   if (detail !== 'sum' && detail !== true) detail = false; modeBtns(); $('copySum').hidden = tab !== 'sales';
   $('ybCust').setAttribute('aria-pressed', yb === 'cust'); $('ybSales').setAttribute('aria-pressed', yb === 'sales');
   try { run(sampleRows(2026), sampleRows(2025)); } catch (e) { console.error(e); setStatus('サンプルの表示に失敗しました：' + e.message, true); }
@@ -6745,7 +6886,7 @@ if (typeof module !== 'undefined') module.exports = { plView, plDir, PL_MAIN, bu
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = '3a5a294'; // 版（build.py が書き込む）
+  const APP_VERSION = '0884d3b'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
