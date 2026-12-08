@@ -3757,17 +3757,19 @@ window.__mergeOk = true;
         for (let i = need.length - 1; i >= 0; i--) { const { m, k } = need[i], g = got[pcKey(m)]; if (!g) continue;
           shared++; parseCache.put(k, m.name, g); files.push({ name: m.name, lastModified: m.updated || 0, __area: m.common ? null : m.folderId, __id: m.id, __parsed: g }); need.splice(i, 1); }
       }
-      // 4件ずつ並行して取得
+      // 4件ずつ並行して取得。ドライブのエラーは少し待って2回まで取り直し、それでもだめなファイルは飛ばして続ける
+      const skipped = [];
+      const getFileRetry = async id => { for (let t = 0; ; t++) { try { return await call('getFile', id); } catch (e) { if (t >= 2) throw e; await new Promise(r => setTimeout(r, 1500 * (t + 1))); } } };
       for (let i = 0; i < need.length; i += 4) {
-        const part = await Promise.all(need.slice(i, i + 4).map(({ m, k }) => call('getFile', m.id).then(r => { n++; if (!stale()) setStatus(`「${label}」を読み込み中… ${n}／${need.length}件をダウンロード（${m.name}）${hit ? `・${hit}件は保存済みを使用` : ''}`); const f = b64ToFile(r, m); f.__cacheKey = k; f.__pcKey = pcKey(m); f.__pcWhere = m.common ? 'common' : (DRIVE_AREAS.find(a => a.id === m.folderId) || {}).mine === false ? null : m.folderId; return f; })));
+        const part = await Promise.all(need.slice(i, i + 4).map(({ m, k }) => getFileRetry(m.id).then(r => { n++; if (!stale()) setStatus(`「${label}」を読み込み中… ${n}／${need.length}件をダウンロード（${m.name}）${hit ? `・${hit}件は保存済みを使用` : ''}`); const f = b64ToFile(r, m); f.__cacheKey = k; f.__pcKey = pcKey(m); f.__pcWhere = m.common ? 'common' : (DRIVE_AREAS.find(a => a.id === m.folderId) || {}).mine === false ? null : m.folderId; return f; }).catch(e => { console.warn('ダウンロードできませんでした', m.name, e); skipped.push(m.name); return null; })));
         if (stale()) return;
-        files.push(...part);
+        files.push(...part.filter(Boolean));
       }
       const took = Math.round((Date.now() - t0) / 1000);
       if (stale()) return;
       HIST = hist;
       await evP; await shP; await wdP;
-      const ok = await handleFiles(files, { fresh: true, nosave: true, label: `${files.length}件のファイルを分析しています…`, done: `共有ドライブ「${label}」の最新ファイルで分析しています（${files.length}件中${hit}件はこの端末に保存済み・${shared}件は共有の読み取り結果・${need.length}件をダウンロード、${took}秒）。`, fail: e => { throw e; } });
+      const ok = await handleFiles(files, { fresh: true, nosave: true, label: `${files.length}件のファイルを分析しています…`, done: `共有ドライブ「${label}」の最新ファイルで分析しています（${files.length}件中${hit}件はこの端末に保存済み・${shared}件は共有の読み取り結果・${need.length}件をダウンロード、${took}秒）。${skipped.length ? `ドライブのエラーで読めなかったファイル：${skipped.join('・')}（あとで「最新のデータを読み込む」を押し直すと読めることがあります）` : ''}`, fail: e => { throw e; } });
       if (ok) {
         shownLabel = label; setTimeout(() => parseCache.prune().catch(() => {}), 5000);
         // 今回ダウンロードして読んだファイルの読み取り結果を、共有ドライブに置く（次からほかの人・ほかの端末が使う）
