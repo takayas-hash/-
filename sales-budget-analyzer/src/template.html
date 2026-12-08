@@ -3333,9 +3333,18 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     $('sampleBanner').innerHTML = 'いま表示しているのは<b>サンプルデータ</b>です。エリアを選んで「最新のデータを読み込む」を押すと、共有ドライブのファイルで分析します。';
     try {
       setStatus('共有ドライブを確認しています…');
-      const cfg = await call('getConfig');
+      const slow = setTimeout(() => { if (/確認しています/.test($('status').textContent)) setStatus('共有ドライブの確認に時間がかかっています。しばらく待っても進まないときは、ブラウザで複数のGoogleアカウントにログインしていないか確認し、会社のアカウントだけで開き直してください（シークレットウィンドウが確実です）。', true); }, 25000);
+      const cfg = await call('getConfig').finally(() => clearTimeout(slow));
       stdMem = cfg.stdSettings || {}; actMem = cfg.actions || {}; CHAT_AREAS = cfg.chatAreas || (cfg.perfAreas || []); // 古い Code.gs は chatAreas がないので perfAreas
-      if (!cfg.areas.length) { setStatus(cfg.error || '見られるエリアのフォルダがありません。フォルダの共有設定を確認してください。', true); return; }
+      if (!cfg.areas.length) {
+        // 原因がわかるように：だれとして開いているか・エリアのフォルダが何件あって何件開けたか
+        const d = cfg.diag || {}, who = d.user || cfg.user;
+        $('driveArea').innerHTML = '<option value="">見られるエリアがありません</option>';
+        setStatus(cfg.error ? cfg.error : `見られるエリアのフォルダがありません。${who ? `いま「${who}」としてアプリを開いています。` : 'だれのアカウントで開いているか取得できませんでした（会社のアカウントでログインしているか確認してください）。'}`
+          + (d.total ? `アプリに登録されたエリア${d.total}件（${(d.names || []).slice(0, 8).join('・')}${d.total > 8 ? '…' : ''}）のどれも、このアカウントでは開けませんでした。` : '')
+          + `管理者に、このアカウントがエリアのフォルダに共有されているか確認してもらってください。共有されている場合は、ブラウザで別のGoogleアカウントにもログインしていないか確認し、会社のアカウントだけで開き直してください（シークレットウィンドウで開くと確実です）。`, true);
+        return;
+      }
       const sel = $('driveArea');
       DRIVE_AREAS = cfg.areas;
       // ブロックごとにまとめる。ブロックに2つ以上エリアがあれば「ブロックのすべて」も選べる
@@ -3356,7 +3365,8 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       if (cfg.version !== APP_VERSION) $('driveInfo').insertAdjacentHTML('beforeend', `<div style="color:var(--neg-ink);font-weight:700;margin-top:4px">Code.gs（版 ${esc(cfg.version || '古い版')}）と index.html（版 ${APP_VERSION}）が違います。両方を貼り替えて「新バージョン」でデプロイしてください。</div>`);
       setStatus(first ? '' : 'エリアを選んでください。選ぶと読み込みます。');
       if (first) loadDrive();
-    } catch (e) { console.error(e); setStatus('共有ドライブを読めませんでした：' + (e.message || e), true); }
+    } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
+      setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
   const APP_VERSION = '/*VER*/'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}

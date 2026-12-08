@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = 'bc79934';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '6f2b521';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -76,10 +76,9 @@ const canOpen_ = id => { try { return DriveApp.getFolderById(id).getName() != nu
 
 /** 画面の初期表示に使う：見られるエリアのフォルダ（ブロックつき）、共通フォルダ、店舗設定 */
 function getConfig() {
-  let tree;
-  try { tree = folderTree_(); } catch (e) { return { areas: [], error: e.message, stdSettings: getStdSettings_(), actions: getActions_(), version: APP_VERSION }; }
-  let user = '';
+  let tree, user = '';
   try { user = Session.getActiveUser().getEmail(); } catch (e) { /* 取得できなくても続ける */ }
+  try { tree = folderTree_(); } catch (e) { return { areas: [], error: e.message, user: user, diag: { user: user, total: 0 }, stdSettings: getStdSettings_(), actions: getActions_(), version: APP_VERSION }; }
   const me = String(user).toLowerCase();
   const areas = [];
   tree.areas.forEach(a => {
@@ -90,7 +89,7 @@ function getConfig() {
     areas.push({ id: a.id, name: a.name, block: a.block || '', mine: mine });
   });
   const common = tree.common && canOpen_(tree.common) ? tree.common : null;
-  return { areas: areas, common: common, user: user, stdSettings: getStdSettings_(), actions: getActions_(), version: APP_VERSION, perfAreas: perfAreas_(), chatAreas: Object.keys(chatHooks_()) };
+  return { areas: areas, common: common, user: user, diag: { user: user, total: tree.areas.length, names: areas.length ? [] : tree.areas.map(a => a.name) }, stdSettings: getStdSettings_(), actions: getActions_(), version: APP_VERSION, perfAreas: perfAreas_(), chatAreas: Object.keys(chatHooks_()) };
 }
 
 /** エリアのフォルダ（複数可）と共通フォルダのファイル一覧。新しい順 */
