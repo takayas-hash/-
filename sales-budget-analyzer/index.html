@@ -1886,7 +1886,8 @@ function mergeXlsxSheets(CFB, parts) {
   });
   // ---- 組み立て ----
   const out = CFB.utils.cfb_new(), add = (p, s) => CFB.utils.cfb_add(out, p, typeof s === 'string' ? enc.encode(s) : s);
-  const H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  // 「<」と「?」を続けて書かない（Apps Script の HtmlService がページを壊すため）
+  const H = '<' + '?xml version="1.0" encoding="UTF-8" standalone="yes"?' + '>\n';
   const used = new Set(), sheetNames = parts.map((p, i) => { let n = String(p.name || pkgs[i].oldName).replace(/[\\/?*[\]:]/g, '').slice(0, 31) || 'Sheet'; let b = n, j = 2; while (used.has(n.toLowerCase())) n = (b.slice(0, 28) + '(' + j++ + ')'); used.add(n.toLowerCase()); return n; });
   sheetsOut.forEach((x, i) => add(`xl/worksheets/sheet${i + 1}.xml`, x));
   const sst = `${H}<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${sstCount}" uniqueCount="${sstItems.length}">${sstItems.join('')}</sst>`;
@@ -4191,7 +4192,7 @@ if (typeof module !== 'undefined') module.exports = { mergeXlsxSheets, buildPLBo
    * このブラウザの IndexedDB に置き、45日使わなかったものは消す
    */
   /* ---------- 読み取り結果の共有（共有ドライブの「読み取り結果」フォルダ）：使う項目だけを JSON にして gzip 圧縮 ---------- */
-  const PC_VER = 'fa41ffb'; // 読み取り方の版（build.py が core.js と readOneInner から作る。画面だけの変更では変わらない）
+  const PC_VER = '387e5f1'; // 読み取り方の版（build.py が core.js と readOneInner から作る。画面だけの変更では変わらない）
   const PC_OK = typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined';
   // 日付・NaN などは JSON にすると壊れるので印を付けて残す
   const pcRep = function (k, v) { const raw = this[k]; if (raw instanceof Date) return { $d: isNaN(raw) ? null : raw.getTime() }; if (typeof raw === 'number' && !isFinite(raw)) return { $n: String(raw) }; if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw) || (typeof File !== 'undefined' && raw instanceof File)) return undefined; return v; };
@@ -7148,7 +7149,7 @@ if (typeof module !== 'undefined') module.exports = { mergeXlsxSheets, buildPLBo
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = '9f9ad63'; // 版（build.py が書き込む）
+  const APP_VERSION = 'f755b09'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない

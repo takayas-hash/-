@@ -28,6 +28,8 @@ _i = t.index('async function readOneInner'); _j = t.index('\n  }\n', _i)
 pver = hashlib.sha1((c + t[_i:_j]).encode('utf-8')).hexdigest()[:7]
 t = t.replace('/*PVER*/', pver)
 page = t.replace('/*CORE*/', c)
+# Apps Script の HtmlService は「<?」をテンプレートの記号として扱い、その先のスクリプトが壊れる（「SHEET_CUR is not defined」）
+if '<?' in page: raise SystemExit('ページに「<?」があります。\'<\' + \'?\' のように分けて書いてください: 行 ' + str(page[:page.index('<?')].count('\n') + 1))
 os.makedirs(os.path.join(root, 'dist'), exist_ok=True)
 open(os.path.join(root, 'dist', 'app.html'), 'w', encoding='utf-8').write(page)
 doc = ('<!doctype html>\n<html lang="ja"><head><meta charset="utf-8">'

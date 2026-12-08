@@ -1228,7 +1228,8 @@ function mergeXlsxSheets(CFB, parts) {
   });
   // ---- 組み立て ----
   const out = CFB.utils.cfb_new(), add = (p, s) => CFB.utils.cfb_add(out, p, typeof s === 'string' ? enc.encode(s) : s);
-  const H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  // 「<」と「?」を続けて書かない（Apps Script の HtmlService がページを壊すため）
+  const H = '<' + '?xml version="1.0" encoding="UTF-8" standalone="yes"?' + '>\n';
   const used = new Set(), sheetNames = parts.map((p, i) => { let n = String(p.name || pkgs[i].oldName).replace(/[\\/?*[\]:]/g, '').slice(0, 31) || 'Sheet'; let b = n, j = 2; while (used.has(n.toLowerCase())) n = (b.slice(0, 28) + '(' + j++ + ')'); used.add(n.toLowerCase()); return n; });
   sheetsOut.forEach((x, i) => add(`xl/worksheets/sheet${i + 1}.xml`, x));
   const sst = `${H}<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${sstCount}" uniqueCount="${sstItems.length}">${sstItems.join('')}</sst>`;
