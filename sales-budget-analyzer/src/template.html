@@ -748,6 +748,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       wb = XLSX.read(buf, { type: 'array', cellDates: true, dense: true, sheets: [SHEET_CUR, SHEET_PREV] });
       if (!findSheet(wb, SHEET_CUR)) wb = XLSX.read(buf, { type: 'array', cellDates: true, dense: true });
     }
+    if (!/\.(csv|txt|tsv)$/i.test(f.name)) fixRefs(XLSX, wb); // 範囲の記録がおかしいxlsx（損益など）でも全部読む
     // アプリ会員数（月ごとのシート「2026.11」に獲得数）
     if (wb.SheetNames.some(n => memSheetYm(n))) { const mm = extractMembers(XLSX, wb); if (Object.keys(mm.months).length) return { name: f.name, members: mm }; }
     // シフト表（パターンシフト基本線）
@@ -1094,7 +1095,14 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
         else if (g.mantaku) { const nw = { name: g.name, data: g.mantaku, file: g.file, mtime: g.mtime }, cw = ST.mantaku; if (!cw || (nw.data.latest || '') > (cw.data.latest || '') || ((nw.data.latest || '') === (cw.data.latest || '') && (nw.mtime || 0) >= (cw.mtime || 0))) ST.mantaku = nw; }
         else if (g.nps) npsGot.push({ name: g.name, data: g.nps, file: g.file, mtime: g.mtime }); // 月を決めてから、いちばん新しい月を使う（下）
         // 損益：いちばん新しい月まで実績のあるファイルを使う（期の全部の月の予算・前年が入っている）
-        else if (g.pl) { const la = x => (x && x.rows && x.rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, '')) || '', nw = { name: g.name, rows: g.pl, file: g.file, mtime: g.mtime }; if (!ST.pl || la(nw) > la(ST.pl) || (la(nw) === la(ST.pl) && (nw.mtime || 0) >= (ST.pl.mtime || 0))) ST.pl = nw; }
+        else if (g.pl) {
+          // 損益：店舗ごとにまとめる（1ファイルに全店でも、店舗ごとの別ファイルでもよい）。同じ店は実績が新しい方→更新が新しい方
+          const old = ST.pl ? ST.pl.rows : [], byCode = {}; old.forEach(r => { byCode[r.code] = r; });
+          g.pl.forEach(r => { const x = { ...r, mtime: g.mtime || 0, file: g.name }, o = byCode[r.code];
+            if (!o || x.lastAct > o.lastAct || (x.lastAct === o.lastAct && x.mtime >= (o.mtime || 0))) byCode[r.code] = x; });
+          const rows = Object.values(byCode).sort((a, b) => a.code.localeCompare(b.code)), files = [...new Set(rows.map(r => r.file).filter(Boolean))];
+          ST.pl = { name: files.length > 1 ? `${files[0]} ほか${files.length - 1}ファイル` : (files[0] || g.name), rows, file: g.file, mtime: Math.max(...rows.map(r => r.mtime || 0)) };
+        }
         else if (g.master) { if (!(opt.fresh && ST.master && (ST.master.mtime || 0) >= (g.mtime || 0))) ST.master = { name: g.name, rows: g.master, file: g.file, mtime: g.mtime }; }
         else if (g.wage) {
           // いちばん新しい月の時給データを使う（月がわからないときは更新日時の新しい方）

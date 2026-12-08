@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = '87ec06e';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '0537bdb';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -118,7 +118,7 @@ function listFiles(areaIds) {
   mantakuIds_().forEach(id => {
     try { const f = DriveApp.getFileById(id); out.push({ id: id, name: f.getName(), folder: '満卓率', folderId: id, common: true, updated: f.getLastUpdated().getTime(), size: f.getSize() }); } catch (e) { /* 見られない */ }
   });
-  // 損益（部門別推移表）のフォルダ：新しい2ファイルだけ（1ファイルに期の全部の月の予算・前年・実績が入っている）。見られない人は飛ばす
+  // 損益（部門別推移表）のフォルダ：新しい20ファイルまで（全店1ファイルでも店舗ごとのファイルでもよい。同じ店は実績が新しいものを使う）。見られない人は飛ばす
   plFolderIds_().forEach(id => {
     let folder; try { folder = DriveApp.getFolderById(id); folder.getName(); } catch (e) { return; }
     const files = [], it = folder.getFiles();
@@ -127,7 +127,7 @@ function listFiles(areaIds) {
       if (/^~\$/.test(name) || (!/\.(xlsx|xlsm|xls)$/i.test(name) && mime !== MimeType.GOOGLE_SHEETS)) continue;
       files.push({ id: f.getId(), name: name, folder: folder.getName(), folderId: id, common: true, updated: f.getLastUpdated().getTime(), size: f.getSize() });
     }
-    files.sort((a, b) => b.updated - a.updated).slice(0, 2).forEach(x => out.push(x));
+    files.sort((a, b) => b.updated - a.updated).slice(0, 20).forEach(x => out.push(x));
   });
   return out;
 }
