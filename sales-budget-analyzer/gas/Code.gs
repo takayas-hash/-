@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = '0884d3b';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = 'be0a009';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -129,6 +129,47 @@ function listFiles(areaIds) {
     }
     files.sort((a, b) => b.updated - a.updated).slice(0, 20).forEach(x => out.push(x));
   });
+  // 元帳（経理の素データ。期のフォルダ「58期」の中に月のフォルダ「202611」。毎月8日ごろ増える）。見られない人は飛ばす
+  try { ledgerFiles_().forEach(x => out.push(x)); } catch (e) { /* 見られない */ }
+  return out;
+}
+
+/**
+ * 元帳のファイル一覧（新しい月から LEDGER_MONTHS か月分。既定 6）。
+ * スクリプト プロパティ：LEDGER_ROOT_ID＝「元帳」フォルダ（中の「58期」「59期」…のうち新しい2期を見る）、
+ * LEDGER_FOLDER_ID＝期のフォルダ（カンマ区切りで複数可。元帳フォルダを開けない人はこちらを使う）、
+ * LEDGER_NAMES＝読むファイル名（先頭の「11月」と拡張子を除いた名前。カンマ区切り。既定「焼肉店舗元帳」）
+ * 一覧は30分覚えておく（毎回フォルダをたどると遅い）
+ */
+const LEDGER_ROOT_DEFAULT = '187ruRG53XrXo-HnY3I2jb4XXDe5ccb_E';
+const LEDGER_FOLDER_DEFAULT = '1KCGJyFPaFx61Dl2VmpbgFSqm344rPld8'; // 58期
+function ledgerFiles_() {
+  const P = PropertiesService.getScriptProperties(), cache = CacheService.getUserCache(), ck = 'ledger_list_v1';
+  const hit = cache.get(ck); if (hit) return JSON.parse(hit);
+  const nfkc = x => String(x).normalize('NFKC');
+  const names = String(P.getProperty('LEDGER_NAMES') || '焼肉店舗元帳').split(',').map(x => nfkc(x.trim())).filter(Boolean);
+  const nMonths = Math.max(1, Math.min(24, Number(P.getProperty('LEDGER_MONTHS')) || 6));
+  // 期のフォルダ：元帳フォルダから新しい2期。開けなければ決めてある期のフォルダ
+  let periods = [];
+  try {
+    const it = DriveApp.getFolderById(P.getProperty('LEDGER_ROOT_ID') || LEDGER_ROOT_DEFAULT).getFolders(), ps = [];
+    while (it.hasNext()) { const f = it.next(), m = nfkc(f.getName()).match(/(\d+)\s*期/); if (m) ps.push({ n: Number(m[1]), f: f }); }
+    periods = ps.sort((a, b) => b.n - a.n).slice(0, 2).map(x => x.f);
+  } catch (e) { /* 元帳フォルダは見られない */ }
+  if (!periods.length) String(P.getProperty('LEDGER_FOLDER_ID') || LEDGER_FOLDER_DEFAULT).split(',').map(x => x.trim()).filter(Boolean)
+    .forEach(id => { try { const f = DriveApp.getFolderById(id); f.getName(); periods.push(f); } catch (e) { /* 見られない */ } });
+  // 月のフォルダ（「202611」「2026年11月」）
+  const months = [];
+  periods.forEach(pf => { const it = pf.getFolders(); while (it.hasNext()) { const f = it.next(), n = nfkc(f.getName()), m = n.match(/^(\d{4})(\d{2})$/) || n.match(/(\d{4})\s*年\s*(\d{1,2})\s*月/);
+    if (m) months.push({ ym: m[1] + ('0' + m[2]).slice(-2), f: f }); } });
+  months.sort((a, b) => a.ym < b.ym ? 1 : -1);
+  const out = [], seen = {};
+  months.forEach(mo => { if (seen[mo.ym] || Object.keys(seen).length >= nMonths) return; seen[mo.ym] = 1;
+    const it = mo.f.getFiles();
+    while (it.hasNext()) { const f = it.next(), name = f.getName(), base = nfkc(name).replace(/\.(xlsx|xlsm|xls)$/i, '').replace(/^\d{1,2}月/, '').trim();
+      if (/^~\$/.test(name) || !/\.(xlsx|xlsm|xls)$/i.test(name) || names.indexOf(base) < 0) continue;
+      out.push({ id: f.getId(), name: name, folder: '元帳/' + mo.f.getName(), folderId: mo.f.getId(), common: true, updated: f.getLastUpdated().getTime(), size: f.getSize() }); } });
+  try { cache.put(ck, JSON.stringify(out), 1800); } catch (e) { /* 大きすぎ */ }
   return out;
 }
 

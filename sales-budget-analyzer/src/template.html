@@ -1000,7 +1000,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       + (GAS && (EV || EV_ERR) ? `<li><span class="label">出来事表</span> ${EV ? `読み込み済み <span class="muted">${Object.keys(EV.stores || {}).length}店・期間限定${(EV.fairs || []).length}件・販促${(EV.promos || []).length}件</span>` : `<span class="neg">読めませんでした（${esc(EV_ERR)}）</span>`}</li>` : '')
       + (S.nps ? `<li><span class="label">NPS</span> ${esc(S.nps.name)} <span class="muted">${esc(S.nps.data.period)}・${Object.keys(S.nps.data.stores).length}店</span></li>` : '<li class="muted"><span class="label">NPS（訪問資料に使う）</span> なし</li>')
       + (S.mantaku ? `<li><span class="label">満卓率</span> ${esc(S.mantaku.name)} <span class="muted">${S.mantaku.data.latest ? ymTxt(S.mantaku.data.latest) + 'まで' : ''}・${Object.keys(S.mantaku.data.months).length}か月分</span></li>` : '<li class="muted"><span class="label">満卓率</span> なし</li>')
-      + (Object.keys(LEDGER).length ? `<li><span class="label">元帳</span> ${Object.keys(LEDGER).sort().map(k => esc(LEDGER[k].name)).join('・')} <span class="muted">${Object.keys(LEDGER).sort().map(k => Number(k.slice(5, 7)) + '月').join('・')}（元帳タブで見られます）</span></li>` : '')
+      + (Object.keys(LEDGER).length ? `<li><span class="label">元帳</span> ${(ks => ks.length > 2 ? `${Number(ks[0].slice(5, 7))}月〜${Number(ks[ks.length - 1].slice(5, 7))}月の${ks.length}か月分` : ks.map(k => esc(LEDGER[k].name)).join('・'))(Object.keys(LEDGER).sort())} <span class="muted">（元帳タブで見られます。毎月8日ごろ、前の月の分が増えます）</span></li>` : '')
       + (S.pl ? `<li><span class="label">損益（予算）</span> ${esc(S.pl.name)} <span class="muted">${S.pl.rows.length}店・実績は${(r => r ? r.replace('-', '年').replace(/^(\d+年)0?/, '$1') + '月' : 'なし')(S.pl.rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, ''))}まで</span> <button type="button" class="btn ghost" id="plXlsx" style="padding:2px 10px;font-size:12px">エリア損益をExcelでダウンロード</button></li>` : '<li class="muted"><span class="label">損益（原価・雑給の予算）</span> なし</li>')
       + (S.master ? `<li><span class="label">店舗情報</span> ${esc(S.master.name)} <span class="muted">${S.master.rows.length}店・FC企業${new Set(S.master.rows.filter(r => r.company).map(r => r.company)).size}社</span></li>` : '<li class="muted"><span class="label">店舗情報（FC企業別に使う）</span> なし</li>')
       + ((S.invFiles || []).length ? `<li><span class="label">原価管理表</span> ${S.invFiles.map(x => esc(x.name)).join('、')} <span class="muted">${sum(S.invFiles, x => x.rows.length)}店・${fmtYM(S.invFiles[0].rows)}</span></li>` : '<li class="muted"><span class="label">原価管理表</span> なし</li>');
@@ -1166,7 +1166,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       for (const g of got) {
         if (g.shift) { shiftLocal(g.shift); continue; }
         if (g.members) { MEM = g.members; continue; }
-        if (g.ledger) { const o = LEDGER[g.ledger.ym]; if (!o || (g.mtime || 0) >= (o.mtime || 0)) LEDGER[g.ledger.ym] = { ...g.ledger, name: g.name, mtime: g.mtime || 0 }; continue; }
+        if (g.ledger) { ldPut(g); continue; }
         const k = kOf(g);
         if (g.cur) { const m = M(k); m.cur = { name: g.name, rows: g.cur, file: g.file }; m.prev = g.prev.length ? { name: g.name + '（前年シート）', rows: g.prev, file: g.file, sheet: 'prev' } : (m.prev || null); loadedCur.push(k); }
         else if (g.raw) { if (isPrevRaw(k)) M(k + 12).prev = { name: g.name, rows: g.raw, file: g.file }; else { M(k).cur = { name: g.name, rows: g.raw, file: g.file }; loadedCur.push(k); } }
@@ -2209,14 +2209,24 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   const perfDayTxt = d => `${d.getMonth() + 1}月${d.getDate()}日（${WEEKDAYS[(d.getDay() + 6) % 7]}）`;
   /* ---------- 元帳タブ ---------- */
   const LEDGER = {}; // 月（'2026-10'）→ 元帳。共通フォルダの全店分。表示はいま開いている店だけ
+  const LEDGER_SRC = {}; // 月 → ファイル名 → 元帳（同じ名前は新しいほう。業態別など名前が違うファイルはまとめる）
+  function ldPut(g) {
+    const ym = g.ledger.ym, key = String(g.name || '').normalize('NFKC').replace(/\.[^.]+$/, '').replace(/\s*\(\d+\)$/, '');
+    const S = (LEDGER_SRC[ym] = LEDGER_SRC[ym] || {}), o = S[key];
+    if (o && (g.mtime || 0) < (o.mtime || 0)) return;
+    S[key] = { ...g.ledger, name: g.name, mtime: g.mtime || 0 };
+    const list = Object.values(S).sort((a, b) => a.name < b.name ? -1 : 1);
+    LEDGER[ym] = { ...mergeLedgers(list), name: list.map(x => x.name).join('・'), mtime: Math.max(...list.map(x => x.mtime)) };
+  }
   let ldStore = '*', ldAcc = '', ldYm = '';
   const ldYmTxt = k => `${Number(k.slice(0, 4))}年${Number(k.slice(5, 7))}月`, ldM = k => `${Number(k.slice(5, 7))}月`;
   const ldN = v => Math.round(v).toLocaleString('ja-JP');
   function ldCtx() {
-    const yms = Object.keys(LEDGER).sort();
+    let yms = Object.keys(LEDGER).sort();
     const inScope = R ? R.stores.map(s => s.code) : [];
     const have = new Set(yms.flatMap(k => Object.keys(LEDGER[k].stores)));
     let codes = inScope.filter(c => have.has(c)); if (!codes.length && !R) codes = [...have];
+    yms = yms.filter(k => codes.some(c => LEDGER[k].stores[c])); // エリアの店が載っていない月（別業態のファイルだけの月）は出さない
     const nameOf = c => { const s = R && R.stores.find(x => x.code === c); if (s) return s.name; for (const k of yms) if (LEDGER[k].stores[c]) return LEDGER[k].stores[c]; return c; };
     return { yms, codes, nameOf };
   }
@@ -2245,7 +2255,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     $('ldMonth').innerHTML = C.yms.map(k => `<option value="${k}">${ldYmTxt(k)}</option>`).join(''); $('ldMonth').value = ldYm;
     const sName = ldStore === '*' ? `${shownLabel || (R && R.scopeLabel) || 'エリア'}の全店（${C.codes.length}店）` : C.nameOf(ldStore), aName = A.accName[ldAcc] || ldAcc;
     $('ldTitle').textContent = `${sName}　${aName}`;
-    $('ldSub').textContent = `元帳は${ldYmTxt(C.yms[0])}${C.yms.length > 1 ? `〜${ldYmTxt(C.yms[C.yms.length - 1])}（${C.yms.length}か月）` : 'のみ'}。${C.yms.map(k => LEDGER[k].name).join('・')}`;
+    $('ldSub').textContent = `元帳は${ldYmTxt(C.yms[0])}${C.yms.length > 1 ? `〜${ldYmTxt(C.yms[C.yms.length - 1])}（${C.yms.length}か月）` : 'のみ'}。${C.yms.length > 2 ? '経理の元帳フォルダから毎月自動で読み込み' : C.yms.map(k => LEDGER[k].name).join('・')}`;
     const head = `<thead><tr><th></th>${C.yms.map(k => `<th class="n">${ldM(k)}</th>`).join('')}${C.yms.length > 1 ? '<th class="n">合計</th><th class="n">月平均</th>' : ''}</tr></thead>`;
     const cells = (o, sel) => { const vs = C.yms.map(k => o[k] || 0), tot = vs.reduce((a, b) => a + b, 0);
       return C.yms.map((k, i) => `<td class="n${sel && k === ldYm ? ' ld-sel' : ''}" data-ym="${k}">${vs[i] ? ldN(vs[i]) : '<span class="muted">0</span>'}</td>`).join('') + (C.yms.length > 1 ? `<td class="n"><b>${ldN(tot)}</b></td><td class="n muted">${ldN(tot / C.yms.length)}</td>` : ''); };
