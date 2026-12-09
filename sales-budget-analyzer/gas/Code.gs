@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = '451755e';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '3e05f6a';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -647,6 +647,53 @@ function slimPastNps() {
 // 変えるときはスクリプト プロパティ EVENTS_SHEET_ID
 const EVENTS_SHEET_DEFAULT = '1kxibiYZ4kQ3lA0v3Ik6ZESkyuKON6lM4Q9NXk9-9ZSY';
 function getEventsFile() { return getFile(PropertiesService.getScriptProperties().getProperty('EVENTS_SHEET_ID') || EVENTS_SHEET_DEFAULT); }
+
+/* ===== 店長のメール送信先：出来事表の「マスタ」シート（担当AM・店長）→ 会社の Google ディレクトリで名前を検索 =====
+   使うには Apps Script の「サービス」に People API を追加し、appsscript.json の oauthScopes に
+   https://www.googleapis.com/auth/directory.readonly を足す（gas/SETUP.md「店長のメール送信先」） */
+const MGR_NZ = t => String(t == null ? '' : t).normalize('NFKC').replace(/[\s　・･]/g, '').replace(/髙/g, '高');
+/** マスタシートから、担当AMの名前に am を含む営業中の店：[{ code, store, kind, am, manager }] */
+function managerList_(am) {
+  const id = PropertiesService.getScriptProperties().getProperty('EVENTS_SHEET_ID') || EVENTS_SHEET_DEFAULT;
+  const sh = SpreadsheetApp.openById(id).getSheetByName('マスタ'); if (!sh) throw new Error('出来事表に「マスタ」シートがありません');
+  const v = sh.getDataRange().getDisplayValues(), h = v[0].map(x => String(x).replace(/^\[\d+\]\s*/, '').replace(/（表示）$/, '').trim());
+  const col = n => h.indexOf(n), cCode = col('店舗コード'), cName = col('店舗名'), cKind = col('直営・FC'), cOpen = col('開店状態'), cAm = col('担当AM'), cMgr = col('店長');
+  if (cCode < 0 || cAm < 0 || cMgr < 0) throw new Error('マスタシートに「店舗コード・担当AM・店長」の列が見つかりません');
+  const key = MGR_NZ(am);
+  return v.slice(1).filter(r => r[cCode] && MGR_NZ(r[cAm]).indexOf(key) >= 0 && (cOpen < 0 || r[cOpen] === '営業中'))
+    .map(r => ({ code: String(r[cCode]).trim(), store: cName >= 0 ? String(r[cName]).replace(/^焼肉きんぐ/, '').replace(/店$/, '') : '', kind: cKind >= 0 ? r[cKind] : '', am: r[cAm], manager: String(r[cMgr]).trim() }));
+}
+/** ディレクトリで名前を検索：{ email, how, cands: [[名前, メール]] }。名前が完全に一致する人が1人ならその人 */
+function findInDirectory_(name) {
+  if (typeof People === 'undefined') throw new Error('People API のサービスが追加されていません（gas/SETUP.md「店長のメール送信先」）');
+  const target = MGR_NZ(name), parts = String(name).normalize('NFKC').trim().split(/[\s　]+/);
+  const qs = [String(name).normalize('NFKC').trim(), parts.join(''), parts[0]].filter((q, i, a) => q && a.indexOf(q) === i);
+  const seen = {}, cands = [];
+  for (const q of qs) {
+    const res = People.People.searchDirectoryPeople({ query: q, readMask: 'names,emailAddresses', sources: ['DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE', 'DIRECTORY_SOURCE_TYPE_DOMAIN_CONTACT'], pageSize: 20 });
+    (res.people || []).forEach(p => { const em = ((p.emailAddresses || [])[0] || {}).value; if (!em || seen[em]) return; seen[em] = 1;
+      const nm = (p.names || []).map(n => n.displayName || ((n.familyName || '') + (n.givenName || ''))); cands.push([nm[0] || '', em, nm]); });
+    const hit = cands.filter(c => c[2].some(n => MGR_NZ(n) === target));
+    if (hit.length === 1) return { email: hit[0][1], how: '名前が一致', cands: [] };
+    if (hit.length > 1) return { email: '', how: '同じ名前が複数', cands: hit.map(c => [c[0], c[1]]) };
+  }
+  return { email: '', how: cands.length ? '一致なし（候補あり）' : '見つからない', cands: cands.slice(0, 5).map(c => [c[0], c[1]]) };
+}
+/** 画面・テスト用：エリア（「髙谷エリア」など）の店長とメール送信先。6時間とっておく */
+function getManagerEmails(area) {
+  const am = String(area || '').replace(/エリア$/, ''), cache = CacheService.getUserCache(), ck = 'mgr_v1_' + MGR_NZ(am);
+  const hit = cache.get(ck); if (hit) return JSON.parse(hit);
+  const out = managerList_(am).map(r => { if (!r.manager) return Object.assign(r, { email: '', how: '店長名なし', cands: [] });
+    try { return Object.assign(r, findInDirectory_(r.manager)); } catch (e) { return Object.assign(r, { email: '', how: 'エラー：' + e.message, cands: [] }); } });
+  if (!out.some(r => /^エラー/.test(r.how))) cache.put(ck, JSON.stringify(out), 21600);
+  return out;
+}
+/** エディタで実行して確かめる：髙谷エリアの店長とメール送信先を「実行ログ」に出す（メールは送りません） */
+function testManagerEmails() {
+  const rows = getManagerEmails('髙谷エリア');
+  Logger.log('髙谷エリア：' + rows.length + '店・メールが見つかった店長 ' + rows.filter(r => r.email).length + '人');
+  rows.forEach(r => Logger.log([r.code, r.store, r.kind, r.manager, r.email || '－', r.how, r.cands.map(c => c.join(' ')).join('／')].join('　')));
+}
 
 /* ===== シフト（パターンシフト基本線）：月ごとのフォルダ「2026年11月パターンシフト基本線」に、店ごとの .xlsx「02375_焼肉きんぐ_名古屋上飯田.xlsx」。アプリは読むだけ ===== */
 // 変えるときはスクリプト プロパティ SHIFT_FOLDER_ID
