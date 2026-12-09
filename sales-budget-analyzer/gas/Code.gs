@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = '343a795';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = 'a0b9104';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -744,16 +744,37 @@ function npsAnsCols_(h) {
   return { t: h.indexOf('回答日時'), s: f(/推奨度/), d: f(/^ご来店は平日/), b: f(/来店された時間帯/), fac: fac, ng: ng, ok: f(/^スタッフの接客で良かった/), st: f(/^良かったスタッフ/), cm: f(/^その他、お気づき/) };
 }
 /** エディタで実行：アンケートの回答をエリアごとに分ける（毎週の自動処理と同じ。force＝変わっていなくても作り直す） */
-function buildNpsAnswers() { return npsAnsBuild_(true); }
-function npsAnsContinue_() { return npsAnsBuild_(false, true); }
-function npsAnsWeekly_() { return npsAnsBuild_(false); }
-function npsAnsBackfillNext_() { return npsAnsBuild_(true, false, true); }
+function buildNpsAnswers() { return npsAnsLocked_(() => npsAnsBuild_(true)); }
+function npsAnsContinue_() { return npsAnsLocked_(() => npsAnsBuild_(false, true), 'npsAnsContinue_'); }
+function npsAnsWeekly_() { return npsAnsLocked_(() => npsAnsBuild_(false), 'npsAnsWeekly_'); }
+function npsAnsBackfillNext_() { return npsAnsLocked_(() => npsAnsBuild_(true, false, true), 'npsAnsBackfillNext_'); }
+/** 取り込みは同時に1つだけ（2つ動くと、片方が作ったものをもう片方が消したり上書きしたりする）。
+    自動の続きが重なったときは1分半後にやり直し、手で実行したときは知らせて止める */
+function npsAnsLocked_(fn, retry) {
+  const l = LockService.getScriptLock();
+  if (!l.tryLock(3000)) {
+    if (retry) { ScriptApp.newTrigger(retry).timeBased().after(90 * 1000).create(); Logger.log('ほかの取り込みが動いているので、1分半後にやり直します'); }
+    else Logger.log('アンケートの取り込みがまだ動いています。npsAnswersStatus で残りを確かめ、終わってから実行してください（途中で作り直すと、それまでの分が消えます）');
+    return;
+  }
+  try { return fn(); } finally { l.releaseLock(); }
+}
+/** エディタで実行：アンケートの取り込みがどこまで進んだか */
+function npsAnswersStatus() {
+  const P = PropertiesService.getScriptProperties(), q = JSON.parse(P.getProperty('npsans_queue') || '[]'), w = P.getProperty('npsans_work');
+  const names = q.map(id => { try { return DriveApp.getFileById(id).getName(); } catch (e) { return id; } });
+  const tr = ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction()).filter(h => /^npsAns(Continue|BackfillNext)_$/.test(h));
+  let cur = ''; if (w) { try { const st = JSON.parse(DriveApp.getFileById(w).getBlob().getDataAsString('UTF-8')); const f = npsAnsFile_(st.srcId || ''); cur = f.name + ' を ' + Math.round(st.pos / f.size * 100) + '%'; } catch (e) { cur = '（読み途中）'; } }
+  Logger.log(!q.length && !tr.length && !w ? '過去の CSV の取り込みは終わっています（動いている取り込みはありません）'
+    : '残り ' + q.length + 'ファイル：' + names.join('・') + (cur ? '\n読み途中：' + cur : '') + (tr.length ? '\n次の実行の予約：' + tr.join('・') : '\n次の実行の予約：なし（止まっています。続けるには backfillNpsAnswers）'));
+}
 // 過去の週の CSV（アーカイブ：週ごとのフォルダに「261130_king_Total_answers.csv」）。スクリプト プロパティ NPSANS_ARCHIVE_ID で変更
 const NPSANS_ARCHIVE_DEFAULT = '1O2uHRh6EW5LCFYGC7x55VB9wIGnFgM5z';
 const NPSANS_START = /^"?[^,"]*"?,"?\d{4}\D\d{1,2}\D\d{1,2}\D+\d{1,2}:\d{2}/; // 1件の始まり（識別ID,回答日時,…）
 /** エディタで1回実行：アーカイブにある過去の週の CSV を、NPSANS_BACKFILL_FROM（既定 2026-10-01）以降の分だけ古い順に取り込む。
     1ファイルずつ自動で続けて読む（1ファイル数分。全部終わるまで「実行数」に npsAnsBackfillNext_・npsAnsContinue_ が並ぶ） */
-function backfillNpsAnswers() {
+function backfillNpsAnswers() { return npsAnsLocked_(npsAnsBackfill_); }
+function npsAnsBackfill_() {
   const P = PropertiesService.getScriptProperties(), from = P.getProperty('NPSANS_BACKFILL_FROM') || '2026-10-01', key = from.slice(2, 4) + from.slice(5, 7) + from.slice(8, 10);
   const files = [], walk = fo => { const fs = fo.getFiles(); while (fs.hasNext()) { const f = fs.next(), m = f.getName().match(/^(\d{6})_king_Total_answers.*\.csv$/i); if (m && m[1] >= key) files.push({ id: f.getId(), name: f.getName() }); }
     const ds = fo.getFolders(); while (ds.hasNext()) walk(ds.next()); };
@@ -766,14 +787,16 @@ function backfillNpsAnswers() {
   return npsAnsBuild_(true, false, true);
 }
 /** エディタで1回実行：NPSANS_BACKFILL_FROM（既定 2026-10-01）の月から後の取り込み済みの回答をいったん消して、アーカイブと最新の CSV から作り直す */
-function rebuildNpsAnswers() {
+function rebuildNpsAnswers() { return npsAnsLocked_(npsAnsRebuild_); }
+function npsAnsRebuild_() {
   const P = PropertiesService.getScriptProperties(), from = P.getProperty('NPSANS_BACKFILL_FROM') || '2026-10-01', ym0 = from.slice(0, 7), gone = [];
   npsAnsTargets_().forEach(a => { const it = DriveApp.getFolderById(a.id).getFoldersByName(HISTORY_NAME); if (!it.hasNext()) return; const fs = it.next().getFiles();
     while (fs.hasNext()) { const f = fs.next(), mm = f.getName().match(/^npsans_(\d{4}-\d{2})\.json$/); if (mm && mm[1] >= ym0) { f.setTrashed(true); gone.push(a.name + ' ' + mm[1]); } } });
   const w = P.getProperty('npsans_work'); if (w) { try { DriveApp.getFileById(w).setTrashed(true); } catch (e) { /* 続ける */ } P.deleteProperty('npsans_work'); }
   P.deleteProperty('npsans_done');
+  ScriptApp.getProjectTriggers().filter(t => /^npsAns(Continue|BackfillNext)_$/.test(t.getHandlerFunction())).forEach(t => ScriptApp.deleteTrigger(t));
   Logger.log('消した月：' + (gone.join('・') || 'なし'));
-  return backfillNpsAnswers();
+  return npsAnsBackfill_();
 }
 function npsAnsFile_(id) { const f = DriveApp.getFileById(id); return { id: f.getId(), name: f.getName(), size: f.getSize(), updated: f.getLastUpdated().getTime() }; }
 function npsAnsBuild_(force, cont, backfill) {
@@ -782,6 +805,7 @@ function npsAnsBuild_(force, cont, backfill) {
   // 続きのとき：前回の状態（どのファイルの、どこまで読んだか）から
   let st0 = null; const wid = P.getProperty('npsans_work');
   if (cont && wid) { try { st0 = JSON.parse(DriveApp.getFileById(wid).getBlob().getDataAsString('UTF-8')); } catch (e) { st0 = null; } }
+  if (cont && !st0) { Logger.log('続きの状態が見つからないので終わります（作り直しなどで消えたため）'); return; }
   if (st0 && st0.backfill) backfill = true;
   const queue = backfill ? JSON.parse(P.getProperty('npsans_queue') || '[]') : [];
   if (backfill && !queue.length) { Logger.log('過去の CSV の取り込みは終わっています'); return; }
