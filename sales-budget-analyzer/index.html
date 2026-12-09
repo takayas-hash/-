@@ -610,6 +610,12 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       </div>
     </div>
     <div class="stack" data-tab="labor" hidden>
+      <div id="lhBox" hidden>
+        <h3>店長へのヒアリング（計画が予算標準比を大きく超える日）<span class="small muted" id="lhAsOf" style="font-weight:400;margin-left:8px"></span></h3>
+        <p class="small muted" style="margin:2px 0 8px">これからの日で、計画労働時間が「店長の客数予測からの標準時間×予算標準比」を<b>平日5時間・土日祝10時間以上</b>超える日。毎週月曜の9時台に、直営店の店長へ理由を聞くメールを送ります（返信で回答。テスト中は自分宛て）。この一覧は、データを読み込むたびに保存され、月曜のメールに使われます。</p>
+        <div class="tbl"><table id="lhTbl"></table></div>
+        <div class="row" style="justify-content:flex-start;gap:8px;margin-top:8px"><button type="button" class="btn ghost" id="lhSend">今すぐ送る</button><span id="lhAsk" hidden class="small">この内容でメールを送りますか？ <button type="button" class="btn" id="lhYes">送る</button> <button type="button" class="btn ghost" id="lhNo">やめる</button></span><span class="small muted" id="lhMsg"></span></div>
+      </div>
       <div>
         <h3>日別の労働時間</h3>
         <p class="small muted" style="margin:2px 0 0" id="laborNote"></p>
@@ -2638,6 +2644,18 @@ function analyzeStd(s, lab, L, std, settings, salesLast, rows) {
   r.weeks = Object.keys(wk).sort((a, b) => a - b).map(w => { const ds = wk[w]; return { from: ds[0].date, to: ds[ds.length - 1].date, n: ds.length, cust: C(ds), std: SH(ds), hours: H(ds), rate: SH(ds) ? H(ds) / SH(ds) : null, done: ds.every(d => d.done), mixed: ds.some(d => d.done) && ds.some(d => !d.done) }; });
   return r;
 }
+/**
+ * 店長へのヒアリング：これからの日で、計画労働時間が「店長の客数予測からの標準時間×予算標準比」を大きく超える日（平日 wd 時間以上・土日祝 we 時間以上）
+ * stores＝分析結果の店（s.std＝analyzeStd の結果）、today＝この日以降だけ。戻り値 [{ code, name, br, days: [{ d, w, type, custFc, mgrFc, planH, target, over }] }]
+ */
+function laborHearingList(stores, today, opt) {
+  const o = opt || {}, wdH = o.wd != null ? o.wd : 5, weH = o.we != null ? o.we : 10, t0 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const r1 = v => Math.round(v * 10) / 10, ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return (stores || []).filter(s => s.std && s.std.days && s.std.budgetRate != null).map(s => { const br = s.std.budgetRate;
+    const days = s.std.days.filter(d => !d.done && d.date >= t0 && d.planH != null && d.stdFc).map(d => ({ d, over: d.planH - d.stdFc * br })).filter(x => x.over >= (x.d.type === 2 ? weH : wdH))
+      .map(({ d, over }) => ({ d: ymd(d.date), w: d.date.getDay(), type: d.type, custFc: Math.round(d.custFc || 0), mgrFc: !!d.mgrFc, planH: r1(d.planH), target: r1(d.stdFc * br), over: r1(over) }));
+    return { code: s.code, name: s.name, br, days }; });
+}
 /** タイムカード・勤務スケジュールがないとき、売上集計表の労働時間（実績・日別予測）から労働時間の形を作る */
 function laborFromSummary(rows, lastDate) {
   if (!rows.some(r => r.minAct > 0 || r.minPlan > 0)) return null;
@@ -4102,7 +4120,7 @@ function wdLines(lines, w) {
   });
   return out;
 }
-if (typeof module !== 'undefined') module.exports = { npsStaff, npsAnsTime, npsNameNz, mergeXlsxSheets, buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { laborHearingList, npsStaff, npsAnsTime, npsNameNz, mergeXlsxSheets, buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
 
 window.__coreOk = true;
 </script>
@@ -4270,7 +4288,7 @@ window.__mergeOk = true;
    * このブラウザの IndexedDB に置き、45日使わなかったものは消す
    */
   /* ---------- 読み取り結果の共有（共有ドライブの「読み取り結果」フォルダ）：使う項目だけを JSON にして gzip 圧縮 ---------- */
-  const PC_VER = '4b8a83b'; // 読み取り方の版（build.py が core.js と readOneInner から作る。画面だけの変更では変わらない）
+  const PC_VER = '420280b'; // 読み取り方の版（build.py が core.js と readOneInner から作る。画面だけの変更では変わらない）
   const PC_OK = typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined';
   // 日付・NaN などは JSON にすると壊れるので印を付けて残す
   const pcRep = function (k, v) { const raw = this[k]; if (raw instanceof Date) return { $d: isNaN(raw) ? null : raw.getTime() }; if (typeof raw === 'number' && !isFinite(raw)) return { $n: String(raw) }; if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw) || (typeof File !== 'undefined' && raw instanceof File)) return undefined; return v; };
@@ -4628,6 +4646,7 @@ window.__mergeOk = true;
     run(curRows, S.prev ? S.prev.rows : [], { hourly: S.hourly ? S.hourly.rows : [], pays: PLAN ? [] : S.pays ? S.pays.rows : [], pPays: PLAN ? [] : S.pPays ? S.pPays.rows : [], menu: PLAN ? [] : S.menu ? S.menu.rows : [], pMenu: PLAN ? [] : S.pMenu ? S.pMenu.rows : [], planMode: !!PLAN, tc: S.tc ? S.tc.rows : [], ws: S.ws ? S.ws.rows : [], wage: S.wage ? S.wage.rows : [], master: S.master ? S.master.rows : [], pl: S.pl ? S.pl.rows : [], std: combineStd(S.stdBook ? S.stdBook.data : null, S.stdLane ? S.stdLane.data : null), history: PLAN ? null : HIST, stdSettings: stdSettingsAll(), inv: (S.invFiles || []).flatMap(x => x.rows), prevInv: STORE && STORE.months[S.k - 1] ? (STORE.months[S.k - 1].invFiles || []).flatMap(x => x.rows) : [] });
     $('sampleBanner').hidden = true;
     renderSaved();
+    try { lhUpdate(); if (tab === 'labor') renderLH(); } catch (e) { console.warn('ヒアリングの一覧を作れませんでした', e); }
   }
 
   /**
@@ -6316,7 +6335,27 @@ window.__mergeOk = true;
   /** 社員の勤務時間不足（勤務7h・半休3.5h未満）のKPI。実績の日数を大きく、予定は下に */
   const shortKpi = x => { if (!x || !x.short) return ''; const a = x.short.filter(g => !g.plan), p = x.short.filter(g => g.plan), ppl = gs => new Set(gs.map(g => (g.store || '') + g.emp)).size;
     return kpi('社員の勤務時間不足', a.length ? `${ppl(a)}名・${a.length}日` : 'なし', `勤務${STAFF_MIN_FULL / 60}h・半休${STAFF_MIN_HALF / 60}h未満${p.length ? `・予定でも${p.length}日` : ''}`, a.length || p.length ? 'neg' : 'pos'); };
+  /* ---------- 店長へのヒアリング：超過日の一覧を「履歴データ/laborplan.json」に保存（月曜のメールに使う）し、人タブに表示 ---------- */
+  let LH = null, LH_SAVED = '', LH_AT = 0;
+  function lhUpdate() {
+    LH = null; if (!GAS || !R || PLAN || !S || scope === 'fc' || NS_IDS.length !== 1 || !DRIVE_AREAS.some(a => a.mine && a.id === NS_IDS[0])) return;
+    const list = laborHearingList(R.stores, new Date()); if (!R.stores.some(s => s.std && s.std.days && s.std.days.some(d => !d.done))) return;
+    const d = maxD(S.cur.rows.filter(r => r.sales > 0)) || new Date();
+    LH = { asOf: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, savedAt: new Date().toISOString(), area: NS_IDS[0], stores: list };
+    const key = JSON.stringify(list);
+    if (key !== LH_SAVED || Date.now() - LH_AT > 6 * 3600e3) { LH_SAVED = key; LH_AT = Date.now(); call('saveLaborPlan', NS_IDS[0], JSON.stringify(LH)).catch(e => { LH_SAVED = ''; console.warn('ヒアリングの一覧を保存できませんでした', e); }); }
+  }
+  function renderLH() {
+    const box = $('lhBox'); if (!LH) { box.hidden = true; return; } box.hidden = false;
+    const [y, m, dd] = LH.asOf.split('-').map(Number); $('lhAsOf').textContent = `${m}/${dd}時点のデータ`;
+    const W = ['日', '月', '火', '水', '木', '金', '土'], rows = LH.stores.filter(s => s.days.length);
+    $('lhTbl').innerHTML = '<thead><tr><th>店舗</th><th class="n">予算標準比</th><th>日</th><th class="n">計画</th><th class="n">目安</th><th class="n">客数予測</th><th class="n">超過</th></tr></thead><tbody>'
+      + (rows.length ? rows.flatMap(s => s.days.map((x, i) => `<tr><td style="white-space:nowrap">${i ? '' : `<b>${esc(s.name)}</b>（${s.days.length}日）`}</td><td class="n">${i ? '' : (s.br * 100).toFixed(1) + '%'}</td><td>${+x.d.slice(5, 7)}/${+x.d.slice(8, 10)}(${W[x.w]})${x.type === 2 ? ' <span class="small muted">土日祝</span>' : ''}</td><td class="n">${x.planH.toFixed(1)}h</td><td class="n">${x.target.toFixed(1)}h</td><td class="n">${x.custFc.toLocaleString('ja-JP')}人${x.mgrFc ? '' : '<span class="small muted">（見込み）</span>'}</td><td class="n neg"><b>+${x.over.toFixed(1)}h</b></td></tr>`)).join('')
+        : '<tr><td colspan="7" class="muted">対象の日はありません（メールは送られません）。</td></tr>') + '</tbody>';
+    $('lhSend').disabled = !rows.length;
+  }
   function renderLabor() {
+    renderLH();
     const L = R.labor;
     $('storeTblTitle').textContent = '店舗別 労働時間・雑給・残業';
     if (!L) {
@@ -7233,6 +7272,11 @@ window.__mergeOk = true;
     sel.selectedIndex = i; sel.dispatchEvent(new Event('change')); }));
   [['plOne', false], ['plCum', true]].forEach(([id, v]) => $(id).addEventListener('click', () => { plCumOn = v; pref.set('plCum', v); keepView($('plCard'), renderPL); }));
   [['plMain', false], ['plAllBtn', true]].forEach(([id, v]) => $(id).addEventListener('click', () => { plAllOn = v; pref.set('plAll', v); keepView($('plCard'), renderPL); }));
+  $('lhSend').addEventListener('click', () => { $('lhAsk').hidden = false; $('lhSend').hidden = true; $('lhMsg').textContent = ''; });
+  $('lhNo').addEventListener('click', () => { $('lhAsk').hidden = true; $('lhSend').hidden = false; });
+  $('lhYes').addEventListener('click', async () => { $('lhAsk').hidden = true; $('lhSend').hidden = false; if (!LH) return; $('lhMsg').textContent = '送っています…';
+    try { await call('saveLaborPlan', LH.area, JSON.stringify({ ...LH, savedAt: new Date().toISOString() })); const log = await call('sendLaborHearingNow', LH.area); $('lhMsg').textContent = (log && log.length ? log.join('／') : '送る日がありませんでした'); }
+    catch (e) { $('lhMsg').textContent = '送れませんでした：' + (e.message || e); } });
   $('plXlsx2').addEventListener('click', () => downloadAreaPL('raw'));
   $('plXlsx3').addEventListener('click', () => downloadAreaPL('report'));
   [['shPosA', ''], ['shPosH', 'H'], ['shPosK', 'K']].forEach(([id, p]) => $(id).addEventListener('click', () => { shPos = p; renderStore(); }));
@@ -7347,7 +7391,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = '18a2354'; // 版（build.py が書き込む）
+  const APP_VERSION = '3e9d87a'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない

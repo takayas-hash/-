@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = '18a2354';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '3e9d87a';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -823,6 +823,67 @@ function getNpsAnswers(areaIds, yms) {
   (areaIds || []).forEach(id => { const it = DriveApp.getFolderById(id).getFoldersByName(HISTORY_NAME);
     while (it.hasNext()) { const fs = it.next().getFiles(); while (fs.hasNext()) { const f = fs.next(); if (want[f.getName()]) out.push(f.getBlob().getDataAsString('UTF-8')); } } });
   return out;
+}
+
+/* ===== 店長へのヒアリングメール：これからの日で、計画労働時間が「客数予測からの標準時間×予算標準比」を大きく超える日（平日5時間・土日祝10時間以上）の理由を聞く =====
+   画面（AM がデータを読み込んだとき）が「履歴データ/laborplan.json」に超過日の一覧を保存し、毎週月曜にそれを使って直営店の店長へ送る。
+   スクリプト プロパティ：LABOR_MAIL_LIVE＝1 で店長に送る（それまでは AM 自身にだけ送るテスト）、LABOR_MAIL_AREAS＝送るエリア（既定 髙谷エリア）、
+   MGR_EMAIL_店舗コード＝店長のアドレスを手で決める（ディレクトリで見つからないとき） */
+const LH_FILE = 'laborplan.json', LH_MAX_AGE_DAYS = 3;
+/** 画面から：超過日の一覧を保存（エリアの編集者だけ） */
+function saveLaborPlan(areaId, json) {
+  const area = DriveApp.getFolderById(areaId), it = area.getFoldersByName(HISTORY_NAME), fo = it.hasNext() ? it.next() : area.createFolder(HISTORY_NAME);
+  const old = fo.getFilesByName(LH_FILE); if (old.hasNext()) old.next().setContent(json); else fo.createFile(LH_FILE, json, MimeType.PLAIN_TEXT);
+  return true;
+}
+function lhRead_(areaId) { const it = DriveApp.getFolderById(areaId).getFoldersByName(HISTORY_NAME); while (it.hasNext()) { const f = it.next().getFilesByName(LH_FILE); if (f.hasNext()) return JSON.parse(f.next().getBlob().getDataAsString('UTF-8')); } return null; }
+const LH_WD = ['日', '月', '火', '水', '木', '金', '土'];
+/** 1店分のメール本文 */
+function lhBody_(mgr, amName, st, plan) {
+  const md = d => +d.slice(5, 7) + '/' + +d.slice(8, 10), f1 = v => Number(v).toFixed(1);
+  const lines = st.days.map(x => '・' + md(x.d) + '(' + LH_WD[x.w] + ')' + (x.type === 2 ? '［土日祝］' : '［平日］') + '　計画 ' + f1(x.planH) + 'h ／ 目安 ' + f1(x.target) + 'h（客数予測 ' + x.custFc + '人' + (x.mgrFc ? '' : '・見込み') + '）→ +' + f1(x.over) + 'h\n　　理由：');
+  return (mgr ? String(mgr).split(/[\s　]/)[0] + 'さん\n\n' : '') + 'お疲れさまです。' + (amName ? String(amName).split(/[\s　]/)[0] + 'です。' : '') + '\n\n'
+    + st.name + 'の勤務計画で、客数予測に対する標準時間×予算標準比（' + (st.br * 100).toFixed(1) + '%）を大きく超えている日があります。\n'
+    + '日ごとに、超えている理由（団体予約・新人の教育・棚卸・設備工事など）を、このメールに返信で教えてください。\n特に理由がない日は、シフトの見直しをお願いします。\n\n'
+    + lines.join('\n') + '\n\n'
+    + '※ 目安＝客数予測からの標準時間×予算標準比。対象は平日+5時間以上、土日祝+10時間以上の日です。\n※ ' + String(plan.asOf || '').replace(/^(\d{4})-(\d{2})-(\d{2}).*/, (m, y, mo, d) => +mo + '/' + +d) + '時点の売上集計表・勤務計画から作成しています（予算差異アナライザー）。';
+}
+/** エディタで実行・毎週月曜の自動実行：ヒアリングメールを送る（LABOR_MAIL_LIVE が 1 でなければ、自分にだけ送るテスト） */
+function sendLaborHearing() { return lhSend_(); }
+function laborHearingWeekly_() { return lhSend_(); }
+function lhSend_(areaIdOnly) {
+  const P = PropertiesService.getScriptProperties(), live = P.getProperty('LABOR_MAIL_LIVE') === '1', me = Session.getEffectiveUser().getEmail();
+  const want = (P.getProperty('LABOR_MAIL_AREAS') || '髙谷エリア').split(/[,、]/).map(s => MGR_NZ(s)).filter(Boolean);
+  const areas = folderTree_().areas.filter(a => areaIdOnly ? a.id === areaIdOnly : want.indexOf(MGR_NZ(a.name)) >= 0);
+  const today = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd'), log = [];
+  areas.forEach(a => {
+    const plan = lhRead_(a.id), age = plan ? (Date.now() - new Date(plan.savedAt).getTime()) / 864e5 : Infinity;
+    if (!plan || age > LH_MAX_AGE_DAYS) {
+      MailApp.sendEmail({ to: me, subject: '【ヒアリングメール】' + a.name + '：データが古いため送っていません', body: a.name + 'の勤務計画のデータが' + (plan ? Math.floor(age) + '日前' : 'まだ保存されていない') + 'ため、店長へのヒアリングメールを送っていません。\n予算差異アナライザーで「最新のデータを読み込む」を押してから、「人」タブの「店長へのヒアリング」の［今すぐ送る］を押してください。' });
+      log.push(a.name + '：データが古いので送らず（' + me + ' に通知）'); return; }
+    const mgrs = {}; managerList_(String(a.name).replace(/エリア$/, '')).forEach(r => { mgrs[r.code] = r; });
+    let mails = {}; try { getManagerEmails(a.name).forEach(r => { mails[r.code] = r.email; }); } catch (e) { mails = {}; }
+    (plan.stores || []).forEach(st => {
+      const m = mgrs[st.code]; if (!m || !/^直営/.test(m.kind)) return;
+      st = Object.assign({}, st, { days: st.days.filter(x => x.d >= today) }); if (!st.days.length) return;
+      const to = P.getProperty('MGR_EMAIL_' + st.code) || mails[st.code] || '';
+      const subject = '【勤務計画の確認】' + st.name + '：予算標準比を大きく超える日が' + st.days.length + '日あります（理由を教えてください）';
+      const body = lhBody_(m.manager, m.am, st, plan);
+      if (!live) { MailApp.sendEmail({ to: me, subject: '［テスト：本来の宛先 ' + m.manager + ' ' + (to || 'アドレス不明') + '］' + subject, body: body }); log.push(st.name + '：テスト送信（' + st.days.length + '日）'); }
+      else if (to) { MailApp.sendEmail({ to: to, cc: me, subject: subject, body: body }); log.push(st.name + '：' + m.manager + ' に送信（' + st.days.length + '日）'); }
+      else { MailApp.sendEmail({ to: me, subject: '【ヒアリングメール】' + st.name + '：店長のアドレスが不明で送れませんでした', body: 'スクリプト プロパティ MGR_EMAIL_' + st.code + ' に店長のアドレスを入れてください。\n\n---- 送る予定だった内容 ----\n' + body }); log.push(st.name + '：アドレス不明（' + me + ' に通知）'); }
+    });
+  });
+  Logger.log((live ? '【本番】' : '【テスト：自分宛て】') + '\n' + (log.join('\n') || '送る日がありませんでした'));
+  return log;
+}
+/** 画面から：いま保存した一覧で、そのエリアのヒアリングメールを送る */
+function sendLaborHearingNow(areaId) { return lhSend_(areaId); }
+/** エディタで1回実行：毎週月曜の9時台にヒアリングメールを送る */
+function setupLaborHearingTrigger() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'laborHearingWeekly_').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('laborHearingWeekly_').timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(9).inTimezone('Asia/Tokyo').create();
+  Logger.log('毎週月曜の9時台に、店長へのヒアリングメールを送ります（LABOR_MAIL_LIVE が 1 になるまでは自分宛てのテスト）');
 }
 
 /* ===== シフト（パターンシフト基本線）：月ごとのフォルダ「2026年11月パターンシフト基本線」に、店ごとの .xlsx「02375_焼肉きんぐ_名古屋上飯田.xlsx」。アプリは読むだけ ===== */
