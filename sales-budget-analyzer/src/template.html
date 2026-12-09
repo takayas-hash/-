@@ -2257,7 +2257,7 @@ window.__mergeOk = true;
     return n => { const k = String(n).normalize('NFKC').trim(); return byName[k] || byName[String(PL_LD_ALIAS[n] || PL_LD_ALIAS[k] || '').normalize('NFKC')] || null; };
   }
   function plToLedger(acc) {
-    ldStore = plSelStore; ldAcc = acc; if (LEDGER[plSelYm]) ldYm = plSelYm; pref.set('ldAcc', acc);
+    ldStore = plSelStore; ldAcc = acc; if (LEDGER[plSelYm]) ldYm = plSelYm; if (plSelYm !== wantYm()) shareYm = plSelYm; pref.set('ldAcc', acc);
     setTab('ledger'); setTimeout(() => ldToTop(true), 0);
   }
   const LEDGER_SRC = {}; // 月 → ファイル名 → 元帳（同じ名前は新しいほう。業態別など名前が違うファイルはまとめる）
@@ -2268,6 +2268,20 @@ window.__mergeOk = true;
     S[key] = { ...g.ledger, name: g.name, mtime: g.mtime || 0 };
     const list = Object.values(S).sort((a, b) => a.name < b.name ? -1 : 1);
     LEDGER[ym] = { ...mergeLedgers(list), name: list.map(x => x.name).join('・'), mtime: Math.max(...list.map(x => x.mtime)) };
+  }
+  /* ---------- 月を全タブで共通に：上の帯の「分析する月」が基準。損益・元帳で月を変えたら、上の帯も同じ月へ（売上集計表のある月なら） ---------- */
+  const ymOfK = k => `${Math.floor(k / 12)}-${String(k % 12 + 1).padStart(2, '0')}`;
+  const kOfYm = ym => { const [y, m] = String(ym).split('-').map(Number); return y * 12 + m - 1; };
+  let shareYm = ''; // 上の帯にない月を損益・元帳で選んだときだけ使う
+  const wantYm = () => shareYm || (S && S.k != null ? ymOfK(S.k) : '');
+  /** 選べる月の中から、共通の月（なければそれより前でいちばん近い月、それもなければ fallback）を返す */
+  function fitYm(list, fallback) { const w = wantYm(); if (!w) return fallback; if (list.includes(w)) return w; const b = list.filter(k => k < w); return b.length ? b[b.length - 1] : fallback; }
+  const ymNote = (got, txt) => { const w = wantYm(); return w && got && got !== w ? `（${txt(w)}の分がないため、${txt(got)}を表示しています）` : ''; };
+  /** 損益・元帳で月を選んだ：上の帯にその月があれば上の帯ごと切り替える（ほかのタブも同じ月に） */
+  function pickYm(ym, card, fn) {
+    const k = kOfYm(ym), opt = [...$('monthSel').options].some(o => +o.value === k);
+    if (opt && STORE && S.k !== k) { shareYm = ''; $('monthSel').value = String(k); keepView(card, () => $('monthSel').dispatchEvent(new Event('change'))); return; }
+    shareYm = opt ? '' : ym; keepView(card, fn);
   }
   let ldStore = '*', ldAcc = '', ldYm = '';
   const ldYmTxt = k => `${Number(k.slice(0, 4))}年${Number(k.slice(5, 7))}月`, ldM = k => `${Number(k.slice(5, 7))}月`;
@@ -2300,7 +2314,7 @@ window.__mergeOk = true;
     const scope = ldStore === '*' ? C.codes : [ldStore];
     const A = ldAgg(C.yms, scope), accs = Object.keys(A.byAcc).sort((a, b) => a.localeCompare(b, 'ja', { numeric: true }));
     if (!accs.includes(ldAcc)) ldAcc = accs.find(a => A.accName[a] === '修繕費') || accs[0] || '';
-    if (!C.yms.includes(ldYm)) ldYm = C.yms[C.yms.length - 1];
+    ldYm = fitYm(C.yms, C.yms.includes(ldYm) ? ldYm : C.yms[C.yms.length - 1]);
     $('ldStore').innerHTML = (C.codes.length > 1 ? `<option value="*">エリアの全店（${C.codes.length}店）</option>` : '') + C.codes.map(c => `<option value="${esc(c)}">${esc(C.nameOf(c))}</option>`).join(''); $('ldStore').value = C.codes.length > 1 ? ldStore : C.codes[0];
     $('ldAcc').innerHTML = accs.map(a => `<option value="${esc(a)}">${esc(A.accName[a] || a)}</option>`).join(''); $('ldAcc').value = ldAcc;
     $('ldMonth').innerHTML = C.yms.map(k => `<option value="${k}">${ldYmTxt(k)}</option>`).join(''); $('ldMonth').value = ldYm;
@@ -2309,7 +2323,7 @@ window.__mergeOk = true;
     { const o = (A.byAcc[ldAcc] || {}), tot = C.yms.reduce((t, k) => t + (o[k] || 0), 0);
       $('ldSumTxt').textContent = `${ldYmTxt(ldYm)} ${ldN(o[ldYm] || 0)}円${C.yms.length > 1 ? `／${C.yms.length}か月計 ${ldN(tot)}円（月平均 ${ldN(tot / C.yms.length)}円）` : ''}`; }
     { const tb = document.querySelector('.topbar'); if (tb) $('ldCard').style.setProperty('--ld-top', (tb.offsetHeight || 0) + 'px'); }
-    $('ldSub').textContent = `元帳は${ldYmTxt(C.yms[0])}${C.yms.length > 1 ? `〜${ldYmTxt(C.yms[C.yms.length - 1])}（${C.yms.length}か月）` : 'のみ'}。${C.yms.length > 2 ? '経理の元帳フォルダから毎月自動で読み込み' : C.yms.map(k => LEDGER[k].name).join('・')}`;
+    $('ldSub').textContent = `${ymNote(ldYm, ldYmTxt)}元帳は${ldYmTxt(C.yms[0])}${C.yms.length > 1 ? `〜${ldYmTxt(C.yms[C.yms.length - 1])}（${C.yms.length}か月）` : 'のみ'}。${C.yms.length > 2 ? '経理の元帳フォルダから毎月自動で読み込み' : C.yms.map(k => LEDGER[k].name).join('・')}`;
     const head = `<thead><tr><th></th>${C.yms.map(k => `<th class="n">${ldM(k)}</th>`).join('')}${C.yms.length > 1 ? '<th class="n">合計</th><th class="n">月平均</th>' : ''}</tr></thead>`;
     const cells = (o, sel) => { const vs = C.yms.map(k => o[k] || 0), tot = vs.reduce((a, b) => a + b, 0);
       return C.yms.map((k, i) => `<td class="n${sel && k === ldYm ? ' ld-sel' : ''}" data-ym="${k}">${vs[i] ? ldN(vs[i]) : '<span class="muted">0</span>'}</td>`).join('') + (C.yms.length > 1 ? `<td class="n"><b>${ldN(tot)}</b></td><td class="n muted">${ldN(tot / C.yms.length)}</td>` : ''); };
@@ -2323,7 +2337,7 @@ window.__mergeOk = true;
       $('ldStoreH').textContent = `店舗 × 月（${aName}）`;
       $('ldStoreTbl').innerHTML = head + '<tbody>' + C.codes.map(c => `<tr data-code="${esc(c)}"><td class="ld-name" style="white-space:nowrap" title="この店に切り替える">${esc(C.nameOf(c))}</td>${cells(bs[c] || {}, false)}</tr>`).join('')
         + `<tr style="font-weight:700"><td>合計</td>${cells(A2.byAcc[ldAcc] || {}, false)}</tr></tbody>`;
-      $('ldStoreTbl').querySelectorAll('tr[data-code] td[data-ym]').forEach(td => { td.style.cursor = 'pointer'; td.addEventListener('click', () => { ldStore = td.parentElement.dataset.code; ldYm = td.dataset.ym; renderLedger(); ldToDetail(); }); });
+      $('ldStoreTbl').querySelectorAll('tr[data-code] td[data-ym]').forEach(td => { td.style.cursor = 'pointer'; td.addEventListener('click', () => { ldStore = td.parentElement.dataset.code; ldYm = td.dataset.ym; pickYm(ldYm, $('ldCard'), renderLedger); ldToDetail(); }); });
       $('ldStoreTbl').querySelectorAll('tr[data-code] td.ld-name').forEach(td => td.addEventListener('click', () => { ldStore = td.parentElement.dataset.code; keepView($('ldCard'), renderLedger); }));
     }
     // 取引先 × 月
@@ -2393,7 +2407,7 @@ window.__mergeOk = true;
     // 月：予算のある月。最初は実績のある最後の月
     const months = [...new Set(list.flatMap(p => Object.keys(p.months).filter(k => p.months[k].budget && p.months[k].budget.sales)))].sort();
     const lastAct = list.reduce((m, p) => p.lastAct > m ? p.lastAct : m, '');
-    if (!months.includes(plSelYm)) plSelYm = lastAct && months.includes(lastAct) ? lastAct : months[months.length - 1] || '';
+    plSelYm = fitYm(months, months.includes(plSelYm) ? plSelYm : lastAct && months.includes(lastAct) ? lastAct : months[months.length - 1] || '');
     $('plStore').innerHTML = (list.length > 1 ? `<option value="*">エリア合計（${list.length}店）</option>` : '') + list.map(p => `<option value="${esc(p.code)}">${esc(p.name)}</option>`).join('');
     $('plStore').value = plSelStore;
     $('plMonth').innerHTML = months.map(k => { const fo = list.some(p => { const m = p.months[k]; return m && m.all && !m.all.a && m.all.f; }); return `<option value="${k}">${plYmTxt(k)}${fo ? '（見通し）' : ''}</option>`; }).join('');
@@ -2408,7 +2422,7 @@ window.__mergeOk = true;
     const name = plSelStore === '*' ? `${shownLabel || (R && R.scopeLabel) || 'エリア'} 合計（${V.n}店）` : list.find(p => p.code === plSelStore).name;
     const per = list.find(p => p.period), aLab = V.fore ? (V.closedN ? '実績・見通し' : '見通し') : '実績';
     $('plTitle').textContent = `${name}　${plCumOn ? `${plYmTxt(V.ks[0])}〜${plYmTxt(plSelYm)}の累計` : plYmTxt(plSelYm)}`;
-    $('plSub').textContent = `${per ? `第${per.period}期・` : ''}損益の実績は${lastAct ? plYmTxt(lastAct) : 'なし'}まで。${V.missing.length ? `${V.missing.join('・')}はこの${plCumOn ? '期間' : '月'}の実績・見通しがないため合計に入れていません（${V.n}店の合計）。` : ''}${V.fore ? (V.closedN ? `${aLab}：締まっていない月・店は見通しで合算しています。` : '締まっていない月のため、実績の代わりに見通しを表示しています。') : ''}`;
+    $('plSub').textContent = `${ymNote(plSelYm, plYmTxt)}${per ? `第${per.period}期・` : ''}損益の実績は${lastAct ? plYmTxt(lastAct) : 'なし'}まで。${V.missing.length ? `${V.missing.join('・')}はこの${plCumOn ? '期間' : '月'}の実績・見通しがないため合計に入れていません（${V.n}店の合計）。` : ''}${V.fore ? (V.closedN ? `${aLab}：締まっていない月・店は見通しで合算しています。` : '締まっていない月のため、実績の代わりに見通しを表示しています。') : ''}`;
     $('plForeNote').textContent = V.fore ? '「実績」の列は、締まっていない分を見通しで表示しています。' : '';
     const { B, A, P } = V, rt = (T, n) => { const b = V.baseOf[n]; return b && T[b] ? (T[n] || 0) / T[b] : null; };
     const sales = n => n === '値引後売上高' ? '売上高' : n;
@@ -3599,6 +3613,7 @@ window.__mergeOk = true;
   for (const k in SC_BTN) $(SC_BTN[k]).addEventListener('click', () => setScope(k));
   $('monthSel').addEventListener('change', e => {
     if (!STORE) return;
+    shareYm = '';
     STORE.active = +e.target.value; S = viewOf(STORE, STORE.active);
     try { runSaved(); setStatus(`${kYM(STORE.active)}を表示しています。`); } catch (err) { console.error(err); setStatus('切り替えできませんでした：' + err.message, true); }
     if (!GAS) store.put(STORE).catch(() => {});
@@ -3644,10 +3659,10 @@ window.__mergeOk = true;
   $('ldAcc').addEventListener('change', e => { ldAcc = e.target.value; pref.set('ldAcc', ldAcc); keepView($('ldCard'), renderLedger); });
   document.querySelectorAll('#ldBar .ld-step').forEach(b => b.addEventListener('click', () => { const sel = $(b.dataset.step === 'store' ? 'ldStore' : 'ldAcc'), n = sel.options.length; if (n < 2) return;
     sel.selectedIndex = (sel.selectedIndex + Number(b.dataset.d) + n) % n; sel.dispatchEvent(new Event('change')); }));
-  $('ldMonth').addEventListener('change', e => { ldYm = e.target.value; keepView($('ldCard'), renderLedger); });
+  $('ldMonth').addEventListener('change', e => { ldYm = e.target.value; pickYm(ldYm, $('ldCard'), renderLedger); });
   let ldQT = 0; $('ldQ').addEventListener('input', () => { clearTimeout(ldQT); ldQT = setTimeout(renderLedgerDetail, 200); });
   $('plStore').addEventListener('change', e => { plSelStore = e.target.value; keepView($('plCard'), renderPL); });
-  $('plMonth').addEventListener('change', e => { plSelYm = e.target.value; keepView($('plCard'), renderPL); });
+  $('plMonth').addEventListener('change', e => { plSelYm = e.target.value; pickYm(plSelYm, $('plCard'), renderPL); });
   document.querySelectorAll('#plBar .ld-step').forEach(b => b.addEventListener('click', () => { const sel = $(b.dataset.pl), n = sel.options.length; if (n < 2) return;
     let i = sel.selectedIndex + Number(b.dataset.d); if (sel.id === 'plMonth') { if (i < 0 || i >= n) return; } else i = (i + n) % n;
     sel.selectedIndex = i; sel.dispatchEvent(new Event('change')); }));
