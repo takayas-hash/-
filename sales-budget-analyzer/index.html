@@ -72,7 +72,8 @@ header.top p { margin: 4px 0 0; max-width: 60ch; }
 .ctrlbar .seg button, .ctrlbar select { font-size: .85rem; }
 .ctrl-store { display: inline-flex; align-items: center; gap: 6px; font-size: .8rem; color: var(--muted); font-weight: 700; }
 .ctrl-store select { font-weight: 700; color: var(--fg); }
-.ctrl-store .nav { padding: 6px 10px; font-size: .8rem; line-height: 1; }
+.ctrl-store .nav, .ctrl-store .ld-step { padding: 6px 10px; font-size: .8rem; line-height: 1; }
+.ctrl-store .ld-sel { display: inline-flex; gap: 6px; align-items: center; }
 .card { scroll-margin-top: var(--topH, 130px); }
 .tabs button { font: inherit; font-family: var(--font-display); font-weight: 700; font-size: 1rem; background: transparent; color: var(--muted); border: 0; border-bottom: 3px solid transparent; margin-bottom: -2px; padding: 8px 16px; cursor: pointer; }
 .tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
@@ -361,7 +362,8 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 
   <div class="topbar">
   <div class="ctrlbar">
-    <span class="ctrl-store" id="storeSelWrap"><label for="storeSel">店舗</label><button type="button" class="btn ghost nav" id="storePrev" aria-label="前の店" title="前の店（←キー）">◀</button><select id="storeSel" aria-label="店舗を選択" class="btn ghost"></select><button type="button" class="btn ghost nav" id="storeNext" aria-label="次の店" title="次の店（→キー）">▶</button></span>
+    <span class="ctrl-store" id="storeSelWrap"><label for="storeSel">店舗</label><button type="button" class="btn ghost nav" id="storePrev" aria-label="前の店" title="前の店（←キー）　↑↓キーで月、Tabキーで分析の種類も切り替えられます">◀</button><select id="storeSel" aria-label="店舗を選択" class="btn ghost"></select><button type="button" class="btn ghost nav" id="storeNext" aria-label="次の店" title="次の店（→キー）">▶</button></span>
+    <span class="ctrl-store" id="tabStoreSlot" hidden><label>店舗</label></span>
     <select id="monthSel" class="btn" aria-label="分析する月" hidden></select>
     <select id="areaSel" class="btn ghost" aria-label="営業部" hidden></select>
     <div class="seg" role="group" aria-label="対象店舗">
@@ -4938,6 +4940,7 @@ window.__mergeOk = true;
     $('tabPL').setAttribute('aria-selected', tab === 'pl'); $('tabLedger').setAttribute('aria-selected', tab === 'ledger');
     const own = tab === 'company' || tab === 'perf' || tab === 'pl' || tab === 'ledger';
     $('storeCard').hidden = own; $('storeSelWrap').hidden = $('storeCard').hidden;
+    tabStoreSlot();
     document.querySelector('#storeTbl').closest('section').hidden = tab === 'perf' || tab === 'pl' || tab === 'ledger';
     document.querySelectorAll('[data-tab]').forEach(el => { el.hidden = el.dataset.tab !== tab; });
     if (tab === 'pl') { $('planBanner').hidden = true; renderPL(); return; }
@@ -5803,6 +5806,14 @@ window.__mergeOk = true;
     $('ldVendH').textContent = `取引先 × 月（${aName}${vs.length > 40 ? `・金額の大きい40件／${vs.length}件` : `・${vs.length}件`}）`;
     $('ldVendTbl').innerHTML = head + '<tbody>' + vs.slice(0, 40).map(x => `<tr><td style="white-space:nowrap">${esc(x.n)}</td>${cells(x.o, true)}</tr>`).join('') + '</tbody>';
     renderLedgerDetail();
+  }
+  /** 損益・元帳の店舗選択（◀ 店 ▶）は、ほかのタブと同じ上の帯の位置に置く（タブを離れたら元の場所へ戻す） */
+  const TAB_STORE = { pl: 'plStore', ledger: 'ldStore' };
+  function tabStoreSlot() {
+    const slot = $('tabStoreSlot'), want = TAB_STORE[tab];
+    Object.entries(TAB_STORE).forEach(([t, id]) => { const g = $(id).parentElement, home = t === 'pl' ? $('plBar') : $('ldBar');
+      if (t === tab) { if (g.parentElement !== slot) slot.appendChild(g); } else if (g.parentElement !== home) home.prepend(g); });
+    slot.hidden = !want;
   }
   /** 切り替えても画面をそのままに：いま画面の上のほうに見えている見出し・表を覚えておき、描き直したあと同じ位置に来るようにスクロールを合わせる */
   function keepView(card, fn) {
@@ -7013,13 +7024,26 @@ window.__mergeOk = true;
   // 前の店・次の店（選択ボックスの並び順。端まで行ったら反対の端へ）
   const stepStore = d => { const o = [...$('storeSel').options].map(x => x.value); if (o.length < 2) return; const i = o.indexOf($('storeSel').value); pickStore(o[(i + d + o.length) % o.length]); };
   $('storePrev').addEventListener('click', () => stepStore(-1)); $('storeNext').addEventListener('click', () => stepStore(1));
-  // キーボードの ← → でも切り替え（文字の入力中・選択ボックスの操作中・資料の表示中は除く）
+  // キーボード操作（文字の入力中・資料の表示中は除く）
+  //   ← →：店舗　↑ ↓：月（↑＝新しい月、↓＝古い月）　Tab／Shift＋Tab：分析の種類（タブ）
+  const stepSel = (id, d, wrap) => { const sel = $(id), n = sel.options.length; if (n < 2) return false; let i = sel.selectedIndex + d;
+    if (wrap) i = (i + n) % n; else if (i < 0 || i >= n) return false; sel.selectedIndex = i; sel.dispatchEvent(new Event('change')); return true; };
+  const stepAnyStore = d => { if (TAB_STORE[tab]) stepSel(TAB_STORE[tab], d, true); else if (!$('storeSelWrap').hidden) stepStore(d); };
+  // 月の選択肢：上の帯（分析する月）は新しい順、損益・元帳は古い順
+  const stepAnyMonth = up => { if (tab === 'pl') stepSel('plMonth', up ? 1 : -1); else if (tab === 'ledger') stepSel('ldMonth', up ? 1 : -1); else if (!$('monthSel').hidden) stepSel('monthSel', up ? -1 : 1); };
+  const stepTab = d => { const ts = [...document.querySelectorAll('.tabs [role=tab]')].filter(b => !b.hidden && b.offsetParent !== null); if (ts.length < 2) return;
+    const i = ts.findIndex(b => b.getAttribute('aria-selected') === 'true'); const b = ts[(i + d + ts.length) % ts.length]; b.click(); b.focus({ preventScroll: true }); };
   document.addEventListener('keydown', e => {
-    if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    const t = e.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-    if ($('storeSelWrap').hidden || !$('repWrap').hidden) return;
-    e.preventDefault(); stepStore(e.key === 'ArrowLeft' ? -1 : 1);
+    if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+    const t = e.target, typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA)$/.test(t.tagName));
+    if (typing || !$('repWrap').hidden || !R) return;
+    if (e.key === 'Tab') { e.preventDefault(); stepTab(e.shiftKey ? -1 : 1); return; }
+    if (e.shiftKey || (t && t.tagName === 'SELECT')) return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); stepAnyStore(e.key === 'ArrowLeft' ? -1 : 1); }
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); stepAnyMonth(e.key === 'ArrowUp'); }
   });
+  // 選択ボックスで選んだら、キーボードの矢印がまた店舗・月の切り替えに効くようにフォーカスを外す
+  document.addEventListener('change', e => { const t = e.target; if (t && t.tagName === 'SELECT' && t.closest('.ctrlbar, .ld-bar')) setTimeout(() => t.blur(), 0); });
   // コメントの長さ：'sum'＝要約、false＝簡潔版、true＝詳細版
   const modeBtns = () => { $('mSum').setAttribute('aria-pressed', detail === 'sum'); $('mShort').setAttribute('aria-pressed', detail === false); $('mLong').setAttribute('aria-pressed', detail === true); };
   function setMode(d) { detail = d; pref.set('detail', d); modeBtns(); render(); }
@@ -7093,7 +7117,7 @@ window.__mergeOk = true;
   $('ldAcc').addEventListener('change', e => { ldAcc = e.target.value; pref.set('ldAcc', ldAcc); keepView($('ldCard'), renderLedger); });
   document.querySelectorAll('#ldBar .ld-step').forEach(b => b.addEventListener('click', () => { const sel = $(b.dataset.step === 'store' ? 'ldStore' : 'ldAcc'), n = sel.options.length; if (n < 2) return;
     sel.selectedIndex = (sel.selectedIndex + Number(b.dataset.d) + n) % n; sel.dispatchEvent(new Event('change')); }));
-  $('ldMonth').addEventListener('change', e => { ldYm = e.target.value; renderLedger(); });
+  $('ldMonth').addEventListener('change', e => { ldYm = e.target.value; keepView($('ldCard'), renderLedger); });
   let ldQT = 0; $('ldQ').addEventListener('input', () => { clearTimeout(ldQT); ldQT = setTimeout(renderLedgerDetail, 200); });
   $('plStore').addEventListener('change', e => { plSelStore = e.target.value; keepView($('plCard'), renderPL); });
   $('plMonth').addEventListener('change', e => { plSelYm = e.target.value; keepView($('plCard'), renderPL); });
@@ -7216,7 +7240,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = 'f2b069b'; // 版（build.py が書き込む）
+  const APP_VERSION = '06ee3b6'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
