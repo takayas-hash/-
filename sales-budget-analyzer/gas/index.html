@@ -2569,6 +2569,8 @@ function analyzeStd(s, lab, L, std, settings, salesLast, rows) {
   // 予算標準比を超える計画の日（これからの日）
   if (br != null) r.overDays = days.filter(d => !d.done && d.rPlan != null && d.rPlan > br).map(d => ({ date: d.date, rPlan: d.rPlan, overH: d.planH - d.stdFc * br })).sort((a, b) => b.overH - a.overH);
   // 予算標準比との差：目標時間＝標準時間×予算標準比
+  // 実績（確定日まで）の時間差：実績の労働時間 − 実績の標準時間×予算標準比
+  if (br != null && r.cutStd) r.cutOver = r.cutHours - r.cutStd * br;
   if (br != null) { r.target = landStd * br; r.over = landH - r.target; r.overCost = r.over > 0 && lab && lab.avgWage ? r.over * lab.avgWage : null; }
   // 週別（月曜始まり）
   const wk = {}; ok.forEach(d => { const w = Math.floor((d.date.getDate() - 1 + ((new Date(d.date.getFullYear(), d.date.getMonth(), 1).getDay() + 6) % 7)) / 7); (wk[w] = wk[w] || []).push(d); });
@@ -2618,7 +2620,8 @@ function stdLines(x, ctx) {
   if (!x.cutHours) t = `・標準比${x.lane ? '（特急レーン店）' : ''}：勤務予定どおりなら${p0(x.landRate)}（客数見込み${Math.round(x.landCust).toLocaleString('ja-JP')}人×勤務予定${hrs0(x.landHours * 60)}、人時来客${x.landHours ? (x.landCust / x.landHours).toFixed(2) : '－'}）`;
   else { t = `・標準比${x.lane ? '（特急レーン店）' : ''}：実績${p0(x.cutRate)}`;
     if (x.remDays) t += `、着地見込み${p0(x.landRate)}（残り${x.remDays}日は${x.mgrDays ? '店長の客数予測×計画労働時間' : '客数見込み×勤務予定'}）`; }
-  if (x.budgetRate != null) t += `。予算標準比${p0(x.budgetRate)}`;
+  const hd = h => `${h >= 0 ? '+' : '▲'}${hrs0(Math.abs(h) * 60)}`;
+  if (x.budgetRate != null) t += `。予算標準比${p0(x.budgetRate)}${x.cutOver != null ? `（時間にすると実績は${hd(x.cutOver)}${x.remDays && x.over != null ? `、着地見込みは${hd(x.over)}` : ''}）` : x.remDays && x.over != null ? `（時間にすると着地見込みは${hd(x.over)}）` : ''}`;
   out.push({ t: t + '。', d: false });
   if (x.byType) {
     const bt = x.byType.filter(b => b.days), fx = b => x.cutHours ? `${p0(b.cutRate)}${b.landRate != null && x.remDays ? `（着地${p0(b.landRate)}）` : ''}` : p0(b.landRate);
@@ -3177,6 +3180,7 @@ function analyze(curRows, prevRows, extra) {
       const wb = ws.filter(s => s.std.budgetRate != null);
       A.budgetRate = wb.length ? sum(wb, s => s.std.target) / sum(wb, s => s.std.landStd) : null;
       A.over = wb.length ? sum(wb, s => s.std.over) : null;
+      A.cutOver = wb.some(s => s.std.cutOver != null) ? sum(wb, s => s.std.cutOver || 0) : null;
       A.planRate = T2('planStd') ? T2('planHours') / T2('planStd') : null; A.planDays = T2('planDays');
       A.overDays = sum(ws, s => (s.std.overDays || []).length);
       const acc = ws.filter(s => s.std.fcAcc); A.fcAcc = acc.length ? sum(acc, s => s.std.fcAcc.ratio * s.std.fcAcc.n) / sum(acc, s => s.std.fcAcc.n) : null;
@@ -4212,7 +4216,7 @@ window.__mergeOk = true;
    * このブラウザの IndexedDB に置き、45日使わなかったものは消す
    */
   /* ---------- 読み取り結果の共有（共有ドライブの「読み取り結果」フォルダ）：使う項目だけを JSON にして gzip 圧縮 ---------- */
-  const PC_VER = '1777523'; // 読み取り方の版（build.py が core.js と readOneInner から作る。画面だけの変更では変わらない）
+  const PC_VER = 'e232b63'; // 読み取り方の版（build.py が core.js と readOneInner から作る。画面だけの変更では変わらない）
   const PC_OK = typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined';
   // 日付・NaN などは JSON にすると壊れるので印を付けて残す
   const pcRep = function (k, v) { const raw = this[k]; if (raw instanceof Date) return { $d: isNaN(raw) ? null : raw.getTime() }; if (typeof raw === 'number' && !isFinite(raw)) return { $n: String(raw) }; if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw) || (typeof File !== 'undefined' && raw instanceof File)) return undefined; return v; };
@@ -6249,7 +6253,7 @@ window.__mergeOk = true;
         + (L.hasWage ? kpi('雑給（勤務予定どおり）', man(a.landCost), a.wageless ? `${a.wageless}店除く` : '') : '')
         + (L.hasWage && full && R.plan ? kpi('雑給率（見込み）', pct(a.landCost / R.area.sales), `売上見込み ${man(R.area.sales)}`) : '')
         + kpi('残業アラート', `${a.alerts.length}名`, `60h以上 ${a.alerts.filter(p => p.totalOt >= OT_LIMIT).length}名`, a.alerts.some(p => p.totalOt >= OT_LIMIT) ? 'neg' : '') + shortKpi(a)
-        + (R.area.std ? kpi('標準比（勤務予定）', pct(R.area.std.landRate), R.area.std.budgetRate != null ? `予算標準比 ${pct(R.area.std.budgetRate)}` : '', R.area.std.budgetRate != null && R.area.std.landRate > R.area.std.budgetRate ? 'neg' : 'pos') : '');
+        + (R.area.std ? kpi('標準比（勤務予定）', pct(R.area.std.landRate), R.area.std.budgetRate != null ? `予算標準比 ${pct(R.area.std.budgetRate)}${R.area.std.over != null ? `・予算との差 ${R.area.std.over >= 0 ? '+' : '▲'}${hrs0(Math.abs(R.area.std.over) * 60)}` : ''}` : '', R.area.std.budgetRate != null && R.area.std.landRate > R.area.std.budgetRate ? 'neg' : 'pos') : '');
     } else
     $('kpis').innerHTML = kpi('労働時間（実績）', hrs0(a.mins), `${L.mo + 1}/${L.cut}時点・社員 ${hrs0(a.staffMins)}`)
       + (land ? kpi('労働時間（着地見込み）', hrs0(a.landMins), `残り予定 ${hrs0(a.planMins)}${a.estDays ? `・未作成${a.estDays}日を補完` : ''}`) : '')
@@ -6261,12 +6265,12 @@ window.__mergeOk = true;
             + kpi(land ? '雑給の予算差（見込み）' : '雑給の予算差', cman(d), `予算 ${man(b)}`, d > 0 ? 'neg' : 'pos'); })()
       + kpi('残業アラート', `${a.alerts.length}名`, `60h以上 ${a.alerts.filter(p => p.totalOt >= OT_LIMIT).length}名`, a.alerts.some(p => p.totalOt >= OT_LIMIT) ? 'neg' : '') + shortKpi(a)
       + (R.area.std && R.area.std.planRate != null ? kpi('計画標準比', pct(R.area.std.planRate), `予算超えの計画 ${R.area.std.overDays}日`, R.area.std.budgetRate != null && R.area.std.planRate > R.area.std.budgetRate ? 'neg' : 'pos') : '')
-      + (R.area.std ? kpi('標準比（実績）', pct(R.area.std.cutRate), `${L.mo + 1}/${L.cut}時点${R.area.std.byType ? `・平日 ${pct(R.area.std.byType[0].cutRate)}・土日祝 ${pct(R.area.std.byType[1].cutRate)}` : ''}`) + (land ? kpi('標準比（着地見込み）', pct(R.area.std.landRate), R.area.std.budgetRate != null ? `予算標準比 ${pct(R.area.std.budgetRate)}` : '', R.area.std.budgetRate != null && R.area.std.landRate > R.area.std.budgetRate ? 'neg' : 'pos') : '') : '');
+      + (R.area.std ? kpi('標準比（実績）', pct(R.area.std.cutRate), `${L.mo + 1}/${L.cut}時点${R.area.std.budgetRate != null ? `・予算 ${pct(R.area.std.budgetRate)}` : ''}${R.area.std.cutOver != null ? `・予算との差 ${R.area.std.cutOver >= 0 ? '+' : '▲'}${hrs0(Math.abs(R.area.std.cutOver) * 60)}` : ''}${R.area.std.byType ? `・平日 ${pct(R.area.std.byType[0].cutRate)}・土日祝 ${pct(R.area.std.byType[1].cutRate)}` : ''}`, R.area.std.cutOver != null ? (R.area.std.cutOver > 0 ? 'neg' : 'pos') : '') + (land ? kpi('標準比（着地見込み）', pct(R.area.std.landRate), R.area.std.budgetRate != null ? `予算標準比 ${pct(R.area.std.budgetRate)}${R.area.std.over != null ? `・予算との差 ${R.area.std.over >= 0 ? '+' : '▲'}${hrs0(Math.abs(R.area.std.over) * 60)}` : ''}` : '', R.area.std.budgetRate != null && R.area.std.landRate > R.area.std.budgetRate ? 'neg' : 'pos') : '') : '');
     setCmt('areaComment', commentText(R.area.laborLines, detail));
     const hasStd = !!R.area.std;
-    const stdCells = (s, land) => { if (!hasStd) return ''; const x = s.std; if (!x || x.missing) return `<td class="n muted" colspan="${land ? 6 : 4}">卓数なし</td>`;
+    const stdCells = (s, land) => { if (!hasStd) return ''; const x = s.std; if (!x || x.missing) return `<td class="n muted" colspan="${land ? 7 : 5}">卓数なし</td>`;
       const bt = x.byType || [], bcls = v => v == null ? '' : x.budgetRate != null && v > x.budgetRate ? 'neg' : '';
-      return `<td class="n">${pct(x.cutRate)}</td><td class="n ${bcls(bt[0] && bt[0].cutRate)}">${bt[0] ? pct(bt[0].cutRate) : '－'}</td><td class="n ${bcls(bt[1] && bt[1].cutRate)}">${bt[1] ? pct(bt[1].cutRate) : '－'}</td>${land ? `<td class="n ${x.budgetRate != null && x.landRate > x.budgetRate ? 'neg' : ''}"><b>${pct(x.landRate)}</b></td>` : ''}<td class="n muted">${pct(x.budgetRate)}</td>${land ? `<td class="n ${x.over > 0 ? 'neg' : 'pos'}">${x.over != null ? (x.over > 0 ? '+' : '▲') + hrs0(Math.abs(x.over) * 60) : '－'}</td>` : ''}`; };
+      return `<td class="n">${pct(x.cutRate)}</td><td class="n ${bcls(bt[0] && bt[0].cutRate)}">${bt[0] ? pct(bt[0].cutRate) : '－'}</td><td class="n ${bcls(bt[1] && bt[1].cutRate)}">${bt[1] ? pct(bt[1].cutRate) : '－'}</td>${land ? `<td class="n ${x.budgetRate != null && x.landRate > x.budgetRate ? 'neg' : ''}"><b>${pct(x.landRate)}</b></td>` : ''}<td class="n muted">${pct(x.budgetRate)}</td><td class="n ${x.cutOver > 0 ? 'neg' : x.cutOver != null ? 'pos' : ''}">${x.cutOver != null ? (x.cutOver > 0 ? '+' : '▲') + hrs0(Math.abs(x.cutOver) * 60) : '－'}</td>${land ? `<td class="n ${x.over > 0 ? 'neg' : 'pos'}">${x.over != null ? (x.over > 0 ? '+' : '▲') + hrs0(Math.abs(x.over) * 60) : '－'}</td>` : ''}`; };
     // 雑給の予算（損益のパートナー等給与）との差。月の途中＝着地見込み−予算、確定月＝損益の実績（なければ時給×勤務時間）−予算
     const hasWB = L.hasWage && R.stores.some(s => s.plc && s.plc.bWage);
     const wVal = s => land ? s.labor.landCost : s.plc && s.plc.wage != null ? s.plc.wage : s.labor.cost;
@@ -6277,7 +6281,7 @@ window.__mergeOk = true;
     const rows = [...R.stores].sort((x, y) => hasWB ? (rDiff(y) ?? -9) - (rDiff(x) ?? -9) : (lRate(y) ?? -1) - (lRate(x) ?? -1));
     const wbCells = s => { if (!hasWB) return `<td class="n">${pct(wRate(s))}</td>`; const b = s.plc && s.plc.bWage; if (!b) return `<td class="n muted" colspan="2">損益なし</td><td class="n">${pct(wRate(s))}</td><td class="n muted" colspan="2">－</td>`; const d = wVal(s) - b, rd = rDiff(s);
       return `<td class="n muted">${man(b)}</td><td class="n ${d > 0 ? 'neg' : 'pos'}">${cman(d)}</td><td class="n"><b>${pct(wRate(s))}</b></td><td class="n muted">${pct(bRate(s))}</td><td class="n ${rd > 0 ? 'neg' : 'pos'}"><b>${rd != null ? cpt(rd) : '－'}</b></td>`; };
-    $('storeTbl').innerHTML = `<thead><tr><th>店舗</th>${R.multiArea ? '<th>営業部</th>' : ''}<th class="n">実績</th><th class="n">うち社員</th>${land ? '<th class="n">残り予定</th><th class="n">着地見込み</th><th class="n">予定未作成</th>' : ''}${L.hasWage ? `<th class="n">雑給（実績）</th>${land ? '<th class="n">雑給（着地）</th>' : ''}${hasWB ? `<th class="n">雑給予算</th><th class="n">金額の差</th>` : ''}<th class="n">雑給率${land ? '（見込み）' : ''}</th>${hasWB ? '<th class="n">予算の雑給率</th><th class="n">雑給率の差</th>' : ''}<th class="n">時給なし</th>` : ''}<th class="n">残業45h以上</th>${hasStd ? `<th class="n">標準比（実績）</th><th class="n">うち平日</th><th class="n">うち土日祝</th>${land ? '<th class="n">標準比（着地）</th>' : ''}<th class="n">予算標準比</th>${land ? '<th class="n">予算との差</th>' : ''}` : ''}</tr></thead><tbody>`
+    $('storeTbl').innerHTML = `<thead><tr><th>店舗</th>${R.multiArea ? '<th>営業部</th>' : ''}<th class="n">実績</th><th class="n">うち社員</th>${land ? '<th class="n">残り予定</th><th class="n">着地見込み</th><th class="n">予定未作成</th>' : ''}${L.hasWage ? `<th class="n">雑給（実績）</th>${land ? '<th class="n">雑給（着地）</th>' : ''}${hasWB ? `<th class="n">雑給予算</th><th class="n">金額の差</th>` : ''}<th class="n">雑給率${land ? '（見込み）' : ''}</th>${hasWB ? '<th class="n">予算の雑給率</th><th class="n">雑給率の差</th>' : ''}<th class="n">時給なし</th>` : ''}<th class="n">残業45h以上</th>${hasStd ? `<th class="n">標準比（実績）</th><th class="n">うち平日</th><th class="n">うち土日祝</th>${land ? '<th class="n">標準比（着地）</th>' : ''}<th class="n">予算標準比</th><th class="n" title="実績の労働時間−実績の標準時間×予算標準比">予算との差<br>（実績）</th>${land ? '<th class="n" title="着地見込みの労働時間−着地の標準時間×予算標準比">予算との差<br>（着地）</th>' : ''}` : ''}</tr></thead><tbody>`
       + rows.map(s => { const l = s.labor; return `<tr class="pick" tabindex="0" data-code="${esc(s.code)}" aria-selected="${s.code === cur}"><td>${esc(s.name)}</td>${R.multiArea ? `<td class="muted">${esc(s.area)}</td>` : ''}`
         + (!l ? `<td class="n muted" colspan="9">勤怠データなし</td></tr>` :
         `<td class="n">${hrs0(l.mins)}</td><td class="n muted">${hrs0(l.staffMins)}</td>${land ? `<td class="n">${hrs0(l.planMins)}</td><td class="n"><b>${hrs0(l.landMins)}</b></td><td class="n ${l.estDays ? 'neg' : ''}">${l.estDays ? l.estDays + '日' : '－'}</td>` : ''}`
@@ -6641,7 +6645,7 @@ window.__mergeOk = true;
       + (land ? kpi('労働時間（着地見込み）', hrs0(l.landMins), `残り予定 ${hrs0(l.planMins)}`) : '')
       + (L.hasWage && !l.wageless ? kpi('雑給（着地見込み）', man(l.landCost), `実績 ${man(l.cost)}`) + (lRate(s) != null ? kpi('雑給率（見込み）', pct(lRate(s)), `売上見込み ${man(s.fc.landing)}`) : '') : '')
       + kpi('残業アラート', `${l.alerts.length}名`, `60h以上 ${l.alerts.filter(p => p.totalOt >= OT_LIMIT).length}名`, l.alerts.some(p => p.totalOt >= OT_LIMIT) ? 'neg' : '') + shortKpi(l)
-      + (s.std && !s.std.missing ? kpi('標準比（着地見込み）', pct(s.std.landRate), `実績 ${pct(s.std.cutRate)}${s.std.budgetRate != null ? `・予算 ${pct(s.std.budgetRate)}` : ''}`, s.std.budgetRate != null && s.std.landRate > s.std.budgetRate ? 'neg' : 'pos')
+      + (s.std && !s.std.missing ? kpi('標準比（着地見込み）', pct(s.std.landRate), `実績 ${pct(s.std.cutRate)}${s.std.budgetRate != null ? `・予算 ${pct(s.std.budgetRate)}` : ''}${s.std.cutOver != null ? `・予算との差 ${s.std.cutOver >= 0 ? '+' : '▲'}${hrs0(Math.abs(s.std.cutOver) * 60)}` : ''}${land && s.std.remDays && s.std.over != null ? `（着地${s.std.over >= 0 ? '+' : '▲'}${hrs0(Math.abs(s.std.over) * 60)}）` : ''}`, s.std.budgetRate != null && s.std.landRate > s.std.budgetRate ? 'neg' : 'pos')
         + (s.std.planRate != null ? kpi('計画標準比', pct(s.std.planRate), `予算超えの計画 ${(s.std.overDays || []).length}日${s.std.fcAcc ? `・客数は予測の${pct(s.std.fcAcc.ratio)}` : ''}`, s.std.budgetRate != null && s.std.planRate > s.std.budgetRate ? 'neg' : 'pos') : '') : '');
     setCmt('storeComment', commentText(s.laborLines, detail));
     $('laborNote').textContent = !L.cut ? `${L.mo + 1}月の勤務スケジュール表の予定労働時間です（実績はまだありません）。` : `${L.mo + 1}/${L.cut}までは実績、${L.cut + 1}日以降は${L.hasSchedule ? '勤務スケジュール表' : 'タイムカードの勤務予定'}の予定労働時間です。`;
@@ -7212,7 +7216,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = '5f72b03'; // 版（build.py が書き込む）
+  const APP_VERSION = 'f2b069b'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない

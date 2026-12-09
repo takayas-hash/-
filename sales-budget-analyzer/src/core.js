@@ -1989,6 +1989,8 @@ function analyzeStd(s, lab, L, std, settings, salesLast, rows) {
   // 予算標準比を超える計画の日（これからの日）
   if (br != null) r.overDays = days.filter(d => !d.done && d.rPlan != null && d.rPlan > br).map(d => ({ date: d.date, rPlan: d.rPlan, overH: d.planH - d.stdFc * br })).sort((a, b) => b.overH - a.overH);
   // 予算標準比との差：目標時間＝標準時間×予算標準比
+  // 実績（確定日まで）の時間差：実績の労働時間 − 実績の標準時間×予算標準比
+  if (br != null && r.cutStd) r.cutOver = r.cutHours - r.cutStd * br;
   if (br != null) { r.target = landStd * br; r.over = landH - r.target; r.overCost = r.over > 0 && lab && lab.avgWage ? r.over * lab.avgWage : null; }
   // 週別（月曜始まり）
   const wk = {}; ok.forEach(d => { const w = Math.floor((d.date.getDate() - 1 + ((new Date(d.date.getFullYear(), d.date.getMonth(), 1).getDay() + 6) % 7)) / 7); (wk[w] = wk[w] || []).push(d); });
@@ -2038,7 +2040,8 @@ function stdLines(x, ctx) {
   if (!x.cutHours) t = `・標準比${x.lane ? '（特急レーン店）' : ''}：勤務予定どおりなら${p0(x.landRate)}（客数見込み${Math.round(x.landCust).toLocaleString('ja-JP')}人×勤務予定${hrs0(x.landHours * 60)}、人時来客${x.landHours ? (x.landCust / x.landHours).toFixed(2) : '－'}）`;
   else { t = `・標準比${x.lane ? '（特急レーン店）' : ''}：実績${p0(x.cutRate)}`;
     if (x.remDays) t += `、着地見込み${p0(x.landRate)}（残り${x.remDays}日は${x.mgrDays ? '店長の客数予測×計画労働時間' : '客数見込み×勤務予定'}）`; }
-  if (x.budgetRate != null) t += `。予算標準比${p0(x.budgetRate)}`;
+  const hd = h => `${h >= 0 ? '+' : '▲'}${hrs0(Math.abs(h) * 60)}`;
+  if (x.budgetRate != null) t += `。予算標準比${p0(x.budgetRate)}${x.cutOver != null ? `（時間にすると実績は${hd(x.cutOver)}${x.remDays && x.over != null ? `、着地見込みは${hd(x.over)}` : ''}）` : x.remDays && x.over != null ? `（時間にすると着地見込みは${hd(x.over)}）` : ''}`;
   out.push({ t: t + '。', d: false });
   if (x.byType) {
     const bt = x.byType.filter(b => b.days), fx = b => x.cutHours ? `${p0(b.cutRate)}${b.landRate != null && x.remDays ? `（着地${p0(b.landRate)}）` : ''}` : p0(b.landRate);
@@ -2597,6 +2600,7 @@ function analyze(curRows, prevRows, extra) {
       const wb = ws.filter(s => s.std.budgetRate != null);
       A.budgetRate = wb.length ? sum(wb, s => s.std.target) / sum(wb, s => s.std.landStd) : null;
       A.over = wb.length ? sum(wb, s => s.std.over) : null;
+      A.cutOver = wb.some(s => s.std.cutOver != null) ? sum(wb, s => s.std.cutOver || 0) : null;
       A.planRate = T2('planStd') ? T2('planHours') / T2('planStd') : null; A.planDays = T2('planDays');
       A.overDays = sum(ws, s => (s.std.overDays || []).length);
       const acc = ws.filter(s => s.std.fcAcc); A.fcAcc = acc.length ? sum(acc, s => s.std.fcAcc.ratio * s.std.fcAcc.n) / sum(acc, s => s.std.fcAcc.n) : null;
