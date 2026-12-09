@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = '3e9d87a';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '2f69593';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -710,7 +710,10 @@ const NPSANS_FOLDER_DEFAULT = '1NRbxxZRSL5L4ak7gwXtxSpRGYNjXPpmj';
 const NPSANS_CHUNK = 6 * 1024 * 1024; // 1回に読む大きさ（GAS は1回50MBまで）
 /** いちばん新しい king_Total_answers（名前の先頭の日付「261207」、なければ更新日時で比べる） */
 function npsAnsSource_() {
-  const P = PropertiesService.getScriptProperties(), fo = DriveApp.getFolderById(P.getProperty('NPSANS_FOLDER_ID') || NPSANS_FOLDER_DEFAULT);
+  const P = PropertiesService.getScriptProperties(), one = P.getProperty('NPSANS_FILE_ID');
+  // 過去の週の CSV を取り込むとき：スクリプト プロパティ NPSANS_FILE_ID にそのファイルの ID を入れて buildNpsAnswers を実行（終わったら消す）
+  if (one) { const f = DriveApp.getFileById(one); return { key: '', id: f.getId(), name: f.getName(), size: f.getSize(), updated: f.getLastUpdated().getTime() }; }
+  const fo = DriveApp.getFolderById(P.getProperty('NPSANS_FOLDER_ID') || NPSANS_FOLDER_DEFAULT);
   let best = null; const it = fo.getFiles();
   while (it.hasNext()) { const f = it.next(), n = f.getName(); if (!/king_Total_answers.*\.csv$/i.test(n)) continue;
     const key = (n.match(/^(\d{6,8})/) || ['', ''])[1] + '_' + f.getLastUpdated().getTime();
@@ -783,17 +786,22 @@ function npsAnsBuild_(force, cont) {
   }
   if (st.carry.trim()) npsAnsTake_(st, st.carry, re, codeArea, minYm); // 改行で終わっていない最後の行
   st.carry = '';
-  // エリアごと・月ごとに保存：当月と前月は毎回作り直し、それより前は無いときだけ作る。残す月数より古いものは消す
+  // エリアごと・月ごとに保存。CSV は直近1週間分だけなので、上書きせずに足していく：
+  // 今回の CSV の期間（いちばん古い日〜新しい日）の回答だけ入れ替え、それ以外の日の回答は前のまま残す。残す月数より古いものは消す
+  const allDays = st.rows.reduce((a, rs) => a.concat(rs.map(r => r.t.slice(0, 10))), []).sort(), dmin = allDays[0] || '', dmax = allDays[allDays.length - 1] || '';
   const written = [];
   targets.forEach((a, i) => {
     const byYm = {}; st.rows[i].forEach(r => { const ym = r.t.slice(0, 7); (byYm[ym] = byYm[ym] || []).push(r); });
-    const yms = Object.keys(byYm).sort(), last = yms[yms.length - 1] || '', prev = last ? Utilities.formatDate(new Date(+last.slice(0, 4), +last.slice(5, 7) - 2, 1), 'Asia/Tokyo', 'yyyy-MM') : '';
     const area = DriveApp.getFolderById(a.id), it = area.getFoldersByName(HISTORY_NAME), fo = it.hasNext() ? it.next() : area.createFolder(HISTORY_NAME);
     const have = {}; const fs = fo.getFiles(); while (fs.hasNext()) { const f = fs.next(), mm = f.getName().match(/^npsans_(\d{4}-\d{2})\.json$/); if (!mm) continue; if (mm[1] < minYm) { try { f.setTrashed(true); } catch (e) { /* 続ける */ } } else have[mm[1]] = f; }
-    yms.forEach(ym => { if (have[ym] && ym < prev) return;
-      const json = JSON.stringify({ ym: ym, area: a.id, src: src.name, built: new Date().toISOString(), codes: a.codes, rows: byYm[ym].sort((x, y) => x.t < y.t ? -1 : 1) });
+    Object.keys(byYm).sort().forEach(ym => {
+      let old = { rows: [], srcs: [] }; if (have[ym]) { try { old = JSON.parse(have[ym].getBlob().getDataAsString('UTF-8')); } catch (e) { old = { rows: [], srcs: [] }; } }
+      const keep = (old.rows || []).filter(r => { const d = r.t.slice(0, 10); return d < dmin || d > dmax; });
+      const rows = keep.concat(byYm[ym]).sort((x, y) => x.t < y.t ? -1 : x.t > y.t ? 1 : 0);
+      const srcs = (old.srcs || (old.src ? [old.src] : [])).filter(x => x !== src.name).concat([src.name]);
+      const json = JSON.stringify({ ym: ym, area: a.id, src: src.name, srcs: srcs, built: new Date().toISOString(), codes: a.codes, from: rows.length ? rows[0].t.slice(0, 10) : '', to: rows.length ? rows[rows.length - 1].t.slice(0, 10) : '', rows: rows });
       if (have[ym]) have[ym].setContent(json); else fo.createFile('npsans_' + ym + '.json', json, MimeType.PLAIN_TEXT);
-      written.push(a.name + ' ' + ym + '（' + byYm[ym].length + '件）'); });
+      written.push(a.name + ' ' + ym + '：今回' + byYm[ym].length + '件＋前から' + keep.length + '件＝' + rows.length + '件'); });
   });
   P.setProperty('npsans_done', sig);
   if (wid) { try { DriveApp.getFileById(wid).setTrashed(true); } catch (e) { /* 続ける */ } P.deleteProperty('npsans_work'); }

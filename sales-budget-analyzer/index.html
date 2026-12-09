@@ -6644,7 +6644,7 @@ window.__mergeOk = true;
     const need = yms.filter(y => !(y in NSANS) && !NS_LOAD.has(y)); if (!need.length || !GAS || !NS_IDS.length) return;
     need.forEach(y => NS_LOAD.add(y)); const ids = NS_IDS;
     call('getNpsAnswers', ids, need).then(list => { if (ids !== NS_IDS) return; NS_ERR = '';
-      need.forEach(y => { NSANS[y] = null; }); list.forEach(t => { try { const j = JSON.parse(t); NSANS[j.ym] = (NSANS[j.ym] || []).concat(j.rows); NSANS[j.ym].src = j.src; NSANS[j.ym].built = j.built; } catch (e) { /* 壊れたファイルは飛ばす */ } }); })
+      need.forEach(y => { NSANS[y] = null; }); list.forEach(t => { try { const j = JSON.parse(t); NSANS[j.ym] = (NSANS[j.ym] || []).concat(j.rows); NSANS[j.ym].src = j.src; NSANS[j.ym].built = j.built; NSANS[j.ym].from = j.from; NSANS[j.ym].to = j.to; } catch (e) { /* 壊れたファイルは飛ばす */ } }); })
       .catch(e => { NS_ERR = e.message || String(e); console.warn('アンケートの回答を読めませんでした', e); })
       .finally(() => { need.forEach(y => NS_LOAD.delete(y)); if (tab === 'guest' && R) { const s = R.stores.find(x => x.code === cur) || R.stores[0]; if (s) renderNpsStaff(s); } });
   }
@@ -6665,10 +6665,12 @@ window.__mergeOk = true;
     const f1 = v => v == null ? '－' : (v >= 0 ? '+' : '▲') + Math.abs(v * 100).toFixed(1), d1 = v => v == null ? '－' : (v >= 0 ? '+' : '▲') + Math.abs(v).toFixed(1);
     const c = v => v == null ? '' : v >= 0 ? 'pos' : 'neg';
     box.hidden = false;
-    $('nsPeriod').textContent = `${kYM(k)}・${A.src ? `元データ ${A.src}` : ''}`;
+    const mdx = t => t ? `${+t.slice(5, 7)}/${+t.slice(8, 10)}` : '', ts = A.map(r => r.t).sort(), from = A.from || (ts[0] || '').slice(0, 10), to = A.to || (ts[ts.length - 1] || '').slice(0, 10);
+    $('nsPeriod').textContent = `${kYM(k)}・回答 ${mdx(from)}〜${mdx(to)}の分`;
+    const partNote = from && +from.slice(8, 10) > 1 ? `<p class="small muted" style="margin:0 0 6px;grid-column:1/-1">アンケートの CSV は直近1週間分ずつ届くため、この月は${mdx(from)}〜${mdx(to)}の回答だけです（毎週たまっていきます。それより前の週は、その週の CSV を取り込むと入ります）。</p>` : '';
     if (!X.n) { msg(`${esc(s.name)}の${kYM(k)}の回答のうち、タイムカードのある日のものがありません。`); return; }
     const top = X.rows.filter(r => r.n >= NS_MIN).slice(0, 3).map(r => r.name).join('・');
-    $('nsKpis').innerHTML = kpi('店のNPS（勤務データのある回答）', f1(X.nps), `回答${X.n}件・推奨者${X.pro}・批判者${X.det}${P && P.nps != null ? `・前月 ${f1(P.nps)}` : ''}`, c(X.nps))
+    $('nsKpis').innerHTML = partNote + kpi('店のNPS（勤務データのある回答）', f1(X.nps), `回答${X.n}件・推奨者${X.pro}・批判者${X.det}${P && P.nps != null ? `・前月 ${f1(P.nps)}` : ''}`, c(X.nps))
       + kpi('店への寄与が大きい人', top ? esc(top) : '－', `勤務中の回答${NS_MIN}件以上の人から`)
       + kpi('名指しでほめられた回答', `${X.praised}件`, `「良かったスタッフ」の記入${X.staffTxt}件のうち、従業員の名前と一致したもの`);
     const head = '<thead><tr><th>従業員</th><th>区分</th><th class="n">勤務日数</th><th class="n">勤務中の回答</th><th class="n">推奨者</th><th class="n">批判者</th><th class="n">NPS</th><th class="n">店との差</th><th class="n">店への寄与</th><th class="n">ほめられた</th>' + (P ? '<th class="n">前月NPS</th><th class="n">前月との差</th>' : '') + '</tr></thead>';
@@ -7391,7 +7393,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = '3e9d87a'; // 版（build.py が書き込む）
+  const APP_VERSION = '2f69593'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
