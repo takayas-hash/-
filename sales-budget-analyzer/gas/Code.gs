@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = 'cae7c9e';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '18a2354';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -652,11 +652,19 @@ function getEventsFile() { return getFile(PropertiesService.getScriptProperties(
    使うには Apps Script の「サービス」に People API を追加し、appsscript.json の oauthScopes に
    https://www.googleapis.com/auth/directory.readonly を足す（gas/SETUP.md「店長のメール送信先」） */
 const MGR_NZ = t => String(t == null ? '' : t).normalize('NFKC').replace(/[\s　・･]/g, '').replace(/髙/g, '高');
+/** 出来事表の「マスタ」シートの値。スプレッドシートの権限（spreadsheets）がないプロジェクトでも読めるよう、だめなら CSV の書き出しで読む（Drive の権限で足りる） */
+const MASTER_GID_DEFAULT = '545504598';
+function masterValues_(id) {
+  try { const sh = SpreadsheetApp.openById(id).getSheetByName('マスタ'); if (sh) return sh.getDataRange().getDisplayValues(); } catch (e) { /* CSV で読む */ }
+  const gid = PropertiesService.getScriptProperties().getProperty('MASTER_GID') || MASTER_GID_DEFAULT;
+  const res = UrlFetchApp.fetch('https://docs.google.com/spreadsheets/d/' + id + '/export?format=csv&gid=' + gid, { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) throw new Error('出来事表の「マスタ」シートを読めませんでした（' + res.getResponseCode() + '）');
+  return Utilities.parseCsv(res.getContentText('UTF-8'));
+}
 /** マスタシートから、担当AMの名前に am を含む営業中の店：[{ code, store, kind, am, manager }] */
 function managerList_(am) {
   const id = PropertiesService.getScriptProperties().getProperty('EVENTS_SHEET_ID') || EVENTS_SHEET_DEFAULT;
-  const sh = SpreadsheetApp.openById(id).getSheetByName('マスタ'); if (!sh) throw new Error('出来事表に「マスタ」シートがありません');
-  const v = sh.getDataRange().getDisplayValues(), h = v[0].map(x => String(x).replace(/^\[\d+\]\s*/, '').replace(/（表示）$/, '').trim());
+  const v = masterValues_(id), h = v[0].map(x => String(x).replace(/^\[\d+\]\s*/, '').replace(/（表示）$/, '').trim());
   const col = n => h.indexOf(n), cCode = col('店舗コード'), cName = col('店舗名'), cKind = col('直営・FC'), cOpen = col('開店状態'), cAm = col('担当AM'), cMgr = col('店長');
   if (cCode < 0 || cAm < 0 || cMgr < 0) throw new Error('マスタシートに「店舗コード・担当AM・店長」の列が見つかりません');
   const key = MGR_NZ(am);
