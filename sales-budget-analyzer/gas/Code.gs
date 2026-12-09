@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = '3e05f6a';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = 'cae7c9e';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -693,6 +693,128 @@ function testManagerEmails() {
   const rows = getManagerEmails('髙谷エリア');
   Logger.log('髙谷エリア：' + rows.length + '店・メールが見つかった店長 ' + rows.filter(r => r.email).length + '人');
   rows.forEach(r => Logger.log([r.code, r.store, r.kind, r.manager, r.email || '－', r.how, r.cands.map(c => c.join(' ')).join('／')].join('　')));
+}
+
+/* ===== アンケートの回答（従業員別NPS用）：毎週更新される全店・全期間の CSV（king_Total_answers、80MB以上）を分けて読み、
+   エリアごと・月ごとに必要な列だけの小さなファイル（履歴データ/npsans_2026-11.json）にする。元の CSV は読むだけ =====
+   スクリプト プロパティ：NPSANS_FOLDER_ID＝CSV のあるフォルダ、NPSANS_AREAS＝作るエリア（カンマ区切り。既定 髙谷エリア）、NPSANS_MONTHS＝残す月数（既定 13） */
+const NPSANS_FOLDER_DEFAULT = '1NRbxxZRSL5L4ak7gwXtxSpRGYNjXPpmj';
+const NPSANS_CHUNK = 6 * 1024 * 1024; // 1回に読む大きさ（GAS は1回50MBまで）
+/** いちばん新しい king_Total_answers（名前の先頭の日付「261207」、なければ更新日時で比べる） */
+function npsAnsSource_() {
+  const P = PropertiesService.getScriptProperties(), fo = DriveApp.getFolderById(P.getProperty('NPSANS_FOLDER_ID') || NPSANS_FOLDER_DEFAULT);
+  let best = null; const it = fo.getFiles();
+  while (it.hasNext()) { const f = it.next(), n = f.getName(); if (!/king_Total_answers.*\.csv$/i.test(n)) continue;
+    const key = (n.match(/^(\d{6,8})/) || ['', ''])[1] + '_' + f.getLastUpdated().getTime();
+    if (!best || key > best.key) best = { key: key, id: f.getId(), name: n, size: f.getSize(), updated: f.getLastUpdated().getTime() }; }
+  if (!best) throw new Error('アンケートのフォルダに king_Total_answers の CSV がありません');
+  return best;
+}
+/** 作るエリアと、そのエリアの店コード（出来事表のマスタの担当AM） */
+function npsAnsTargets_() {
+  const want = (PropertiesService.getScriptProperties().getProperty('NPSANS_AREAS') || '髙谷エリア').split(/[,、]/).map(s => MGR_NZ(s)).filter(Boolean);
+  return folderTree_().areas.filter(a => want.indexOf(MGR_NZ(a.name)) >= 0).map(a => ({ id: a.id, name: a.name, codes: managerList_(String(a.name).replace(/エリア$/, '')).map(r => r.code) })).filter(a => a.codes.length);
+}
+/** CSV の1行（"" で囲まれた値・"" のエスケープに対応）を値の配列に */
+function npsCsvSplit_(line) {
+  const out = []; let i = 0, n = line.length;
+  while (i <= n) {
+    if (line.charAt(i) === '"') { let v = '', j = i + 1; for (;;) { const q = line.indexOf('"', j); if (q < 0) { v += line.slice(j); i = n + 1; break; } if (line.charAt(q + 1) === '"') { v += line.slice(j, q + 1); j = q + 2; continue; } v += line.slice(j, q); i = q + 1; break; }
+      out.push(v); if (line.charAt(i) === ',') i++; else i = n + 1; }
+    else { const c = line.indexOf(',', i); if (c < 0) { out.push(line.slice(i).replace(/\r$/, '')); break; } out.push(line.slice(i, c)); i = c + 1; if (i === n) { out.push(''); break; } }
+  }
+  return out;
+}
+/** 見出しから使う列を決める */
+function npsAnsCols_(h) {
+  const f = re => h.findIndex(x => re.test(x));
+  const fac = ['入店された際の対応', 'お料理・ドリンクの提供', 'お料理・ドリンクの味', 'スタッフの接客', '店舗の衛生・環境'].map(k => h.findIndex(x => x.indexOf(k) === 0 && /要因/.test(x)));
+  const ng = ['入店時にご不満', '提供についてご不満', 'お料理・ドリンクのご不満', 'スタッフの接客でご不満', '店内の環境で良くない'].map(k => h.findIndex(x => x.indexOf(k) === 0));
+  return { t: h.indexOf('回答日時'), s: f(/推奨度/), d: f(/^ご来店は平日/), b: f(/来店された時間帯/), fac: fac, ng: ng, ok: f(/^スタッフの接客で良かった/), st: f(/^良かったスタッフ/), cm: f(/^その他、お気づき/) };
+}
+/** エディタで実行：アンケートの回答をエリアごとに分ける（毎週の自動処理と同じ。force＝変わっていなくても作り直す） */
+function buildNpsAnswers() { return npsAnsBuild_(true); }
+function npsAnsContinue_() { return npsAnsBuild_(false, true); }
+function npsAnsWeekly_() { return npsAnsBuild_(false); }
+function npsAnsBuild_(force, cont) {
+  const t0 = Date.now(), P = PropertiesService.getScriptProperties(), src = npsAnsSource_(), sig = src.id + ':' + src.updated;
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'npsAnsContinue_').forEach(t => ScriptApp.deleteTrigger(t));
+  if (!force && !cont && P.getProperty('npsans_done') === sig) { Logger.log('アンケートの CSV は前回から変わっていません：' + src.name); return; }
+  const targets = npsAnsTargets_(); if (!targets.length) throw new Error('NPSANS_AREAS のエリアが見つからないか、出来事表のマスタに店がありません');
+  const keepN = Number(P.getProperty('NPSANS_MONTHS') || 13), now = new Date(), minYm = Utilities.formatDate(new Date(now.getFullYear(), now.getMonth() - keepN + 1, 1), 'Asia/Tokyo', 'yyyy-MM');
+  const codeArea = {}; targets.forEach((a, i) => a.codes.forEach(c => { codeArea[c] = i; }));
+  const re = new RegExp('(?:^|,)"?(' + Object.keys(codeArea).join('|') + ')_');
+  // 途中から続けるとき（6分の制限の前に区切って、1分後に続きを読む）
+  let st = null; const wid = P.getProperty('npsans_work');
+  if (cont && wid) { try { st = JSON.parse(DriveApp.getFileById(wid).getBlob().getDataAsString('UTF-8')); } catch (e) { st = null; } if (st && st.sig !== sig) st = null; }
+  if (!st) st = { sig: sig, pos: 0, carry: '', enc: '', cols: null, rows: targets.map(() => []), n: 0 };
+  const token = ScriptApp.getOAuthToken(), url = 'https://www.googleapis.com/drive/v3/files/' + src.id + '?alt=media&supportsAllDrives=true';
+  while (st.pos < src.size) {
+    if (Date.now() - t0 > 270000) { // 4分半で区切る
+      const json = JSON.stringify(st); let f = null; try { f = wid ? DriveApp.getFileById(wid) : null; } catch (e) { f = null; }
+      if (f) f.setContent(json); else { f = DriveApp.createFile('npsans_work.json', json, MimeType.PLAIN_TEXT); P.setProperty('npsans_work', f.getId()); }
+      ScriptApp.newTrigger('npsAnsContinue_').timeBased().after(60 * 1000).create();
+      Logger.log('続きは1分後：' + Math.round(st.pos / src.size * 100) + '%'); return;
+    }
+    const end = Math.min(src.size, st.pos + NPSANS_CHUNK) - 1;
+    const res = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + token, Range: 'bytes=' + st.pos + '-' + end }, muteHttpExceptions: true });
+    if (res.getResponseCode() !== 206 && res.getResponseCode() !== 200) throw new Error('アンケートの CSV を読めませんでした（' + res.getResponseCode() + '）');
+    const bytes = res.getContent(), len = bytes.length; let cut = len;
+    if (end < src.size - 1) { let i = len - 1; while (i >= 0 && bytes[i] !== 10) i--; if (i < 0) throw new Error('CSV の1行が長すぎます'); cut = i + 1; }
+    if (!st.enc) { const head = Utilities.newBlob(bytes.slice(0, Math.min(len, 4000))).getDataAsString('UTF-8'); st.enc = head.indexOf('回答日時') >= 0 ? 'UTF-8' : 'Shift_JIS'; }
+    let text = res.getContentText(st.enc); if (cut < len) text = text.slice(0, text.lastIndexOf('\n') + 1);
+    st.pos += cut;
+    const lines = (st.carry + text).split('\n'); st.carry = lines.pop(); // 最後の行は次の分とつなげる
+    let rec = null, odd = false;
+    for (let i = 0; i < lines.length; i++) {
+      const L = lines[i]; let q = 0, j = L.indexOf('"'); while (j >= 0) { q++; j = L.indexOf('"', j + 1); }
+      rec = rec == null ? L : rec + '\n' + L; if (q % 2) odd = !odd;
+      if (!odd) { npsAnsTake_(st, rec, re, codeArea, minYm); rec = null; }
+    }
+    if (rec != null) st.carry = rec + '\n' + st.carry; // 改行を含む値の途中で区切れたときは、次の分とつなげる
+  }
+  if (st.carry.trim()) npsAnsTake_(st, st.carry, re, codeArea, minYm); // 改行で終わっていない最後の行
+  st.carry = '';
+  // エリアごと・月ごとに保存：当月と前月は毎回作り直し、それより前は無いときだけ作る。残す月数より古いものは消す
+  const written = [];
+  targets.forEach((a, i) => {
+    const byYm = {}; st.rows[i].forEach(r => { const ym = r.t.slice(0, 7); (byYm[ym] = byYm[ym] || []).push(r); });
+    const yms = Object.keys(byYm).sort(), last = yms[yms.length - 1] || '', prev = last ? Utilities.formatDate(new Date(+last.slice(0, 4), +last.slice(5, 7) - 2, 1), 'Asia/Tokyo', 'yyyy-MM') : '';
+    const area = DriveApp.getFolderById(a.id), it = area.getFoldersByName(HISTORY_NAME), fo = it.hasNext() ? it.next() : area.createFolder(HISTORY_NAME);
+    const have = {}; const fs = fo.getFiles(); while (fs.hasNext()) { const f = fs.next(), mm = f.getName().match(/^npsans_(\d{4}-\d{2})\.json$/); if (!mm) continue; if (mm[1] < minYm) { try { f.setTrashed(true); } catch (e) { /* 続ける */ } } else have[mm[1]] = f; }
+    yms.forEach(ym => { if (have[ym] && ym < prev) return;
+      const json = JSON.stringify({ ym: ym, area: a.id, src: src.name, built: new Date().toISOString(), codes: a.codes, rows: byYm[ym].sort((x, y) => x.t < y.t ? -1 : 1) });
+      if (have[ym]) have[ym].setContent(json); else fo.createFile('npsans_' + ym + '.json', json, MimeType.PLAIN_TEXT);
+      written.push(a.name + ' ' + ym + '（' + byYm[ym].length + '件）'); });
+  });
+  P.setProperty('npsans_done', sig);
+  if (wid) { try { DriveApp.getFileById(wid).setTrashed(true); } catch (e) { /* 続ける */ } P.deleteProperty('npsans_work'); }
+  Logger.log('アンケートを分けました：' + src.name + '・' + st.n + '件・' + Math.round((Date.now() - t0) / 1000) + '秒\n' + (written.join('\n') || '（書き込んだ月なし）'));
+}
+/** CSV の1件：最初の1件は見出し。エリアの店の回答で、残す月のものだけ必要な列を取っておく */
+function npsAnsTake_(st, r, re, codeArea, minYm) {
+  if (!st.cols) { st.cols = npsAnsCols_(npsCsvSplit_(r.replace(/^\uFEFF/, '')).map(x => String(x).trim())); if (st.cols.t < 0 || st.cols.s < 0) throw new Error('CSV に「回答日時」「推奨度」の列がありません'); return; }
+  const m = r.match(re); if (!m) return;
+  const v = npsCsvSplit_(r), C = st.cols, tm = String(v[C.t] || '').trim().match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})\D+(\d{1,2}):(\d{2})/); if (!tm) return;
+  const ym = tm[1] + '-' + ('0' + tm[2]).slice(-2); if (ym < minYm) return;
+  const g = k => (k >= 0 ? String(v[k] == null ? '' : v[k]).trim() : '');
+  st.rows[codeArea[m[1]]].push({ c: m[1], t: ym + '-' + ('0' + tm[3]).slice(-2) + ' ' + ('0' + tm[4]).slice(-2) + ':' + tm[5], s: g(C.s), d: g(C.d), b: g(C.b), f: C.fac.map(g), ng: C.ng.map(g), ok: g(C.ok), st: g(C.st), cm: g(C.cm) });
+  st.n++;
+}
+/** エディタで1回実行：毎週月曜の昼に、アンケートの回答を分ける（CSV が変わっていなければ何もしない） */
+function setupNpsAnswersTrigger() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'npsAnsWeekly_').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('npsAnsWeekly_').timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(12).inTimezone('Asia/Tokyo').create();
+  ScriptApp.newTrigger('npsAnsWeekly_').timeBased().onWeekDay(ScriptApp.WeekDay.TUESDAY).atHour(12).inTimezone('Asia/Tokyo').create();
+  Logger.log('毎週 月曜・火曜の12時台に、アンケートの回答を分けます（月曜に CSV が更新されていなければ火曜に）');
+}
+/** 画面用：エリアの履歴データにある npsans_年月.json（yms の月だけ） */
+function getNpsAnswers(areaIds, yms) {
+  const want = {}; (yms || []).forEach(y => { if (/^\d{4}-\d{2}$/.test(y)) want['npsans_' + y + '.json'] = 1; });
+  const out = [];
+  (areaIds || []).forEach(id => { const it = DriveApp.getFolderById(id).getFoldersByName(HISTORY_NAME);
+    while (it.hasNext()) { const fs = it.next().getFiles(); while (fs.hasNext()) { const f = fs.next(); if (want[f.getName()]) out.push(f.getBlob().getDataAsString('UTF-8')); } } });
+  return out;
 }
 
 /* ===== シフト（パターンシフト基本線）：月ごとのフォルダ「2026年11月パターンシフト基本線」に、店ごとの .xlsx「02375_焼肉きんぐ_名古屋上飯田.xlsx」。アプリは読むだけ ===== */

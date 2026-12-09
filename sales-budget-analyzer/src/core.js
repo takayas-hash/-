@@ -1686,9 +1686,55 @@ function extractTimecard(XLSX, ws) {
     out.push({ code: String(r[C.code]).trim(), store: String(r[C.store] || '').replace(/^焼肉きんぐ/, ''), emp: String(r[C.emp]).trim(), name: String(r[C.name] || '').trim(),
       staff: /社員/.test(String(r[C.kind] || '')), date, type: String(r[C.type] || ''), wsType: C.wsType >= 0 ? String(r[C.wsType] || '') : '', done,
       open: !done && r[C.in] != null && r[C.in] !== '', labor: done ? num(r[C.labor]) : 0, ot: done ? num(r[C.ot]) : 0, night: done ? num(r[C.night]) : 0,
-      ws: shiftSpan(r[C.wsIn], r[C.wsOut]) });
+      ws: shiftSpan(r[C.wsIn], r[C.wsOut]), at: done ? shiftSpan(r[C.in], r[C.out]) : null });
   }
   return out;
+}
+/* ===== 従業員別のNPS：アンケートの回答時刻に勤務していた人（タイムカードの確定出勤〜確定退勤）に、その回答を割り当てる ===== */
+/** 名前の比べ方：全角・半角、カタカナ・ひらがな、空白の違いをそろえる */
+const npsNameNz = t => String(t == null ? '' : t).normalize('NFKC').replace(/[\s\u3000・･.]/g, '').replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60)).replace(/髙/g, '高').replace(/[﨑]/g, '崎');
+/** 名前が文に出てくるか。名字・名前だけのときは、すぐ後ろに漢字が続く場合（「海老」と「海老名」）は別の名前とみなす */
+function npsHasName(t, k) { let i = t.indexOf(k); while (i >= 0) { const nx = t.charAt(i + k.length); if (!nx || !/[\u4e00-\u9fff々]/.test(nx)) return true; i = t.indexOf(k, i + 1); } return false; }
+/** 回答の日時（'2026-11-22 23:25' など）→ { d: 'YYYY-MM-DD', m: その日の分 } */
+function npsAnsTime(t) { const x = String(t || '').match(/(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})\D+(\d{1,2}):(\d{2})/); if (!x) return null; return { d: `${x[1]}-${x[2].padStart(2, '0')}-${x[3].padStart(2, '0')}`, m: +x[4] * 60 + +x[5] }; }
+const npsDk = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const npsPrevDk = k => { const [y, m, d] = k.split('-').map(Number); return npsDk(new Date(y, m - 1, d - 1)); };
+/**
+ * 1店の従業員別NPS。ans＝アンケートの回答 [{ c: 店コード, t: 日時, s: 推奨度0〜10, st: 良かったスタッフの名前 }]、tc＝タイムカードの行（at＝確定出勤〜確定退勤）
+ * 回答の win 分前（既定90分）から回答時刻までに勤務していた人に割り当てる（食事のあとに回答するため）。
+ * 店のNPSは、タイムカードのある日の回答で出す。寄与＝（推奨者−批判者）−回答数×店のNPS＝「店の平均より推奨者を何人多く生んだか」
+ */
+function npsStaff(ans, tc, code, opt) {
+  const o = opt || {}, W = o.win != null ? o.win : 90;
+  const sh = {}, emps = {};
+  (tc || []).forEach(r => { if (r.code !== code || !r.at || !r.date) return; const k = npsDk(r.date instanceof Date ? r.date : new Date(r.date)); (sh[k] = sh[k] || []).push(r);
+    const e = emps[r.emp] = emps[r.emp] || { emp: r.emp, name: r.name, staff: r.staff, days: new Set(), n: 0, pro: 0, det: 0, praise: 0, praiseTxt: [] }; e.days.add(k); });
+  const A = (ans || []).filter(a => a.c === code && a.s !== '' && a.s != null && !isNaN(+a.s));
+  const T = { n: 0, pro: 0, det: 0, uncovered: 0, staffTxt: 0, praised: 0 };
+  A.forEach(a => {
+    const tm = npsAnsTime(a.t); if (!tm) return;
+    const pk = npsPrevDk(tm.d), today = sh[tm.d] || [], yday = sh[pk] || [];
+    if (!today.length && !yday.length) { T.uncovered++; return; }
+    const s = +a.s, pro = s >= 9, det = s <= 6;
+    T.n++; if (pro) T.pro++; if (det) T.det++;
+    const on = new Set();
+    today.forEach(r => { if (r.at.s < tm.m && r.at.e > tm.m - W) on.add(r.emp); });
+    yday.forEach(r => { const m = tm.m + 1440; if (r.at.s < m && r.at.e > m - W) on.add(r.emp); });
+    on.forEach(id => { const e = emps[id]; e.n++; if (pro) e.pro++; if (det) e.det++; });
+  });
+  // 名指しでほめられた回数：「良かったスタッフ」の欄に、フルネーム・名字・名前（2文字以上で、店の中でほかの人と重ならないもの）が出てくるか
+  const list = Object.values(emps), tok = {};
+  list.forEach(e => { const parts = String(e.name).normalize('NFKC').trim().split(/[\s\u3000]+/).map(npsNameNz).filter(Boolean), full = npsNameNz(e.name);
+    e.tok = [...new Set([full, ...(parts.length > 1 ? parts : [])])].filter(t => t.length >= 2); e.tok.forEach(t => { tok[t] = (tok[t] || 0) + 1; }); });
+  list.forEach(e => { e.tok = e.tok.filter((t, i) => i === 0 && t === npsNameNz(e.name) ? true : tok[t] === 1); });
+  A.forEach(a => { const raw = String(a.st || '').trim(); if (!raw || /^(なし|無し|特になし|いない|わからない|分からない|不明)$/.test(raw)) return; T.staffTxt++; const t = npsNameNz(raw); let hit = false;
+    list.forEach(e => { if (e.tok.some(k => npsHasName(t, k))) { e.praise++; hit = true; if (e.praiseTxt.length < 5) e.praiseTxt.push(raw.slice(0, 60)); } }); if (hit) T.praised++; });
+  const storeNps = T.n ? (T.pro - T.det) / T.n : null;
+  const rows = list.map(e => { const nps = e.n ? (e.pro - e.det) / e.n : null;
+    return { emp: e.emp, name: e.name, staff: e.staff, days: e.days.size, n: e.n, pro: e.pro, det: e.det, nps, diff: nps != null && storeNps != null ? nps - storeNps : null,
+      contrib: storeNps != null ? (e.pro - e.det) - e.n * storeNps : null, praise: e.praise, praiseTxt: e.praiseTxt }; })
+    .filter(r => r.days > 0).sort((a, b) => (b.contrib || 0) - (a.contrib || 0));
+  return { code, win: W, n: T.n, pro: T.pro, det: T.det, nps: storeNps, uncovered: T.uncovered, staffTxt: T.staffTxt, praised: T.praised, rows };
 }
 /** 勤務スケジュール表（休憩を除いた予定の労働時間） */
 function extractSchedule(XLSX, ws) {
@@ -3468,4 +3514,4 @@ function wdLines(lines, w) {
   });
   return out;
 }
-if (typeof module !== 'undefined') module.exports = { mergeXlsxSheets, buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { npsStaff, npsAnsTime, npsNameNz, mergeXlsxSheets, buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };

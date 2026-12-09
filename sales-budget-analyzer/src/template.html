@@ -557,6 +557,12 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       <div class="grid2"><div class="tbl"><table id="mtTbl"></table></div><div class="tbl"><table id="mtWeekTbl"></table></div></div>
       <div class="tbl" id="stayWrap" hidden style="margin-top:10px"><table id="stayTbl"></table></div>
     </div>
+    <div id="nsBox" hidden>
+      <h3>従業員別のNPS（アンケート×タイムカード）<span class="small muted" id="nsPeriod" style="font-weight:400;margin-left:8px"></span></h3>
+      <p class="small muted" style="margin:2px 0 8px">アンケートの回答の90分前〜回答時刻（食事のあとに回答するため）にタイムカード上で勤務していた人に、その回答を割り当てています。<b>店への寄与</b>＝その人の勤務中の（推奨者−批判者）−回答数×店のNPS＝「店の平均より推奨者を何人分多く生んだか」。<b>ほめられた</b>＝アンケートの「良かったスタッフ」に名前（フルネーム・名字・名前）が書かれた回数（名前にカーソルを合わせると内容）。勤務中の回答が20件未満の人は灰色（参考）。同じ時間に勤務した人は同じ回答を分け合うので、個人の評価そのものではなく、配置や育成を考える材料として見てください。</p>
+      <div class="kpis" id="nsKpis"></div>
+      <div class="tbl" style="margin-top:8px"><table id="nsTbl"></table></div>
+    </div>
     </div>
     <div class="stack" data-tab="shift" hidden>
     <div id="shBox" hidden>
@@ -907,6 +913,7 @@ window.__mergeOk = true;
   }
   let WD = null, WD_ERR = ''; // 曜日差（共有のスプレッドシート）
   let EV = null, EV_ERR = ''; // 出来事表（getEvents の結果）
+  let NSANS = {}, NS_IDS = [], NS_LOAD = new Set(), NS_ERR = ''; // 従業員別NPS：アンケートの回答（{年月: rows | null}）、読み込んだエリア
   let HIST = null; // 採用・定着の履歴 {tc:{年月:{recs}}, wage:{年月:{recs}}}
   function saveHist(add) {
     if (GAS) { [...add.tc.map(x => ['tc', x]), ...add.wage.map(x => ['wage', x]), ...(add.nps || []).map(x => ['nps', x])].forEach(([k, x]) => { if (x.area) call('saveHistory', x.area, k, x.ym, JSON.stringify(x)).catch(e => console.warn('履歴を保存できませんでした（フォルダの編集権限がない場合）', e)); }); }
@@ -3071,7 +3078,46 @@ window.__mergeOk = true;
       + (y => y ? kpi('平均滞在時間', y.v.toFixed(1) + '分', `${y.prev != null ? `前月 ${y.prev.toFixed(1)}分・` : ''}全店平均 ${y.avg.toFixed(1)}分`, y.v - y.avg >= 2 ? 'neg' : 'pos') : '')(S && S.mantaku ? stayOf(S.mantaku.data, s.code, R.mtYm) : null)
       + (pc => pc.yoy != null ? kpi('客数前年比（土日祝17〜21時）', pct(pc.yoy), `${pc.c.toLocaleString('ja-JP')}人・前年 ${pc.p.toLocaleString('ja-JP')}人（月全体 ${pct(s.custYoy)}）`, pc.yoy >= 1 ? 'pos' : 'neg') : '')(peakCust(s.code));
     setCmt('storeComment', commentText(s.guestLines || [], detail) || 'この店舗のNPS・満卓率がありません。');
-    renderNps(s); renderMantaku(s);
+    renderNps(s); renderMantaku(s); renderNpsStaff(s);
+  }
+  /** 従業員別のNPS：エリアの履歴データにある npsans_年月.json（週1回の自動処理で作る）と、その月のタイムカード */
+  const NS_MIN = 20;
+  function nsLoad(yms) {
+    const need = yms.filter(y => !(y in NSANS) && !NS_LOAD.has(y)); if (!need.length || !GAS || !NS_IDS.length) return;
+    need.forEach(y => NS_LOAD.add(y)); const ids = NS_IDS;
+    call('getNpsAnswers', ids, need).then(list => { if (ids !== NS_IDS) return; NS_ERR = '';
+      need.forEach(y => { NSANS[y] = null; }); list.forEach(t => { try { const j = JSON.parse(t); NSANS[j.ym] = (NSANS[j.ym] || []).concat(j.rows); NSANS[j.ym].src = j.src; NSANS[j.ym].built = j.built; } catch (e) { /* 壊れたファイルは飛ばす */ } }); })
+      .catch(e => { NS_ERR = e.message || String(e); console.warn('アンケートの回答を読めませんでした', e); })
+      .finally(() => { need.forEach(y => NS_LOAD.delete(y)); if (tab === 'guest' && R) { const s = R.stores.find(x => x.code === cur) || R.stores[0]; if (s) renderNpsStaff(s); } });
+  }
+  function renderNpsStaff(s) {
+    const box = $('nsBox'), msg = t => { box.hidden = false; $('nsKpis').innerHTML = `<p class="small muted">${t}</p>`; $('nsTbl').innerHTML = ''; $('nsPeriod').textContent = ''; };
+    if (!GAS || !S || PLAN) { box.hidden = true; return; }
+    if (!DRIVE_AREAS.some(a => a.mine && NS_IDS.includes(a.id))) { msg('従業員別のNPSは、エリアの編集者（AM）だけに表示しています。'); return; }
+    const k = S.k, ym = ymOfK(k), pym = ymOfK(k - 1); nsLoad([ym, pym]);
+    if (NS_ERR) { msg(`アンケートの回答を読めませんでした（${esc(NS_ERR)}）。`); return; }
+    if (!(ym in NSANS)) { msg('アンケートの回答を読み込み中…'); return; }
+    const A = NSANS[ym];
+    if (!A) { msg(`${kYM(k)}のアンケートの回答（履歴データ/npsans_${ym}.json）がまだありません。Apps Script のエディタで buildNpsAnswers を実行すると作られます（以後は毎週自動）。`); return; }
+    const tc = S.tc ? S.tc.rows : [];
+    if (!tc.some(r => r.code === s.code)) { msg(`${esc(s.name)}の${kYM(k)}のタイムカードがありません。`); return; }
+    if (!tc.some(r => r.at)) { msg('タイムカードの出退勤時刻がまだ読み取られていません。「最新のデータを読み込む」でもう一度読み込んでください。'); return; }
+    const X = npsStaff(A, tc, s.code), pm = STORE && STORE.months[k - 1], ptc = pm && pm.tc ? pm.tc.rows : [];
+    const P = NSANS[pym] && ptc.some(r => r.at && r.code === s.code) ? npsStaff(NSANS[pym], ptc, s.code) : null, pOf = {}; if (P) P.rows.forEach(r => { pOf[r.emp] = r; });
+    const f1 = v => v == null ? '－' : (v >= 0 ? '+' : '▲') + Math.abs(v * 100).toFixed(1), d1 = v => v == null ? '－' : (v >= 0 ? '+' : '▲') + Math.abs(v).toFixed(1);
+    const c = v => v == null ? '' : v >= 0 ? 'pos' : 'neg';
+    box.hidden = false;
+    $('nsPeriod').textContent = `${kYM(k)}・${A.src ? `元データ ${A.src}` : ''}`;
+    if (!X.n) { msg(`${esc(s.name)}の${kYM(k)}の回答のうち、タイムカードのある日のものがありません。`); return; }
+    const top = X.rows.filter(r => r.n >= NS_MIN).slice(0, 3).map(r => r.name).join('・');
+    $('nsKpis').innerHTML = kpi('店のNPS（勤務データのある回答）', f1(X.nps), `回答${X.n}件・推奨者${X.pro}・批判者${X.det}${P && P.nps != null ? `・前月 ${f1(P.nps)}` : ''}`, c(X.nps))
+      + kpi('店への寄与が大きい人', top ? esc(top) : '－', `勤務中の回答${NS_MIN}件以上の人から`)
+      + kpi('名指しでほめられた回答', `${X.praised}件`, `「良かったスタッフ」の記入${X.staffTxt}件のうち、従業員の名前と一致したもの`);
+    const head = '<thead><tr><th>従業員</th><th>区分</th><th class="n">勤務日数</th><th class="n">勤務中の回答</th><th class="n">推奨者</th><th class="n">批判者</th><th class="n">NPS</th><th class="n">店との差</th><th class="n">店への寄与</th><th class="n">ほめられた</th>' + (P ? '<th class="n">前月NPS</th><th class="n">前月との差</th>' : '') + '</tr></thead>';
+    $('nsTbl').innerHTML = head + '<tbody>' + X.rows.map(r => { const few = r.n < NS_MIN, p = pOf[r.emp], tip = r.praiseTxt.length ? ` data-tip="${esc('ほめられた内容|' + r.praiseTxt.map(t => t.replace(/[|\n]/g, ' ')).join('|'))}"` : '';
+      return `<tr${few ? ' class="muted"' : ''}><td style="white-space:nowrap"${tip}>${esc(r.name)}${few ? ' <span class="small">（参考）</span>' : ''}</td><td>${r.staff ? '社員' : 'パート'}</td><td class="n">${r.days}</td><td class="n">${r.n}</td><td class="n">${r.pro}</td><td class="n">${r.det}</td>`
+        + `<td class="n">${f1(r.nps)}</td><td class="n ${few ? '' : c(r.diff)}">${f1(r.diff)}</td><td class="n ${few ? '' : c(r.contrib)}"><b>${d1(r.contrib)}</b></td><td class="n">${r.praise ? `<b>${r.praise}</b>` : '<span class="muted">0</span>'}</td>`
+        + (P ? `<td class="n">${p ? f1(p.nps) : '－'}</td><td class="n ${p && !few ? c(r.nps - p.nps) : ''}">${p && r.nps != null && p.nps != null ? f1(r.nps - p.nps) : '－'}</td>` : '') + '</tr>'; }).join('') + '</tbody>';
   }
   /**
    * 満卓率と同じ時間帯（土日祝の17〜21時＝17〜20時台）の客数前年比。前年は、POSの「客数前年」と同じ日（祝日をそろえた前年の日）の17〜20時の客数（見つからなければ364日前）
@@ -3792,6 +3838,7 @@ window.__mergeOk = true;
     pref.set('driveArea', v);
     const seq = ++driveSeq, stale = () => seq !== driveSeq;
     const ids = v === '*' ? DRIVE_AREAS.map(a => a.id) : v.startsWith('b:') ? DRIVE_AREAS.filter(a => (a.block || '') === v.slice(2)).map(a => a.id) : [v];
+    NS_IDS = ids; NSANS = {}; NS_ERR = '';
     const label = $('driveArea').selectedOptions[0].textContent;
     $('driveLoad').disabled = true;
     try {
