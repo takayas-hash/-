@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = '2f69593';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '2381672';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -747,18 +747,41 @@ function npsAnsCols_(h) {
 function buildNpsAnswers() { return npsAnsBuild_(true); }
 function npsAnsContinue_() { return npsAnsBuild_(false, true); }
 function npsAnsWeekly_() { return npsAnsBuild_(false); }
-function npsAnsBuild_(force, cont) {
-  const t0 = Date.now(), P = PropertiesService.getScriptProperties(), src = npsAnsSource_(), sig = src.id + ':' + src.updated;
-  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'npsAnsContinue_').forEach(t => ScriptApp.deleteTrigger(t));
+function npsAnsBackfillNext_() { return npsAnsBuild_(true, false, true); }
+// 過去の週の CSV（アーカイブ：週ごとのフォルダに「261130_king_Total_answers.csv」）。スクリプト プロパティ NPSANS_ARCHIVE_ID で変更
+const NPSANS_ARCHIVE_DEFAULT = '1O2uHRh6EW5LCFYGC7x55VB9wIGnFgM5z';
+/** エディタで1回実行：アーカイブにある過去の週の CSV を、NPSANS_BACKFILL_FROM（既定 2026-10-01）以降の分だけ古い順に取り込む。
+    1ファイルずつ自動で続けて読む（1ファイル数分。全部終わるまで「実行数」に npsAnsBackfillNext_・npsAnsContinue_ が並ぶ） */
+function backfillNpsAnswers() {
+  const P = PropertiesService.getScriptProperties(), from = P.getProperty('NPSANS_BACKFILL_FROM') || '2026-10-01', key = from.slice(2, 4) + from.slice(5, 7) + from.slice(8, 10);
+  const files = [], walk = fo => { const fs = fo.getFiles(); while (fs.hasNext()) { const f = fs.next(), m = f.getName().match(/^(\d{6})_king_Total_answers.*\.csv$/i); if (m && m[1] >= key) files.push({ id: f.getId(), name: f.getName() }); }
+    const ds = fo.getFolders(); while (ds.hasNext()) walk(ds.next()); };
+  walk(DriveApp.getFolderById(P.getProperty('NPSANS_ARCHIVE_ID') || NPSANS_ARCHIVE_DEFAULT));
+  const seen = {}, list = files.sort((a, b) => a.name < b.name ? -1 : 1).filter(f => !seen[f.name] && (seen[f.name] = 1));
+  if (!list.length) { Logger.log('取り込む CSV がありません（' + from + ' 以降）'); return; }
+  P.setProperty('npsans_queue', JSON.stringify(list.map(f => f.id))); P.setProperty('npsans_from', from);
+  Logger.log(from + ' 以降の回答を、' + list.length + 'ファイルから取り込みます：\n' + list.map(f => f.name).join('\n'));
+  return npsAnsBuild_(true, false, true);
+}
+function npsAnsFile_(id) { const f = DriveApp.getFileById(id); return { id: f.getId(), name: f.getName(), size: f.getSize(), updated: f.getLastUpdated().getTime() }; }
+function npsAnsBuild_(force, cont, backfill) {
+  const t0 = Date.now(), P = PropertiesService.getScriptProperties();
+  ScriptApp.getProjectTriggers().filter(t => ['npsAnsContinue_', 'npsAnsBackfillNext_'].indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
+  // 続きのとき：前回の状態（どのファイルの、どこまで読んだか）から
+  let st0 = null; const wid = P.getProperty('npsans_work');
+  if (cont && wid) { try { st0 = JSON.parse(DriveApp.getFileById(wid).getBlob().getDataAsString('UTF-8')); } catch (e) { st0 = null; } }
+  if (st0 && st0.backfill) backfill = true;
+  const queue = backfill ? JSON.parse(P.getProperty('npsans_queue') || '[]') : [];
+  if (backfill && !queue.length) { Logger.log('過去の CSV の取り込みは終わっています'); return; }
+  const src = st0 && st0.srcId ? npsAnsFile_(st0.srcId) : backfill ? npsAnsFile_(queue[0]) : npsAnsSource_(), sig = src.id + ':' + src.updated;
   if (!force && !cont && P.getProperty('npsans_done') === sig) { Logger.log('アンケートの CSV は前回から変わっていません：' + src.name); return; }
   const targets = npsAnsTargets_(); if (!targets.length) throw new Error('NPSANS_AREAS のエリアが見つからないか、出来事表のマスタに店がありません');
   const keepN = Number(P.getProperty('NPSANS_MONTHS') || 13), now = new Date(), minYm = Utilities.formatDate(new Date(now.getFullYear(), now.getMonth() - keepN + 1, 1), 'Asia/Tokyo', 'yyyy-MM');
   const codeArea = {}; targets.forEach((a, i) => a.codes.forEach(c => { codeArea[c] = i; }));
   const re = new RegExp('(?:^|,)"?(' + Object.keys(codeArea).join('|') + ')_');
   // 途中から続けるとき（6分の制限の前に区切って、1分後に続きを読む）
-  let st = null; const wid = P.getProperty('npsans_work');
-  if (cont && wid) { try { st = JSON.parse(DriveApp.getFileById(wid).getBlob().getDataAsString('UTF-8')); } catch (e) { st = null; } if (st && st.sig !== sig) st = null; }
-  if (!st) st = { sig: sig, pos: 0, carry: '', enc: '', cols: null, rows: targets.map(() => []), n: 0 };
+  let st = st0 && st0.sig === sig ? st0 : null;
+  if (!st) st = { sig: sig, srcId: src.id, backfill: !!backfill, fromD: backfill ? (P.getProperty('npsans_from') || '') : '', pos: 0, carry: '', enc: '', cols: null, rows: targets.map(() => []), n: 0 };
   const token = ScriptApp.getOAuthToken(), url = 'https://www.googleapis.com/drive/v3/files/' + src.id + '?alt=media&supportsAllDrives=true';
   while (st.pos < src.size) {
     if (Date.now() - t0 > 270000) { // 4分半で区切る
@@ -803,8 +826,10 @@ function npsAnsBuild_(force, cont) {
       if (have[ym]) have[ym].setContent(json); else fo.createFile('npsans_' + ym + '.json', json, MimeType.PLAIN_TEXT);
       written.push(a.name + ' ' + ym + '：今回' + byYm[ym].length + '件＋前から' + keep.length + '件＝' + rows.length + '件'); });
   });
-  P.setProperty('npsans_done', sig);
-  if (wid) { try { DriveApp.getFileById(wid).setTrashed(true); } catch (e) { /* 続ける */ } P.deleteProperty('npsans_work'); }
+  if (!backfill) P.setProperty('npsans_done', sig);
+  { const w = P.getProperty('npsans_work'); if (w) { try { DriveApp.getFileById(w).setTrashed(true); } catch (e) { /* 続ける */ } P.deleteProperty('npsans_work'); } }
+  if (backfill) { const q = JSON.parse(P.getProperty('npsans_queue') || '[]').filter(id => id !== src.id); P.setProperty('npsans_queue', JSON.stringify(q));
+    if (q.length) { ScriptApp.newTrigger('npsAnsBackfillNext_').timeBased().after(60 * 1000).create(); written.push('→ 残り' + q.length + 'ファイル。1分後に次を読みます'); } else written.push('→ 過去の CSV の取り込みが終わりました'); }
   Logger.log('アンケートを分けました：' + src.name + '・' + st.n + '件・' + Math.round((Date.now() - t0) / 1000) + '秒\n' + (written.join('\n') || '（書き込んだ月なし）'));
 }
 /** CSV の1件：最初の1件は見出し。エリアの店の回答で、残す月のものだけ必要な列を取っておく */
@@ -813,6 +838,7 @@ function npsAnsTake_(st, r, re, codeArea, minYm) {
   const m = r.match(re); if (!m) return;
   const v = npsCsvSplit_(r), C = st.cols, tm = String(v[C.t] || '').trim().match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})\D+(\d{1,2}):(\d{2})/); if (!tm) return;
   const ym = tm[1] + '-' + ('0' + tm[2]).slice(-2); if (ym < minYm) return;
+  if (st.fromD && ym + '-' + ('0' + tm[3]).slice(-2) < st.fromD) return; // 過去分の取り込み：指定の日より前は入れない
   const g = k => (k >= 0 ? String(v[k] == null ? '' : v[k]).trim() : '');
   st.rows[codeArea[m[1]]].push({ c: m[1], t: ym + '-' + ('0' + tm[3]).slice(-2) + ' ' + ('0' + tm[4]).slice(-2) + ':' + tm[5], s: g(C.s), d: g(C.d), b: g(C.b), f: C.fac.map(g), ng: C.ng.map(g), ok: g(C.ok), st: g(C.st), cm: g(C.cm) });
   st.n++;
