@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = '1aefe94';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '99a0489';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -93,8 +93,13 @@ function getConfig() {
     areas.push({ id: a.id, name: a.name, block: a.block || '', mine: mine });
   });
   const common = tree.common && canOpen_(tree.common) ? tree.common : null;
+  // FC_SHARE：閲覧者として開けるエリアでは、共有するFC企業の店だけを出す（マスタを読めなければ、そのエリアは出さない）
+  const sc = areaScope_(areas);
+  if (sc.failed) for (let i = areas.length - 1; i >= 0; i--) if (sc.limited.indexOf(areas[i].id) >= 0) areas.splice(i, 1);
+  areas.forEach(a => { if (sc.limited.indexOf(a.id) >= 0) a.only = sc.share; });
   const pc = plCodes_(areas);
-  return { areas: areas, common: common, user: user, plCodes: pc.codes, plAll: pc.all, plErr: pc.err, diag: { user: user, total: tree.areas.length, names: areas.length ? [] : tree.areas.map(a => a.name), errs: areas.length ? [] : errs.slice(0, 3), drive: areas.length ? true : driveOk_() }, stdSettings: getStdSettings_(), actions: getActions_(), version: APP_VERSION, perfAreas: perfAreas_(), chatAreas: Object.keys(chatHooks_()) };
+  if (pc.codes && sc.hide.length) pc.codes = pc.codes.filter(c => sc.hide.indexOf(c) < 0);
+  return { areas: areas, common: common, user: user, plCodes: pc.codes, plAll: pc.all, plErr: pc.err, hide: sc.failed ? [] : sc.hide, fcShare: sc.fc, scopeErr: sc.err, diag: { user: user, total: tree.areas.length, names: areas.length ? [] : tree.areas.map(a => a.name), errs: areas.length ? [] : errs.slice(0, 3), drive: areas.length ? true : driveOk_() }, stdSettings: getStdSettings_(), actions: getActions_(), version: APP_VERSION, perfAreas: perfAreas_(), chatAreas: Object.keys(chatHooks_()) };
 }
 
 /**
@@ -112,6 +117,38 @@ function plCodes_(areas) {
   if (errs.length && !codes.length) return { codes: null, all: false, err: errs.slice(0, 3).join('／') };
   const out = { codes: codes, all: false, err: errs.slice(0, 3).join('／') }; if (!errs.length) cache.put(ck, JSON.stringify(out), 1800); return out;
 }
+/** 共有するFC企業：スクリプト プロパティ FC_SHARE（カンマ区切りの経営企業名。例：本久）。「株式会社」などはあってもなくてもよい */
+function fcShare_() { return String(PropertiesService.getScriptProperties().getProperty('FC_SHARE') || '').split(/[,、]/).map(x => x.trim()).filter(Boolean); }
+const CO_NZ = t => MGR_NZ(t).replace(/^(株式会社|有限会社|合同会社)|(株式会社|有限会社|合同会社)$/g, '');
+/**
+ * エリアごとに見せる店。FC_SHARE が空なら何もしない（今までどおり）。
+ * 自分が編集者のエリアを1つ以上持つ人（AM）が、閲覧者として開けるエリアは「共有するFC企業の店だけ」にする：
+ *   limited＝そのエリアのID、hide＝隠す店舗コード（そのエリアの、共有する企業以外の店。開店状態は問わない）
+ * fc＝{ 企業名: { codes, areas } }（開けるエリアにある、共有する企業の店とエリア。画面の「○○（FC）」の選択肢に使う）
+ * 店長など、編集者のエリアを持たない人は絞らない。マスタを読めないときは failed（閲覧者のエリアは出さない）
+ */
+function areaScope_(areas) {
+  const share = fcShare_(), out = { share: share, limited: [], hide: [], fc: {}, err: '', failed: false };
+  if (!share.length) return out;
+  const hasMine = areas.some(a => a.mine);
+  out.limited = hasMine ? areas.filter(a => !a.mine).map(a => a.id) : [];
+  const cache = CacheService.getUserCache(), ck = 'scope_v1_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify([share, areas.map(a => [a.id, a.name, !!a.mine])])));
+  const hit = cache.get(ck); if (hit) return Object.assign(out, JSON.parse(hit));
+  const keys = share.map(CO_NZ);
+  let rows; try { rows = masterStores_(); } catch (e) { out.failed = out.limited.length > 0; out.err = '共有するFC企業の店を決められませんでした（' + (e && e.message || e) + '）'; return out; }
+  areas.forEach(a => {
+    const am = String(a.name).replace(/エリア$/, ''), lim = out.limited.indexOf(a.id) >= 0;
+    rows.filter(r => amIs_(r, am)).forEach(r => {
+      const i = keys.indexOf(CO_NZ(r.co));
+      if (i < 0) { if (lim && out.hide.indexOf(r.code) < 0) out.hide.push(r.code); return; }
+      const f = (out.fc[share[i]] = out.fc[share[i]] || { codes: [], areas: [] });
+      if (f.codes.indexOf(r.code) < 0) f.codes.push(r.code);
+      if (f.areas.indexOf(a.id) < 0) f.areas.push(a.id);
+    });
+  });
+  try { cache.put(ck, JSON.stringify({ hide: out.hide, fc: out.fc }), 1800); } catch (e) { /* 大きすぎ */ }
+  return out;
+}
 /** この人が損益のフォルダ（どれか）の持ち主か、直接「編集者」に入っているか */
 function plFolderEditor_() {
   let me = ''; try { me = String(Session.getActiveUser().getEmail() || '').toLowerCase(); } catch (e) { return false; }
@@ -121,9 +158,11 @@ function plFolderEditor_() {
 }
 /** エディタで実行：自分のアカウントで、損益に出す店（エリアごとの店の数）を確かめる */
 function checkPlCodes() {
+  Logger.log('共有するFC企業（FC_SHARE）：' + (fcShare_().join('・') || 'なし'));
   Logger.log('損益フォルダの持ち主・編集者：' + (plFolderEditor_() ? 'はい（全部の店を表示）' : 'いいえ（担当エリアの店だけ表示）'));
   folderTree_().areas.forEach(a => { const am = String(a.name).replace(/エリア$/, '');
-    try { const l = managerList_(am); Logger.log(a.name + '：' + l.length + '店 ' + l.map(r => r.code + r.store).join('・')); } catch (e) { Logger.log(a.name + '：エラー ' + (e && e.message || e)); } });
+    try { const l = managerList_(am), sh = fcShare_().map(CO_NZ), fc = l.filter(r => sh.indexOf(CO_NZ(r.co)) >= 0);
+      Logger.log(a.name + '：' + l.length + '店 ' + l.map(r => r.code + r.store).join('・') + (sh.length ? '　共有するFC企業の店 ' + fc.length + '店' + (fc.length ? '（' + fc.map(r => r.code + r.store).join('・') + '）' : '') : '')); } catch (e) { Logger.log(a.name + '：エラー ' + (e && e.message || e)); } });
 }
 /** エリアのフォルダ（複数可）と共通フォルダのファイル一覧。新しい順 */
 function listFiles(areaIds) {
@@ -695,15 +734,25 @@ function masterValuesRead_(id) {
   if (res.getResponseCode() !== 200) throw new Error('出来事表の「マスタ」シートを読めませんでした（' + res.getResponseCode() + '）');
   return Utilities.parseCsv(res.getContentText('UTF-8'));
 }
-/** マスタシートから、担当AMの名前に am を含む営業中の店：[{ code, store, kind, am, manager }] */
-function managerList_(am) {
+/**
+ * 出来事表のマスタの全行：[{ code, store, kind, am, amKey, amFull, manager, co, open }]（開店状態は問わない）
+ * amKey＝担当AMの名字（最初の空白の前）、amFull＝空白を除いたフルネーム。どちらも MGR_NZ で比べやすくしたもの
+ */
+function masterStores_() {
   const id = PropertiesService.getScriptProperties().getProperty('EVENTS_SHEET_ID') || EVENTS_SHEET_DEFAULT;
   const v = masterValues_(id), h = v[0].map(x => String(x).replace(/^\[\d+\]\s*/, '').replace(/（表示）$/, '').trim());
-  const col = n => h.indexOf(n), cCode = col('店舗コード'), cName = col('店舗名'), cKind = col('直営・FC'), cOpen = col('開店状態'), cAm = col('担当AM'), cMgr = col('店長');
+  const col = n => h.indexOf(n), cCode = col('店舗コード'), cName = col('店舗名'), cKind = col('直営・FC'), cOpen = col('開店状態'), cAm = col('担当AM'), cMgr = col('店長'), cCo = col('経営企業名');
   if (cCode < 0 || cAm < 0 || cMgr < 0) throw new Error('マスタシートに「店舗コード・担当AM・店長」の列が見つかりません');
-  const key = MGR_NZ(am);
-  return v.slice(1).filter(r => r[cCode] && MGR_NZ(r[cAm]).indexOf(key) >= 0 && (cOpen < 0 || r[cOpen] === '営業中'))
-    .map(r => ({ code: String(r[cCode]).trim(), store: cName >= 0 ? String(r[cName]).replace(/^焼肉きんぐ/, '').replace(/店$/, '') : '', kind: cKind >= 0 ? r[cKind] : '', am: r[cAm], manager: String(r[cMgr]).trim() }));
+  return v.slice(1).filter(r => r[cCode]).map(r => { const am = String(r[cAm] || '').normalize('NFKC').trim();
+    return { code: String(r[cCode]).trim(), store: cName >= 0 ? String(r[cName]).replace(/^焼肉きんぐ/, '').replace(/店$/, '') : '', kind: cKind >= 0 ? r[cKind] : '', am: r[cAm],
+      amKey: MGR_NZ(am.split(/\s+/)[0]), amFull: MGR_NZ(am), manager: String(r[cMgr]).trim(), co: cCo >= 0 ? String(r[cCo] || '').trim() : '', open: cOpen < 0 ? '営業中' : String(r[cOpen]) }; });
+}
+/** 担当AMが am（エリアのフォルダ名から「エリア」を除いたもの）と同じ店か。名字かフルネームが完全に同じときだけ（「菅」と「菅原」は別） */
+const amIs_ = (r, am) => { const k = MGR_NZ(am); return !!k && (r.amKey === k || r.amFull === k); };
+/** マスタシートから、担当AMが am の営業中の店：[{ code, store, kind, am, manager, co }] */
+function managerList_(am) {
+  return masterStores_().filter(r => amIs_(r, am) && r.open === '営業中')
+    .map(r => ({ code: r.code, store: r.store, kind: r.kind, am: r.am, manager: r.manager, co: r.co }));
 }
 /** ディレクトリで名前を検索：{ email, how, cands: [[名前, メール]] }。名前が完全に一致する人が1人ならその人 */
 function findInDirectory_(name) {

@@ -326,6 +326,16 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   .rp-page { margin: 0; box-shadow: none; break-after: page; page-break-after: always; }
   .cm-head, .cm-sec { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+  .help-dlg { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--fg); }
+  .help-dlg::backdrop { background: rgba(0,0,0,.35); }
+  .help-head { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .help-head h2 { margin: 0; font-size: 18px; }
+  .help-body { padding: 4px 20px 20px; line-height: 1.7; }
+  .help-body h3 { margin: 18px 0 6px; font-size: 15px; }
+  .help-body ol, .help-body ul { padding-left: 1.4em; margin: 6px 0; }
+  .help-tbl { width: 100%; border-collapse: collapse; font-size: 13px; margin: 6px 0; }
+  .help-tbl th, .help-tbl td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .help-tbl th { color: var(--muted); font-weight: 600; }
 </style>
 
 <div class="wrap">
@@ -344,9 +354,54 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   <div class="saved" id="drivePanel" hidden>
     <div class="row" style="align-items:flex-end">
       <div style="min-width:0"><div class="label">共有ドライブから読み込む</div><div class="small muted" id="driveInfo">エリアのフォルダにある最新のファイルと、共通フォルダの時給データ・標準比マスタを読み込みます。</div></div>
-      <div class="row" style="gap:8px"><select id="driveArea" class="btn ghost" aria-label="エリア"></select><button type="button" class="btn" id="driveLoad">最新のデータを読み込む</button></div>
+      <div class="row" style="gap:8px"><select id="driveArea" class="btn ghost" aria-label="エリア"></select><button type="button" class="btn" id="driveLoad">最新のデータを読み込む</button><button type="button" class="btn ghost" id="helpOpen" aria-haspopup="dialog">使い方</button></div>
     </div>
   </div>
+  <dialog id="helpDlg" class="help-dlg" aria-labelledby="helpTitle">
+    <div class="help-head"><h2 id="helpTitle">使い方（AM向け）</h2><button type="button" class="btn ghost" id="helpClose">閉じる</button></div>
+    <div class="help-body">
+      <p>エリアのフォルダに入れたファイルと会社の共有データを自動で読み込み、担当店の売上・人件費・原価・損益・NPSなどを1つの画面で見られます。画面に出るのは<b>自分が共有されているエリアの店だけ</b>です。</p>
+      <h3>最初にやること</h3>
+      <ol>
+        <li>会社のGoogleアカウントだけでログインしたブラウザ（Chrome／Edge）でアプリのURLを開く。開けないときはシークレットウィンドウで開く</li>
+        <li>承認の画面では、すべての項目にチェックを入れて「許可」する</li>
+        <li>上の選択肢で自分のエリアが選ばれていることを確かめ、「最新のデータを読み込む」を押す</li>
+        <li>上の欄の最後に出る「版」が、案内された版と同じか確かめる（違うときはページを再読み込み）</li>
+      </ol>
+      <h3>エリアのフォルダに入れるファイル</h3>
+      <p>各システムから出したファイルを、名前を変えずにそのまま入れます。種類は中身の見出しで自動で見分けます。</p>
+      <table class="help-tbl"><thead><tr><th>ファイル</th><th>使うところ</th><th>入れる目安</th></tr></thead><tbody>
+        <tr><td>売上集計表（当年）</td><td>売上・予算の達成、着地見込み、業績速報</td><td>毎日</td></tr>
+        <tr><td>売上集計表（前年同月）</td><td>前年比</td><td>月に1回</td></tr>
+        <tr><td>タイムカード表・勤務スケジュール表</td><td>労働時間・雑給の実績と見込み</td><td>週1回以上</td></tr>
+        <tr><td>営業内訳詳細表</td><td>値引の種類別の分析</td><td>月初・必要なとき</td></tr>
+        <tr><td>メニュー別販売実績表</td><td>原価率・コース構成・飲み放題比率</td><td>月初・必要なとき</td></tr>
+        <tr><td>棚卸分析表</td><td>原価管理・在庫の動き</td><td>月初</td></tr>
+        <tr><td>部門別推移表（損益）</td><td>損益タブ、原価・雑給の予算差</td><td>損益が確定したら</td></tr>
+      </tbody></table>
+      <p class="small muted">古いファイルは自動で「過去」フォルダへ移るので、消さなくて大丈夫です。NPS・満卓率・時給・元帳・シフト・会員数・曜日差・出来事表は自動で入ります。</p>
+      <h3>主なタブ</h3>
+      <ul>
+        <li><b>売上分析</b>：予算差の要因（客数・客単価・値引）、曜日・時間帯、着地見込み、月初報告のコメント</li>
+        <li><b>原価分析</b>：原価率・理論差・ロス、皿数・喫食量、コース構成</li>
+        <li><b>損益・元帳</b>：部門別推移表の予算・前年比較。「明細›」で元帳の取引へ</li>
+        <li><b>人（労働時間・雑給）／シフト／採用・定着</b>：労働時間と標準比、雑給の見込み、出勤可能人数、定着</li>
+        <li><b>NPS・満卓率</b>：NPS・QSCと業態平均の差、土日祝17〜21時の満卓率</li>
+        <li><b>FC企業別／業績速報</b>：FC企業ごとの集計と訪問資料、日報のPDF・Chat送信</li>
+      </ul>
+      <p class="small muted">上の帯で店舗（← →）・分析する月（↑ ↓）を切り替えられます。店舗の行を押すと詳しい画面と訪問資料（PDF）が出ます。</p>
+      <h3>FC企業を複数のエリアで見る</h3>
+      <p>共有の設定がされたFC企業は、上の選択肢の「FC企業」から選ぶと、関係するエリアのその企業の店だけをまとめて見られます。ほかのAMのエリアでは、その企業の店だけが表示されます。</p>
+      <h3>困ったとき</h3>
+      <ul>
+        <li><b>自分のエリアが選べない</b>：フォルダが共有されていません。管理者に連絡してください</li>
+        <li><b>承認のチェックを外してしまった</b>：myaccount.google.com/connections で「予算差異アナライザー」のアクセスを削除し、開き直してすべて許可</li>
+        <li><b>入れたファイルが反映されない</b>：「最新のデータを読み込む」を押す。「読み込んだデータ」にファイル名が出ていれば読めています</li>
+        <li><b>損益が出ない</b>：エリアのフォルダに部門別推移表を入れる。「担当の店が0店」と出るときは管理者へ</li>
+        <li><b>エラーが出る・表示がおかしい</b>：版を確かめて再読み込み。直らなければ、エラーの文章と版が写った画面を管理者へ</li>
+      </ul>
+    </div>
+  </dialog>
   <div class="status small" id="status" role="status"></div>
   <div class="saved" id="saved" hidden>
     <div class="row" style="align-items:flex-start">
@@ -4464,9 +4519,25 @@ window.__mergeOk = true;
   // 損益は担当エリアの店だけ（getConfig の plCodes。損益のフォルダが会社全体に共有されていても、ほかのエリアの店は出さない）
   // PL_CODES：null＝絞らない（ファイルを手で読み込んだとき・古い Code.gs）、Set＝この店だけ（マスタを読めないときは空＝何も出さない）
   let PL_CODES = null, PL_ERR = '';
+  // 見せる店：HIDE＝隠す店舗コード（閲覧者として開いたエリアの、共有するFC企業以外の店。Code.gs の FC_SHARE）、KEEP＝この店だけ（「○○（FC）」を選んだとき）
+  let HIDE = null, KEEP = null, FC_SHARE = {}, FC_PICK = '';
+  const nzCode = c => String(c == null ? '' : c).trim().replace(/^0+/, '');
+  const visC = c => KEEP ? KEEP.has(nzCode(c)) : !(HIDE && HIDE.has(nzCode(c)));
+  const visOn = () => !!(KEEP || (HIDE && HIDE.size));
+  /** 読み取ったファイル1つ：店舗コード（code）のある行の配列から、見せない店の行を除く。全部なくなったファイルは null */
+  const visG = g => { if (!g || !visOn()) return g; const o = { ...g }; let had = false, left = false;
+    Object.keys(o).forEach(k => { const v = o[k]; if (!Array.isArray(v) || !v.length || !v.some(r => r && typeof r === 'object' && 'code' in r)) return;
+      had = true; o[k] = v.filter(r => !(r && typeof r === 'object' && 'code' in r) || visC(r.code)); if (o[k].length) left = true; });
+    return had && !left ? null : o; };
+  /** 月のデータ（cur・prev・tc など { rows } と invFiles）から、見せない店の行を除く */
+  const visM = m => { if (!m || !visOn()) return m; const o = { ...m };
+    Object.keys(o).forEach(k => { const v = o[k];
+      if (v && Array.isArray(v.rows)) o[k] = { ...v, rows: v.rows.filter(r => !(r && 'code' in r) || visC(r.code)) };
+      else if (k === 'invFiles' && Array.isArray(v)) o[k] = v.map(x => ({ ...x, rows: (x.rows || []).filter(r => visC(r.code)) })).filter(x => x.rows.length); });
+    return o; };
   const plOk = r => !PL_CODES || PL_CODES.has(String(r.code).replace(/^0+/, ''));
   const plScope = pl => !pl || !PL_CODES ? pl : (rows => rows.length ? { ...pl, rows } : null)(pl.rows.filter(plOk));
-  const viewOf = (ST, k) => ({ ...ST.months[k], nps: npsPick(ST.nps, HIST, k, refKOf(ST)), npsLatest: ST.nps, mantaku: ST.mantaku, master: ST.master, pl: plScope(ST.pl), wage: ST.wage, stdBook: ST.stdBook, stdLane: ST.stdLane, savedAt: ST.savedAt, v: ST.v, k });
+  const viewOf = (ST, k) => ({ ...visM(ST.months[k]), nps: npsPick(ST.nps, HIST, k, refKOf(ST)), npsLatest: ST.nps, mantaku: ST.mantaku, master: ST.master, pl: plScope(ST.pl), wage: ST.wage, stdBook: ST.stdBook, stdLane: ST.stdLane, savedAt: ST.savedAt, v: ST.v, k });
   /** 以前の形式（1か月分だけ）の保存データを月ごとの形に直す */
   function toStore(v) {
     if (!v) return null;
@@ -4734,6 +4805,7 @@ window.__mergeOk = true;
     try {
       let got = [];
       for (const f of files) got.push(await readOne(f));
+      got = got.map(visG).filter(Boolean); // 閲覧者として開いたエリアは、共有するFC企業の店だけ
       const notes0 = [];
       got = dropDup(got, notes0);
       const gotRaw = got;
@@ -6230,6 +6302,7 @@ window.__mergeOk = true;
       const go = () => { curCo = tr.dataset.co; renderCompany(); $('coCard').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); };
       tr.addEventListener('click', go); tr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
     });
+    if (FC_PICK) { const want = FC_PICK.normalize('NFKC').replace(/株式会社|有限会社|合同会社|\s/g, ''), hit = cs.find(x => x.name.normalize('NFKC').replace(/株式会社|有限会社|合同会社|\s/g, '') === want); if (hit) curCo = hit.name; FC_PICK = ''; }
     if (!cs.some(c => c.name === curCo)) curCo = cs[0].name;
     const c = cs.find(x => x.name === curCo);
     $('coCard').hidden = false;
@@ -6651,7 +6724,7 @@ window.__mergeOk = true;
     const need = yms.filter(y => !(y in NSANS) && !NS_LOAD.has(y)); if (!need.length || !GAS || !NS_IDS.length) return;
     need.forEach(y => NS_LOAD.add(y)); const ids = NS_IDS;
     call('getNpsAnswers', ids, need).then(list => { if (ids !== NS_IDS) return; NS_ERR = '';
-      need.forEach(y => { NSANS[y] = null; }); list.forEach(t => { try { const j = JSON.parse(t); NSANS[j.ym] = (NSANS[j.ym] || []).concat(j.rows); NSANS[j.ym].src = j.src; NSANS[j.ym].built = j.built; NSANS[j.ym].from = j.from; NSANS[j.ym].to = j.to; } catch (e) { /* 壊れたファイルは飛ばす */ } }); })
+      need.forEach(y => { NSANS[y] = null; }); list.forEach(t => { try { const j = JSON.parse(t); NSANS[j.ym] = (NSANS[j.ym] || []).concat((j.rows || []).filter(r => visC(r.c))); NSANS[j.ym].src = j.src; NSANS[j.ym].built = j.built; NSANS[j.ym].from = j.from; NSANS[j.ym].to = j.to; } catch (e) { /* 壊れたファイルは飛ばす */ } }); })
       .catch(e => { NS_ERR = e.message || String(e); console.warn('アンケートの回答を読めませんでした', e); })
       .finally(() => { need.forEach(y => NS_LOAD.delete(y)); if (tab === 'guest' && R) { const s = R.stores.find(x => x.code === cur) || R.stores[0]; if (s) renderNpsStaff(s); } });
   }
@@ -7382,11 +7455,16 @@ window.__mergeOk = true;
       // plAll＝損益フォルダの持ち主・編集者：絞らない。それ以外は担当エリアの店だけ（マスタを読めないときは空＝何も出さない）
       if ('plCodes' in cfg) PL_CODES = cfg.plAll ? null : new Set((cfg.plCodes || []).map(c => String(c).replace(/^0+/, '')));
       PL_ERR = cfg.plErr || '';
+      HIDE = (cfg.hide || []).length ? new Set(cfg.hide.map(nzCode)) : null; FC_SHARE = cfg.fcShare || {};
+      if (cfg.scopeErr) console.warn(cfg.scopeErr);
       if (PL_ERR) console.warn('損益の店の一覧を作れませんでした：' + PL_ERR);
       // ブロックごとにまとめる。ブロックに2つ以上エリアがあれば「ブロックのすべて」も選べる
       const blocks = [...new Set(cfg.areas.map(a => a.block || ''))];
       const opt = a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`;
-      sel.innerHTML = (cfg.areas.length > 1 && blocks.length > 1 ? `<option value="*">すべてのエリア（${cfg.areas.length}）</option>` : cfg.areas.length > 1 && !blocks[0] ? `<option value="*">すべてのエリア（${cfg.areas.length}）</option>` : '')
+      // 共有するFC企業（FC_SHARE）が2つ以上の開けるエリアにあれば「○○（FC）」も選べる：そのエリアをまとめて読み、その企業の店だけを出す
+      const fcOpts = Object.keys(FC_SHARE).filter(n => (FC_SHARE[n].areas || []).filter(id => cfg.areas.some(a => a.id === id)).length >= 2)
+        .map(n => `<option value="fc:${esc(n)}">${esc(n)}（FC ${FC_SHARE[n].codes.length}店・${FC_SHARE[n].areas.length}エリア）</option>`).join('');
+      sel.innerHTML = (fcOpts ? `<optgroup label="FC企業">${fcOpts}</optgroup>` : '') + (cfg.areas.length > 1 && blocks.length > 1 ? `<option value="*">すべてのエリア（${cfg.areas.length}）</option>` : cfg.areas.length > 1 && !blocks[0] ? `<option value="*">すべてのエリア（${cfg.areas.length}）</option>` : '')
         + blocks.map(b => { const as = cfg.areas.filter(a => (a.block || '') === b); if (!b) return as.map(opt).join('');
           return `<optgroup label="${esc(b)}">${as.length > 1 ? `<option value="b:${esc(b)}">${esc(b)}のすべて（${as.length}エリア）</option>` : ''}${as.map(opt).join('')}</optgroup>`; }).join('');
       // 最初に選ぶ：前回選んだもの → 自分が編集者のエリア（1つだけのとき）→ エリアが1つならそれ → ブロックが1つならそのブロックのすべて。決まらなければ自動では読まない
@@ -7395,7 +7473,7 @@ window.__mergeOk = true;
       let first = [...sel.options].some(o => o.value === keep) ? keep : mine.length === 1 ? mine[0].id : cfg.areas.length === 1 ? cfg.areas[0].id : named.length === 1 && blocks.length === 1 ? `b:${named[0]}` : '';
       if (first) sel.value = first;
       else { sel.insertAdjacentHTML('afterbegin', '<option value="" disabled>エリアを選んでください</option>'); sel.value = ''; }
-      $('driveInfo').textContent = `${cfg.user ? cfg.user + ' として表示。' : ''}見られるエリア：${blocks.map(b => (b ? b + '：' : '') + cfg.areas.filter(a => (a.block || '') === b).map(a => a.name + (a.mine ? '（編集者）' : '')).join('・')).join('／')}。${cfg.common ? '' : '※共通フォルダが見つかりません（時給データ・標準比マスタなしで分析します）。'}`;
+      $('driveInfo').textContent = `${cfg.user ? cfg.user + ' として表示。' : ''}見られるエリア：${blocks.map(b => (b ? b + '：' : '') + cfg.areas.filter(a => (a.block || '') === b).map(a => a.name + (a.mine ? '（編集者）' : a.only ? `（${a.only.join('・')}の店だけ）` : '')).join('・')).join('／')}。${cfg.common ? '' : '※共通フォルダが見つかりません（時給データ・標準比マスタなしで分析します）。'}`;
       $('driveInfo').textContent += `　版 ${APP_VERSION}`;
       // Code.gs と index.html の版が違う（片方だけ貼り替えた・デプロイし忘れ）ときは知らせる
       if (cfg.version !== APP_VERSION) $('driveInfo').insertAdjacentHTML('beforeend', `<div style="color:var(--neg-ink);font-weight:700;margin-top:4px">Code.gs（版 ${esc(cfg.version || '古い版')}）と index.html（版 ${APP_VERSION}）が違います。両方を貼り替えて「新バージョン」でデプロイしてください。</div>`);
@@ -7404,7 +7482,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = '1aefe94'; // 版（build.py が書き込む）
+  const APP_VERSION = '99a0489'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
@@ -7413,7 +7491,11 @@ window.__mergeOk = true;
     if (!v) { setStatus('エリアを選んでください。', true); return; }
     pref.set('driveArea', v);
     const seq = ++driveSeq, stale = () => seq !== driveSeq;
-    const ids = v === '*' ? DRIVE_AREAS.map(a => a.id) : v.startsWith('b:') ? DRIVE_AREAS.filter(a => (a.block || '') === v.slice(2)).map(a => a.id) : [v];
+    const fcName = v.startsWith('fc:') ? v.slice(3) : '', fc = fcName ? FC_SHARE[fcName] : null;
+    const ids = fc ? fc.areas.filter(id => DRIVE_AREAS.some(a => a.id === id)) : v === '*' ? DRIVE_AREAS.map(a => a.id) : v.startsWith('b:') ? DRIVE_AREAS.filter(a => (a.block || '') === v.slice(2)).map(a => a.id) : [v];
+    // 「○○（FC）」：その企業の店だけ。FCの店なので「FCのみ」にして、FC企業別タブでその企業を開く
+    KEEP = fc ? new Set(fc.codes.map(nzCode)) : null; FC_PICK = fcName;
+    if (fc) { scope = 'fc'; pref.set('scope', 'fc'); tab = 'company'; pref.set('tab', 'company'); }
     NS_IDS = ids; NSANS = {}; NS_ERR = '';
     const label = $('driveArea').selectedOptions[0].textContent;
     $('driveLoad').disabled = true;
@@ -7439,7 +7521,8 @@ window.__mergeOk = true;
       // アプリ会員数（共有のスプレッドシート）：分析を待たせずに裏で読み、読めたら店舗のグラフを描き直す
       if (!MEM) loadMembers();
       // 採用・定着の履歴（各エリアの「履歴データ」フォルダ）
-      let hist = null; try { const h = await call('getHistory', ids); hist = mergeHistory(null, { tc: h.tc.map(x => JSON.parse(x)), wage: h.wage.map(x => JSON.parse(x)), nps: (h.nps || []).map(x => JSON.parse(x)) }); } catch (e) { console.warn(e); }
+      let hist = null; try { const h = await call('getHistory', ids), vr = x => { if (x && Array.isArray(x.recs) && visOn()) x.recs = x.recs.filter(r => visC(r.c)); return x; };
+        hist = mergeHistory(null, { tc: h.tc.map(x => vr(JSON.parse(x))), wage: h.wage.map(x => vr(JSON.parse(x))), nps: (h.nps || []).map(x => vr(JSON.parse(x))) }); } catch (e) { console.warn(e); }
       const files = []; let n = 0;
       const b64ToFile = (r, m) => { const bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const f = new File([u], r.name, { lastModified: m.updated || Date.now() }); f.__area = m.common ? null : m.folderId; f.__id = m.id; return f; };
       // 前に読んで変わっていないファイルは保存してある読み取り結果を使い、それ以外だけダウンロードする
@@ -7473,6 +7556,7 @@ window.__mergeOk = true;
       const ok = await handleFiles(files, { fresh: true, nosave: true, label: `${files.length}件のファイルを分析しています…`, done: `共有ドライブ「${label}」の最新ファイルで分析しています（${files.length}件中${hit}件はこの端末に保存済み・${shared}件は共有の読み取り結果・${need.length}件をダウンロード、${took}秒）。${skipped.length ? `ドライブのエラーで読めなかったファイル：${skipped.join('・')}（あとで「最新のデータを読み込む」を押し直すと読めることがあります）` : ''}`, fail: e => { throw e; } });
       if (ok) {
         shownLabel = label; setTimeout(() => parseCache.prune().catch(() => {}), 5000);
+        if (fc) setTab(R && R.hasMaster ? 'company' : 'sales');
         // 今回ダウンロードして読んだファイルの読み取り結果を、共有ドライブに置く（次からほかの人・ほかの端末が使う）
         setTimeout(() => pcFlush().catch(() => {}), 1500);
         // 使わなかった古いファイル（同じ月・同じ種類で新しい方がある）を、そのエリアの「過去/YYYY-MM/置き換え済み」へ移す（エリアの編集者のときだけ）
@@ -7486,6 +7570,9 @@ window.__mergeOk = true;
     if (!stale()) $('driveLoad').disabled = false;
   }
   $('driveLoad').addEventListener('click', loadDrive);
+  $('helpOpen').addEventListener('click', () => { const d = $('helpDlg'); if (d.showModal) d.showModal(); else d.setAttribute('open', ''); });
+  $('helpClose').addEventListener('click', () => { const d = $('helpDlg'); if (d.close) d.close(); else d.removeAttribute('open'); });
+  $('helpDlg').addEventListener('click', e => { if (e.target === $('helpDlg')) $('helpDlg').close(); });
   // エリアを切り替えたらすぐ読み込む（読み込み中でも切り替え可）
   $('driveArea').addEventListener('change', loadDrive);
   if (typeof XLSX === 'undefined') setStatus('Excel読み込み用ライブラリを取得できませんでした。ネットワーク接続を確認して再読み込みしてください。', true);
