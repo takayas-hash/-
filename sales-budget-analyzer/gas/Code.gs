@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = '300d6d2';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = 'de07aee';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -94,20 +94,36 @@ function getConfig() {
   });
   const common = tree.common && canOpen_(tree.common) ? tree.common : null;
   const pc = plCodes_(areas);
-  return { areas: areas, common: common, user: user, plCodes: pc.codes, plErr: pc.err, diag: { user: user, total: tree.areas.length, names: areas.length ? [] : tree.areas.map(a => a.name), errs: areas.length ? [] : errs.slice(0, 3), drive: areas.length ? true : driveOk_() }, stdSettings: getStdSettings_(), actions: getActions_(), version: APP_VERSION, perfAreas: perfAreas_(), chatAreas: Object.keys(chatHooks_()) };
+  return { areas: areas, common: common, user: user, plCodes: pc.codes, plAll: pc.all, plErr: pc.err, diag: { user: user, total: tree.areas.length, names: areas.length ? [] : tree.areas.map(a => a.name), errs: areas.length ? [] : errs.slice(0, 3), drive: areas.length ? true : driveOk_() }, stdSettings: getStdSettings_(), actions: getActions_(), version: APP_VERSION, perfAreas: perfAreas_(), chatAreas: Object.keys(chatHooks_()) };
 }
 
 /**
  * 損益を見せてよい店の店舗コード：この人が開けるエリア（＝担当のエリア）の店。出来事表のマスタの「担当AM」でエリアの店を決める。
- * 損益のフォルダが会社全体に共有されていても、画面にはこの店だけを出す。マスタを読めないときは null（何も出さない）
+ * 損益のフォルダが会社全体に共有されていても、画面にはこの店だけを出す。
+ * 損益のフォルダの持ち主・直接の編集者は全部見てよい（all: true。マスタを読めなくても消えない）。
+ * それ以外の人でマスタを読めないときは codes: null（何も出さない。理由は err で画面に出す）
  */
 function plCodes_(areas) {
-  const cache = CacheService.getUserCache(), ck = 'plcodes_v1_' + areas.map(a => a.id).sort().join(',').slice(0, 200);
+  if (plFolderEditor_()) return { codes: null, all: true, err: '' };
+  const cache = CacheService.getUserCache(), ck = 'plcodes_v2_' + areas.map(a => a.id).sort().join(',').slice(0, 200);
   const hit = cache.get(ck); if (hit) return JSON.parse(hit);
-  try {
-    const codes = []; areas.forEach(a => managerList_(String(a.name).replace(/エリア$/, '')).forEach(r => { if (codes.indexOf(r.code) < 0) codes.push(r.code); }));
-    const out = { codes: codes, err: '' }; cache.put(ck, JSON.stringify(out), 1800); return out;
-  } catch (e) { return { codes: null, err: String(e && e.message || e) }; }
+  const codes = [], errs = [];
+  areas.forEach(a => { try { managerList_(String(a.name).replace(/エリア$/, '')).forEach(r => { if (codes.indexOf(r.code) < 0) codes.push(r.code); }); } catch (e) { errs.push(a.name + '：' + (e && e.message || e)); } });
+  if (errs.length && !codes.length) return { codes: null, all: false, err: errs.slice(0, 3).join('／') };
+  const out = { codes: codes, all: false, err: errs.slice(0, 3).join('／') }; if (!errs.length) cache.put(ck, JSON.stringify(out), 1800); return out;
+}
+/** この人が損益のフォルダ（どれか）の持ち主か、直接「編集者」に入っているか */
+function plFolderEditor_() {
+  let me = ''; try { me = String(Session.getActiveUser().getEmail() || '').toLowerCase(); } catch (e) { return false; }
+  if (!me) return false;
+  return plFolderIds_().some(id => { try { const f = DriveApp.getFolderById(id), o = f.getOwner();
+    return (o && String(o.getEmail()).toLowerCase() === me) || f.getEditors().some(u => String(u.getEmail()).toLowerCase() === me); } catch (e) { return false; } });
+}
+/** エディタで実行：自分のアカウントで、損益に出す店（エリアごとの店の数）を確かめる */
+function checkPlCodes() {
+  Logger.log('損益フォルダの持ち主・編集者：' + (plFolderEditor_() ? 'はい（全部の店を表示）' : 'いいえ（担当エリアの店だけ表示）'));
+  folderTree_().areas.forEach(a => { const am = String(a.name).replace(/エリア$/, '');
+    try { const l = managerList_(am); Logger.log(a.name + '：' + l.length + '店 ' + l.map(r => r.code + r.store).join('・')); } catch (e) { Logger.log(a.name + '：エラー ' + (e && e.message || e)); } });
 }
 /** エリアのフォルダ（複数可）と共通フォルダのファイル一覧。新しい順 */
 function listFiles(areaIds) {
@@ -667,7 +683,12 @@ function getEventsFile() { return getFile(PropertiesService.getScriptProperties(
 const MGR_NZ = t => String(t == null ? '' : t).normalize('NFKC').replace(/[\s　・･]/g, '').replace(/髙/g, '高');
 /** 出来事表の「マスタ」シートの値。スプレッドシートの権限（spreadsheets）がないプロジェクトでも読めるよう、だめなら CSV の書き出しで読む（Drive の権限で足りる） */
 const MASTER_GID_DEFAULT = '545504598';
+const MASTER_MEMO_ = {};
 function masterValues_(id) {
+  if (MASTER_MEMO_[id]) return MASTER_MEMO_[id];
+  return (MASTER_MEMO_[id] = masterValuesRead_(id));
+}
+function masterValuesRead_(id) {
   try { const sh = SpreadsheetApp.openById(id).getSheetByName('マスタ'); if (sh) return sh.getDataRange().getDisplayValues(); } catch (e) { /* CSV で読む */ }
   const gid = PropertiesService.getScriptProperties().getProperty('MASTER_GID') || MASTER_GID_DEFAULT;
   const res = UrlFetchApp.fetch('https://docs.google.com/spreadsheets/d/' + id + '/export?format=csv&gid=' + gid, { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });

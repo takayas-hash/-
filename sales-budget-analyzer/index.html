@@ -4463,7 +4463,7 @@ window.__mergeOk = true;
   const refKOf = ST => { const ks = Object.keys(ST.months || {}).map(Number).filter(k => ST.months[k].cur); return ks.length ? Math.max(...ks) : null; };
   // 損益は担当エリアの店だけ（getConfig の plCodes。損益のフォルダが会社全体に共有されていても、ほかのエリアの店は出さない）
   // PL_CODES：null＝絞らない（ファイルを手で読み込んだとき・古い Code.gs）、Set＝この店だけ（マスタを読めないときは空＝何も出さない）
-  let PL_CODES = null;
+  let PL_CODES = null, PL_ERR = '';
   const plOk = r => !PL_CODES || PL_CODES.has(String(r.code).replace(/^0+/, ''));
   const plView = pl => !pl || !PL_CODES ? pl : (rows => rows.length ? { ...pl, rows } : null)(pl.rows.filter(plOk));
   const viewOf = (ST, k) => ({ ...ST.months[k], nps: npsPick(ST.nps, HIST, k, refKOf(ST)), npsLatest: ST.nps, mantaku: ST.mantaku, master: ST.master, pl: plView(ST.pl), wage: ST.wage, stdBook: ST.stdBook, stdLane: ST.stdLane, savedAt: ST.savedAt, v: ST.v, k });
@@ -5948,7 +5948,8 @@ window.__mergeOk = true;
     const pls = S && S.pl ? S.pl.rows : [];
     $('areaTitle').textContent = '損益';
     const msg = t => { $('plTitle').textContent = ''; $('plSub').textContent = ''; $('plKpis').innerHTML = ''; $('plBody').hidden = true; $('plKpis').innerHTML = `<p class="small muted">${t}</p>`; };
-    if (!pls.length) { msg('損益（部門別推移表）が読み込まれていません。エリアのフォルダに各店の部門別推移表（xlsx）を入れて、読み込み直してください。'); return; }
+    if (!pls.length) { msg('損益（部門別推移表）が読み込まれていません。エリアのフォルダに各店の部門別推移表（xlsx）を入れて、読み込み直してください。'
+      + (PL_ERR ? `<br>【担当の店を決められませんでした】${esc(PL_ERR)}（出来事表の「マスタ」を開けるか確認してください）` : PL_CODES && !PL_CODES.size ? '<br>【担当の店が0店】出来事表の「マスタ」の「担当AM」に、エリアのフォルダ名（「○○エリア」の○○）と同じ名前の営業中の店がありません。' : '')); return; }
     if (!pls.some(p => p.items)) { msg('損益の読み取り結果が古い形式です。「最新のデータを読み込む」でもう一度読み込んでください。'); return; }
     const inScope = new Set(R ? R.stores.map(s => s.code) : []);
     let list = pls.filter(p => p.items && inScope.has(p.code)); if (!list.length) list = pls.filter(p => p.items);
@@ -7378,8 +7379,10 @@ window.__mergeOk = true;
       }
       const sel = $('driveArea');
       DRIVE_AREAS = cfg.areas;
-      if ('plCodes' in cfg) PL_CODES = new Set((cfg.plCodes || []).map(c => String(c).replace(/^0+/, '')));
-      if (cfg.plErr) console.warn('損益の店の一覧を作れませんでした：' + cfg.plErr);
+      // plAll＝損益フォルダの持ち主・編集者：絞らない。それ以外は担当エリアの店だけ（マスタを読めないときは空＝何も出さない）
+      if ('plCodes' in cfg) PL_CODES = cfg.plAll ? null : new Set((cfg.plCodes || []).map(c => String(c).replace(/^0+/, '')));
+      PL_ERR = cfg.plErr || '';
+      if (PL_ERR) console.warn('損益の店の一覧を作れませんでした：' + PL_ERR);
       // ブロックごとにまとめる。ブロックに2つ以上エリアがあれば「ブロックのすべて」も選べる
       const blocks = [...new Set(cfg.areas.map(a => a.block || ''))];
       const opt = a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`;
@@ -7401,7 +7404,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = '300d6d2'; // 版（build.py が書き込む）
+  const APP_VERSION = 'de07aee'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
