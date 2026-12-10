@@ -4465,8 +4465,8 @@ window.__mergeOk = true;
   // PL_CODES：null＝絞らない（ファイルを手で読み込んだとき・古い Code.gs）、Set＝この店だけ（マスタを読めないときは空＝何も出さない）
   let PL_CODES = null, PL_ERR = '';
   const plOk = r => !PL_CODES || PL_CODES.has(String(r.code).replace(/^0+/, ''));
-  const plView = pl => !pl || !PL_CODES ? pl : (rows => rows.length ? { ...pl, rows } : null)(pl.rows.filter(plOk));
-  const viewOf = (ST, k) => ({ ...ST.months[k], nps: npsPick(ST.nps, HIST, k, refKOf(ST)), npsLatest: ST.nps, mantaku: ST.mantaku, master: ST.master, pl: plView(ST.pl), wage: ST.wage, stdBook: ST.stdBook, stdLane: ST.stdLane, savedAt: ST.savedAt, v: ST.v, k });
+  const plScope = pl => !pl || !PL_CODES ? pl : (rows => rows.length ? { ...pl, rows } : null)(pl.rows.filter(plOk));
+  const viewOf = (ST, k) => ({ ...ST.months[k], nps: npsPick(ST.nps, HIST, k, refKOf(ST)), npsLatest: ST.nps, mantaku: ST.mantaku, master: ST.master, pl: plScope(ST.pl), wage: ST.wage, stdBook: ST.stdBook, stdLane: ST.stdLane, savedAt: ST.savedAt, v: ST.v, k });
   /** 以前の形式（1か月分だけ）の保存データを月ごとの形に直す */
   function toStore(v) {
     if (!v) return null;
@@ -4480,7 +4480,7 @@ window.__mergeOk = true;
     const out = { ...ST, months: {} };
     for (const k of Object.keys(ST.months)) {
       const m = ST.months[k];
-      const N = await reparse({ ...m, nps: ST.nps, mantaku: ST.mantaku, master: ST.master, pl: plView(ST.pl), wage: ST.wage, stdBook: ST.stdBook, stdLane: ST.stdLane });
+      const N = await reparse({ ...m, nps: ST.nps, mantaku: ST.mantaku, master: ST.master, pl: plScope(ST.pl), wage: ST.wage, stdBook: ST.stdBook, stdLane: ST.stdLane });
       if (!N) return null;
       const keep = {}; ['cur', 'prev', 'pays', 'pPays', 'menu', 'pMenu', 'hourly', 'tc', 'ws', 'invFiles'].forEach(x => { if (N[x]) keep[x] = N[x]; });
       out.months[k] = keep; out.nps = N.nps; out.mantaku = N.mantaku; out.master = N.master; out.pl = N.pl; out.wage = N.wage; out.stdBook = N.stdBook; out.stdLane = N.stdLane;
@@ -7404,7 +7404,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = 'de07aee'; // 版（build.py が書き込む）
+  const APP_VERSION = '1aefe94'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
