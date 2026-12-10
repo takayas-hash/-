@@ -930,7 +930,12 @@ window.__mergeOk = true;
   /** 表示する月のデータ（時給・標準比マスタは全部の月で共通） */
   // NPSは分析する月のもの（なければその前の月）。読み込んだファイルと履歴から選ぶ
   const refKOf = ST => { const ks = Object.keys(ST.months || {}).map(Number).filter(k => ST.months[k].cur); return ks.length ? Math.max(...ks) : null; };
-  const viewOf = (ST, k) => ({ ...ST.months[k], nps: npsPick(ST.nps, HIST, k, refKOf(ST)), npsLatest: ST.nps, mantaku: ST.mantaku, master: ST.master, pl: ST.pl, wage: ST.wage, stdBook: ST.stdBook, stdLane: ST.stdLane, savedAt: ST.savedAt, v: ST.v, k });
+  // 損益は担当エリアの店だけ（getConfig の plCodes。損益のフォルダが会社全体に共有されていても、ほかのエリアの店は出さない）
+  // PL_CODES：null＝絞らない（ファイルを手で読み込んだとき・古い Code.gs）、Set＝この店だけ（マスタを読めないときは空＝何も出さない）
+  let PL_CODES = null;
+  const plOk = r => !PL_CODES || PL_CODES.has(String(r.code).replace(/^0+/, ''));
+  const plView = pl => !pl || !PL_CODES ? pl : (rows => rows.length ? { ...pl, rows } : null)(pl.rows.filter(plOk));
+  const viewOf = (ST, k) => ({ ...ST.months[k], nps: npsPick(ST.nps, HIST, k, refKOf(ST)), npsLatest: ST.nps, mantaku: ST.mantaku, master: ST.master, pl: plView(ST.pl), wage: ST.wage, stdBook: ST.stdBook, stdLane: ST.stdLane, savedAt: ST.savedAt, v: ST.v, k });
   /** 以前の形式（1か月分だけ）の保存データを月ごとの形に直す */
   function toStore(v) {
     if (!v) return null;
@@ -944,7 +949,7 @@ window.__mergeOk = true;
     const out = { ...ST, months: {} };
     for (const k of Object.keys(ST.months)) {
       const m = ST.months[k];
-      const N = await reparse({ ...m, nps: ST.nps, mantaku: ST.mantaku, master: ST.master, pl: ST.pl, wage: ST.wage, stdBook: ST.stdBook, stdLane: ST.stdLane });
+      const N = await reparse({ ...m, nps: ST.nps, mantaku: ST.mantaku, master: ST.master, pl: plView(ST.pl), wage: ST.wage, stdBook: ST.stdBook, stdLane: ST.stdLane });
       if (!N) return null;
       const keep = {}; ['cur', 'prev', 'pays', 'pPays', 'menu', 'pMenu', 'hourly', 'tc', 'ws', 'invFiles'].forEach(x => { if (N[x]) keep[x] = N[x]; });
       out.months[k] = keep; out.nps = N.nps; out.mantaku = N.mantaku; out.master = N.master; out.pl = N.pl; out.wage = N.wage; out.stdBook = N.stdBook; out.stdLane = N.stdLane;
@@ -1235,11 +1240,12 @@ window.__mergeOk = true;
         // 損益：いちばん新しい月まで実績のあるファイルを使う（期の全部の月の予算・前年が入っている）
         else if (g.pl) {
           // 損益：店舗ごとにまとめる（1ファイルに全店でも、店舗ごとの別ファイルでもよい）。同じ店は実績が新しい方→更新が新しい方
-          const old = ST.pl ? ST.pl.rows : [], byCode = {}; old.forEach(r => { byCode[r.code] = r; });
+          const old = ST.pl ? ST.pl.rows.filter(plOk) : [], byCode = {}; old.forEach(r => { byCode[r.code] = r; });
           const src = g.id || g.name; if (g.file && g.file.raw) PL_RAW.set(src, g.file.raw); // 元のファイル（エリア損益のExcelを作るとき使う）
-          g.pl.forEach(r => { const x = { ...r, mtime: g.mtime || 0, file: g.name, src, fileId: g.id || null }, o = byCode[r.code];
+          g.pl.filter(plOk).forEach(r => { const x = { ...r, mtime: g.mtime || 0, file: g.name, src, fileId: g.id || null }, o = byCode[r.code];
             if (!o || x.lastAct > o.lastAct || (x.lastAct === o.lastAct && x.mtime >= (o.mtime || 0))) byCode[r.code] = x; });
           const rows = Object.values(byCode).sort((a, b) => a.code.localeCompare(b.code)), files = [...new Set(rows.map(r => r.file).filter(Boolean))];
+          if (!rows.length) continue; // 担当の店が1つも入っていないファイル
           ST.pl = { name: files.length > 1 ? `${files[0]} ほか${files.length - 1}ファイル` : (files[0] || g.name), rows, file: g.file, mtime: Math.max(...rows.map(r => r.mtime || 0)) };
         }
         else if (g.master) { if (!(opt.fresh && ST.master && (ST.master.mtime || 0) >= (g.mtime || 0))) ST.master = { name: g.name, rows: g.master, file: g.file, mtime: g.mtime }; }
@@ -3841,6 +3847,8 @@ window.__mergeOk = true;
       }
       const sel = $('driveArea');
       DRIVE_AREAS = cfg.areas;
+      if ('plCodes' in cfg) PL_CODES = new Set((cfg.plCodes || []).map(c => String(c).replace(/^0+/, '')));
+      if (cfg.plErr) console.warn('損益の店の一覧を作れませんでした：' + cfg.plErr);
       // ブロックごとにまとめる。ブロックに2つ以上エリアがあれば「ブロックのすべて」も選べる
       const blocks = [...new Set(cfg.areas.map(a => a.block || ''))];
       const opt = a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`;
