@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = 'a0b9104';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = 'ae6fcad';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -119,8 +119,13 @@ function listFiles(areaIds) {
     try { const f = DriveApp.getFileById(id); out.push({ id: id, name: f.getName(), folder: '満卓率', folderId: id, common: true, updated: f.getLastUpdated().getTime(), size: f.getSize() }); } catch (e) { /* 見られない */ }
   });
   // 損益（部門別推移表）のフォルダ：新しい20ファイルまで（全店1ファイルでも店舗ごとのファイルでもよい。同じ店は実績が新しいものを使う）。見られない人は飛ばす
+  // 「リンクを知っている社内の全員」で共有されたフォルダでも、アプリはIDを知っているので誰でも読めてしまう。
+  // 損益は、そのフォルダの持ち主か、直接「編集者」に入っている人だけに読ませる
+  let me = ''; try { me = String(Session.getActiveUser().getEmail() || '').toLowerCase(); } catch (e) { /* 取れなければ誰にも読ませない */ }
   plFolderIds_().forEach(id => {
     let folder; try { folder = DriveApp.getFolderById(id); folder.getName(); } catch (e) { return; }
+    let allowed = false; try { allowed = !!me && (String(folder.getOwner() && folder.getOwner().getEmail()).toLowerCase() === me || folder.getEditors().some(u => String(u.getEmail()).toLowerCase() === me)); } catch (e) { allowed = false; }
+    if (!allowed) return;
     const files = [], it = folder.getFiles();
     while (it.hasNext()) {
       const f = it.next(), name = f.getName(), mime = f.getMimeType();
