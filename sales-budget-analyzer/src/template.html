@@ -2232,7 +2232,7 @@ window.__mergeOk = true;
     const costLinesTxt = commentText(s.costLines || [], true).split('\n').filter(l => l.trim()).map(noAvg).filter(keep);
     const p3 = concl(costConcl(s)) + (C.kpis ? `<div class="kpis">${C.kpis}</div>` : '') + (grid([
       panel('当店と前年の比較', C.cmp), panel('原価率の推移（原価管理表）', C.inv), panel('曜日別のロス額', C.loss),
-      panel('食べ放題の分類別 1人あたり原価', C.cat), panel('コース構成・飲み放題比率', C.course, '青＝当店' + (s.pMenuAgg ? '　点線＝前年' : '')),
+      panel('食べ放題の分類別 1人あたり原価', C.cat), // コース構成は下の表と同じ内容なので、グラフは出さない
       dtCourseTbl(s) ? `<div class="rp-p wide"><h3>コース比率・飲み放題比率<span>前年差：青＝増・赤＝減</span></h3>${dtCourseTbl(s)}</div>` : `<div class="rp-p wide"><h3>コース比率・飲み放題比率</h3><div class="rp-none">メニュー別（ABC分析）を読み込むと表示します。</div></div>`,
     ]) || '<div class="rp-none">原価のデータがありません。売上集計表の原価・廃棄額、メニュー別（ABC分析）、原価管理表を読み込むと表示します。</div>') + text('原価の分析コメント', costLinesTxt);
 
