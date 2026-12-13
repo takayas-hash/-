@@ -335,7 +335,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 .rp-page .dt-t th, .rp-page .dt-t td { border: 1px solid #c9c8c2; padding: 1mm 2mm; font-size: 10pt; text-align: center; }
 .rp-page .dt-t thead th { background: #23407a; color: #fff; font-size: 9.5pt; }
 .rp-page .dt-t tbody th { background: #f3f5fa; text-align: left; white-space: nowrap; } .dt-t th small { display: block; font-size: 8pt; font-weight: 400; color: #5d6068; }
-.rp-page .dt-t td.l { text-align: left; } .rp-page .dt-co { table-layout: fixed; } .rp-page .dt-co thead th { font-size: 9pt; padding: .8mm .5mm; } .rp-page .dt-co thead th.g2 { background: #1f6f5c; } .rp-page .dt-co td { font-size: 10.5pt; padding: .8mm .5mm; } .rp-page .dt-co tbody th { width: 14mm; } .rp-page .dt-co .sep { border-left: 2px solid #1d1f24; }
+.rp-page .dt-t td.l { text-align: left; } .rp-page .dt-co { table-layout: fixed; } .rp-page .dt-qs thead tr:last-child th { font-size: 8pt; line-height: 1.2; white-space: normal; overflow-wrap: anywhere; } .rp-page .dt-qs td { font-size: 10pt; } .rp-page .dt-qs tbody th { width: 17mm; font-size: 9pt; } .rp-page .dt-qs thead th.qS { background: #1f6f5c; } .rp-page .dt-qs thead th.qC { background: #6b4a9a; } .rp-page .dt-qs thead th.qsp { background: #8a4b16; } .rp-page .dt-co thead th { font-size: 9pt; padding: .8mm .5mm; } .rp-page .dt-co thead th.g2 { background: #1f6f5c; } .rp-page .dt-co td { font-size: 10.5pt; padding: .8mm .5mm; } .rp-page .dt-co tbody th { width: 14mm; } .rp-page .dt-co .sep { border-left: 2px solid #1d1f24; }
 .rp-page .dt-t th.sub { background: #e6ebf5; font-size: 9pt; text-align: left; } .rp-page .dt-t tr.tot th, .rp-page .dt-t tr.tot td { font-weight: 700; border-top: 1.5px solid #1d1f24; } .dt-t td.neg { color: #b42323; font-weight: 700; } .dt-t td.pos { color: #1d5fae; font-weight: 700; }
 .rp-page .dt-sum td { font-size: 10.5pt; } .dt-sum td.ok { color: #1d5fae; font-weight: 700; background: #e9f1fb; } .dt-sum td.ng { color: #b42323; font-weight: 700; background: #fbecec; }
 .dt-cs { display: grid; gap: 2.5mm; } .rp-page.pt .cs-sec { overflow: visible; } .rp-page.pt .cs-sec li { font-size: 10.5pt; } .rp-page.pt .cs-sec h3 { font-size: 12pt; }
@@ -2115,14 +2115,27 @@ window.__mergeOk = true;
     const M = S && S.mantaku ? S.mantaku.data.months : null; if (!M || !R.mtYm) return '';
     const yms = Object.keys(M).filter(y => y <= R.mtYm).sort().slice(-6), vals = yms.map(y => { const x = mtOf(code, y); return x && x.all && x.all[4] != null ? x.all[4] : null; });
     if (vals.filter(v => v != null).length < 2) return '';
-    return rpBars(yms.map(y => `${+y.slice(5)}月`), [{ name: '満卓率', color: v => v >= MT_GOAL ? RPC.pos : RPC.neg, vals }], v => (v * 100).toFixed(1) + '%', { ref: MT_GOAL, label: '満卓率の推移' });
+    return rpBars(yms.map(y => `${+y.slice(5)}月`), [{ name: '満卓率', color: RPC.pos, vals }], v => (v * 100).toFixed(1) + '%', { label: '満卓率の推移' }); // シンプルな棒（0からの高さ）
   }
-  /** QSCの項目ごとの点数（業態平均・先月差つき） */
+  /** QSCsの項目ごとの点数（横長：列＝Q・S・C・sの内訳の項目、行＝当店・業態平均・平均との差・先月差）。項目が多いときは表を2段に分ける */
   function dtQscTbl(np, avg) {
-    const rows = []; (np.qsc || []).forEach(q => { const a = avg && avg.qsc ? avg.qsc.find(x => x.k === q.k) : null;
-      (q.items || []).forEach((it, i) => { if (it.v == null) return; const ai = a && a.items ? a.items.find(x => x.label === it.label) : null, g = ai && ai.v != null ? it.v - ai.v : null;
-        rows.push(`<tr>${i ? '' : `<th rowspan="${q.items.filter(x => x.v != null).length}">${esc(q.label)}<small>${esc(q.mean || '')}</small></th>`}<td class="l">${esc(it.label)}</td><td><b>${it.v.toFixed(1)}</b></td><td>${ai && ai.v != null ? ai.v.toFixed(1) : '－'}</td><td class="${g == null ? '' : g < -0.5 ? 'neg' : g > 0.5 ? 'pos' : ''}">${g == null ? '－' : (g >= 0 ? '+' : '▲') + Math.abs(g).toFixed(1)}</td><td class="${it.d == null ? '' : it.d <= -1 ? 'neg' : it.d >= 1 ? 'pos' : ''}">${it.d == null ? '－' : (it.d >= 0 ? '+' : '▲') + Math.abs(it.d).toFixed(1)}</td></tr>`); }); });
-    return rows.length ? `<table class="dt-t"><thead><tr><th>評価</th><th>項目</th><th>当店</th><th>業態平均</th><th>平均との差</th><th>先月差</th></tr></thead><tbody>${rows.join('')}</tbody></table>` : '';
+    const groups = (np.qsc || []).map(q => { const a = avg && avg.qsc ? avg.qsc.find(x => x.k === q.k) : null;
+      return { q, cols: (q.items || []).filter(it => it.v != null).map(it => { const ai = a && a.items ? a.items.find(x => x.label === it.label) : null; return { n: it.label, v: it.v, a: ai && ai.v != null ? ai.v : null, d: it.d }; }) }; }).filter(g => g.cols.length);
+    if (!groups.length) return '';
+    const MAX = 11, parts = []; let cur = [], n = 0;
+    groups.forEach(g => { if (n && n + g.cols.length > MAX) { parts.push(cur); cur = []; n = 0; } cur.push(g); n += g.cols.length; }); if (cur.length) parts.push(cur);
+    const sg = v => v == null ? '－' : (Math.abs(v) < 0.05 ? '±' : v > 0 ? '+' : '▲') + Math.abs(v).toFixed(1);
+    const c3 = (v, th) => v == null ? '' : v <= -th ? 'neg' : v >= th ? 'pos' : '';
+    return parts.map(gs => {
+      const cols = gs.flatMap((g, gi) => g.cols.map((c, ci) => ({ ...c, sep: gi > 0 && ci === 0 })));
+      const cl = (c, x) => (c.sep || x) ? ` class="${[c.sep ? 'sep' : '', x || ''].filter(Boolean).join(' ')}"` : '';
+      const row = (h, f) => `<tr><th>${h}</th>${cols.map(f).join('')}</tr>`;
+      return `<table class="dt-t dt-co dt-qs"><thead><tr><th rowspan="2"></th>${gs.map((g, gi) => `<th colspan="${g.cols.length}" class="q${g.q.k === 's' ? 'sp' : g.q.k}${gi ? ' sep' : ''}">${esc(g.q.label)}（${esc(g.q.mean || '')}）${g.q.v != null ? ` ${g.q.v.toFixed(1)}` : ''}</th>`).join('')}</tr><tr>${cols.map(c => `<th${cl(c)}>${esc(c.n)}</th>`).join('')}</tr></thead><tbody>`
+        + row('当店', c => `<td${cl(c)}><b>${c.v.toFixed(1)}</b></td>`)
+        + row('業態平均', c => `<td${cl(c)}>${c.a == null ? '－' : c.a.toFixed(1)}</td>`)
+        + row('平均との差', c => `<td${cl(c, c3(c.a == null ? null : c.v - c.a, 0.5))}>${sg(c.a == null ? null : c.v - c.a)}</td>`)
+        + row('先月差', c => `<td${cl(c, c3(c.d, 1))}>${sg(c.d)}</td>`) + '</tbody></table>';
+    }).join('<div style="height:2mm"></div>');
   }
   /** コース比率と飲み放題比率の表（横長：列＝コース・飲み放題、行＝人数・比率・前年・前年差） */
   function dtCourseTbl(s) {
@@ -2192,7 +2205,7 @@ window.__mergeOk = true;
     const mkey = `詳細メモ:${s.code}|${X.k}`, memo = actGet(mkey), memoL = memo && memo.lines ? memo.lines : [];
     const sec = (n, title, body) => `<div class="cs-sec"><h3><span class="cs-n">${n}</span>${title}</h3><ul>${body.join('')}</ul></div>`;
     const actSec = `<div class="cs-sec"><h3><span class="cs-n">3</span>アクションポイント<span class="cs-tag no-print" data-act-tag="${esc(akey)}">${saved ? '手入力（保存済み）' : '自動の下書き'}</span><button type="button" class="cs-reset no-print" data-act-reset="${esc(akey)}" data-gen="${esc(JSON.stringify(gen))}"${saved ? '' : ' hidden'}>自動の下書きに戻す</button></h3><ul contenteditable="true" data-act="${esc(akey)}">${acts.map(t => `<li class="act">${esc(t)}</li>`).join('')}</ul><div class="cs-hint no-print">クリックして書き換え・Enterで行を追加。書き換えると自動で保存されます</div></div>`;
-    const memoSec = `<div class="cs-sec"><h3><span class="cs-n">4</span>${isFc ? 'オーナー様へのコメント' : '所感・店長へのコメント'}<span class="cs-tag no-print" data-act-tag="${esc(mkey)}">${memoL.length ? '手入力（保存済み）' : '未記入'}</span></h3><ul class="dt-memo" contenteditable="true" data-act="${esc(mkey)}">${memoL.map(t => `<li class="fu">${esc(t)}</li>`).join('')}</ul><div class="cs-hint no-print">クリックして自由に記入できます（空欄のままなら印刷には空の枠が出ます）。書き換えると自動で保存されます</div></div>`;
+    const memoSec = `<div class="cs-sec"><h3>自由記載<span class="cs-tag no-print" data-act-tag="${esc(mkey)}">${memoL.length ? '手入力（保存済み）' : '未記入'}</span></h3><ul class="dt-memo" contenteditable="true" data-act="${esc(mkey)}">${memoL.map(t => `<li class="fu">${esc(t)}</li>`).join('')}</ul><div class="cs-hint no-print">クリックして自由に記入できます（空欄のままなら印刷には空の枠が出ます）。書き換えると自動で保存されます</div></div>`;
     const p1 = `${sumTbl}<div class="dt-cs">${sec(1, `結果のポイント（${esc(X.L0 || '当月')}）`, res)}${sec(2, s1 ? `課題と${esc(X.L1)}の進捗` : '課題', prog.length ? prog : [li('大きな課題はありません')])}${T.plan.length ? `<div class="cs-sec dt-plan"><h3>課題と対策（自動の下書き）</h3>${cmtHtml(T.plan.join('\n'), true)}</div>` : ''}${actSec}${memoSec}</div>`;
 
     // ===== 2ページ目：売上分析 =====
@@ -2235,7 +2248,7 @@ window.__mergeOk = true;
       const kM = dtKp('土日祝 平均', (mtSt.all[4] * 100).toFixed(1) + '%', `目標 ${Math.round(MT_GOAL * 100)}%`, mtSt.all[4] >= MT_GOAL ? 'pos' : 'neg')
         + (mtSt.sat && mtSt.sat[4] != null ? dtKp('土曜', (mtSt.sat[4] * 100).toFixed(1) + '%') : '') + (mtSt.sun && mtSt.sun[4] != null ? dtKp('日祝', (mtSt.sun[4] * 100).toFixed(1) + '%') : '')
         + (mtAvg != null ? dtKp('事業部平均', (mtAvg * 100).toFixed(1) + '%') : '');
-      p4 += `<div class="dt-h">満卓率（土日祝 17〜21時）<span>${esc(`${+R.mtYm.slice(5)}月`)}</span></div><div class="kpis">${kM}</div>` + grid([panel('時間帯別の満卓率', mt.html, mt.note, true), panel('満卓率の推移（土日祝平均）', dtMtTrend(s.code), `点線＝目標${Math.round(MT_GOAL * 100)}%`, true)]);
+      p4 += `<div class="dt-h">満卓率（土日祝 17〜21時）<span>${esc(`${+R.mtYm.slice(5)}月`)}</span></div><div class="kpis">${kM}</div>` + grid([panel('時間帯別の満卓率', mt.html, mt.note, true), panel('満卓率の推移（土日祝平均）', dtMtTrend(s.code), `目標 ${Math.round(MT_GOAL * 100)}%`, true)]);
     }
     p4 = p4 ? p4 + text('NPS・満卓率の分析コメント', T.nps) : '<div class="rp-none">NPS・満卓率のデータがありません。共通フォルダのNPS（月次）と満卓率のデータが読み込まれると表示します。</div>';
     return page(1, '総評', p1) + page(2, '売上分析', p2) + page(3, '原価分析', p3) + page(4, 'NPS・満卓率', p4);
