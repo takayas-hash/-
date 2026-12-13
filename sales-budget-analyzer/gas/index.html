@@ -5699,8 +5699,9 @@ window.__mergeOk = true;
     const text = (title, lines) => lines.length ? `<div class="dt-txt"><h3>${title}</h3>${cmtHtml(lines.join('\n'), true)}</div>` : '';
     const page = (n, title, body) => `<section class="rp-page pt"><div class="rp-head"><div><div class="muted">${isFc ? 'オーナー様 月次報告（詳細版）' : '店舗 月次報告（詳細版）'}</div><h1>${esc(nm)}</h1></div><div style="text-align:right"><h2>${title}</h2><div class="muted">${esc(per)}</div></div></div>
       <div class="rp-body" data-lbl="${esc(nm.replace(/^焼肉きんぐ/, ''))}の${title}"><div class="rp-in">${body}</div></div><div class="rp-foot"><span>${made}${s.am ? `　担当AM ${esc(s.am)}` : ''}</span><span>${n} / 4</span></div></section>`;
-    const noAvg = l => isFc ? l.replace(/[、・／]?(対象店|エリア)(の)?平均[^、・／）)。]*/g, '').replace(/(?<=[（(])平均[^、・／）)。]*[、・／]?|[、・／]平均[^、・／）)。]*/g, '').replace(/（[、・／]/g, '（').replace(/（）|\(\)/g, '') : l; // オーナー様資料では他の店の平均を出さない
-    const T0 = dtSplit(s.lines), T = { sales: T0.sales.map(noAvg), nps: T0.nps, plan: T0.plan.map(noAvg) }, yc = yb === 'cust' && s.hasPrev && s.pCust, I = s.inv;
+    const noAvg = l => isFc ? l.split(/(?<=。)/).filter(x => !/(^|[^業態部])平均(との差|より|を上|を下)/.test(x)).join('').replace(/[、・／]?(対象店|エリア)(の)?平均[^、／）)。]*/g, '').replace(/(?<=[（(])平均[^、・／）)。]*[、・／]?|[、・／]平均[^、・／）)。]*/g, '').replace(/（[、・／]/g, '（').replace(/（）|\(\)/g, '') : l; // オーナー様資料では他の店の平均を出さない
+    const keep = l => l.replace(/^[・　\s]*([^：:]{1,40}[：:])?/, '').trim(); // 平均の文を外して空になった行は出さない
+    const T0 = dtSplit(s.lines), T = { sales: T0.sales.map(noAvg).filter(keep), nps: T0.nps, plan: T0.plan.map(noAvg).filter(keep) }, yc = yb === 'cust' && s.hasPrev && s.pCust, I = s.inv;
     const NP = S && S.nps ? S.nps.data : null, np = NP && NP.stores[s.code] && NP.stores[s.code].nps != null ? NP.stores[s.code] : null, npA = np && NP.brands[np.brand];
     const ser = np ? npsSeries(HIST, s.code, 6, NP.ym) : [], npPrev = ser.length >= 2 ? ser[ser.length - 2].nps : null;
     const mt = rpMantaku(s), mtSt = (() => { const x = R.mtYm ? mtOf(s.code, R.mtYm) : null; return x && x.all && x.all[4] != null ? x : null; })();
@@ -5759,7 +5760,7 @@ window.__mergeOk = true;
 
     // ===== 3ページ目：原価分析 =====
     const C = rpCostParts(s, S2);
-    const costLinesTxt = commentText(s.costLines || [], true).split('\n').filter(l => l.trim()).map(noAvg);
+    const costLinesTxt = commentText(s.costLines || [], true).split('\n').filter(l => l.trim()).map(noAvg).filter(keep);
     const p3 = concl(costConcl(s)) + (C.kpis ? `<div class="kpis">${C.kpis}</div>` : '') + (grid([
       panel('当店と前年の比較', C.cmp), panel('原価率の推移（原価管理表）', C.inv), panel('曜日別のロス額', C.loss),
       panel('食べ放題の分類別 1人あたり原価', C.cat), panel('コース構成・飲み放題比率', C.course, '青＝当店' + (s.pMenuAgg ? '　点線＝前年' : '')),
@@ -7723,7 +7724,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = 'b712f25'; // 版（build.py が書き込む）
+  const APP_VERSION = 'aa31804'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
