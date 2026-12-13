@@ -1598,12 +1598,16 @@ function analyzeStore(cur, prev, monthDays, prevAll) {
     // ふだん営業している時間帯か（今年・前年とも、その区分の8割以上の日で5人以上来ている）。平日・休前日のランチのように、
     // 一部の日だけ営業（前年の比べる日が土曜・祝日だった など）のセルは曜日区分の並びの差が大きいので、「いちばん落ちている」の候補にしない
     c.same = !d || !pd || (c.open / d >= 0.8 && c.pOpen / pd >= 0.8);
-    c.yoyDay = !tiny && c.pSales > 0 && d && pd ? (c.sales / d) / (c.pSales / pd) : null; c.dayDiff = !tiny && d && pd ? c.sales / d - c.pSales / pd : null;
-    c.custYoyDay = !tiny && c.pCust > 0 && d && pd ? (c.cust / d) / (c.pCust / pd) : null; c.custDayDiff = !tiny && d && pd ? c.cust / d - c.pCust / pd : null; }));
+    // 今年その時間帯を営業していない（平日・休前日のランチなど：5人以上来た日が半分未満）なら、前年と比べない
+    c.off = !!d && c.open / d < 0.5;
+    c.yoyDay = !tiny && !c.off && c.pSales > 0 && d && pd ? (c.sales / d) / (c.pSales / pd) : null; c.dayDiff = !tiny && !c.off && d && pd ? c.sales / d - c.pSales / pd : null;
+    c.custYoyDay = !tiny && !c.off && c.pCust > 0 && d && pd ? (c.cust / d) / (c.pCust / pd) : null; c.custDayDiff = !tiny && !c.off && d && pd ? c.cust / d - c.pCust / pd : null; }));
   const byBand = BANDS.map((bd, b) => {
     const s = sum(grid, r => r[b].sales), bu = sum(grid, r => r[b].budget), c = sum(grid, r => r[b].cust), p = sum(grid, r => r[b].pSales), pc = sum(grid, r => r[b].pCust);
-    return { key: bd.key, name: bd.name, label: bd.label, sales: s, budget: bu, diff: s - bu, rate: bu ? s / bu : null, cust: c, pSales: p, yoy: p ? s / p : null, pDiff: s - p,
-      pCust: pc, custYoy: pc ? c / pc : null, pCustDiff: c - pc };
+    // 前年比は、今年営業している曜日区分だけで比べる（平日はランチをやっていないのに、前年の比べる日のランチが入って下がって見えないように）
+    const on = r => !r[b].off, s2 = sum(grid, r => on(r) ? r[b].sales : 0), p2 = sum(grid, r => on(r) ? r[b].pSales : 0), c2 = sum(grid, r => on(r) ? r[b].cust : 0), pc2 = sum(grid, r => on(r) ? r[b].pCust : 0);
+    return { key: bd.key, name: bd.name, label: bd.label, sales: s, budget: bu, diff: s - bu, rate: bu ? s / bu : null, cust: c, pSales: p2, yoy: p2 ? s2 / p2 : null, pDiff: s2 - p2,
+      pCust: pc2, custYoy: pc2 ? c2 / pc2 : null, pCustDiff: c2 - pc2 };
   });
 
   // 天候
@@ -3239,11 +3243,11 @@ function followUp(s0, s1) {
   if (s0.hasPrev && s1.hasPrev) {
     // 時間帯・曜日区分×時間帯は前年比で（時間帯の予算は按分のため）
     s0.byBand.filter(b => b.pSales > 0 && b.pDiff < 0).sort((a, b) => a.pDiff - b.pDiff).slice(0, 2).forEach(b => { const u = s1.byBand.find(x => x.key === b.key); if (u && u.yoy != null) add(`${b.name}（前年比）`, b.yoy, u.yoy, false, 'yoy'); });
-    let w = null; s0.grid.forEach((row, ti) => row.forEach((c, bi) => { if (c.dayDiff == null || c.yoyDay == null) return; const imp = c.dayDiff * c.d; if (imp < 0 && (!w || imp < w.imp)) w = { imp, ti, bi }; }));
+    let w = null; s0.grid.forEach((row, ti) => row.forEach((c, bi) => { if (c.dayDiff == null || c.yoyDay == null || c.off || c.same === false) return; const imp = c.dayDiff * c.d; if (imp < 0 && (!w || imp < w.imp)) w = { imp, ti, bi }; }));
     if (w) { const c0 = s0.grid[w.ti][w.bi], c1 = s1.grid[w.ti][w.bi]; if (c1 && c1.yoyDay != null) add(`${DAYTYPES[w.ti]}×${BANDS[w.bi].name}（前年比）`, c0.yoyDay, c1.yoyDay, false, 'yoy'); }
   } else {
     s0.byBand.filter(b => b.budget > s0.budget * 0.02 && b.diff < 0).sort((a, b) => a.diff - b.diff).slice(0, 2).forEach(b => { const u = s1.byBand.find(x => x.key === b.key); if (u && u.budget > 0) add(b.name, b.rate, u.rate, false, 'rate'); });
-    let w = null; s0.grid.forEach((row, ti) => row.forEach((c, bi) => { const d = c.sales - c.budget; if (c.budget > 0 && d < 0 && (!w || d < w.d)) w = { d, ti, bi }; }));
+    let w = null; s0.grid.forEach((row, ti) => row.forEach((c, bi) => { const d = c.sales - c.budget; if (c.budget > 0 && !c.off && d < 0 && (!w || d < w.d)) w = { d, ti, bi }; }));
     if (w) { const c0 = s0.grid[w.ti][w.bi], c1 = s1.grid[w.ti][w.bi]; if (c1 && c1.budget > 0) add(`${DAYTYPES[w.ti]}×${BANDS[w.bi].name}`, c0.sales / c0.budget, c1.sales / c1.budget, false, 'rate'); }
   }
   if (s0.custRate != null && s0.custRate < 1 && s0.custEff < 0) add('客数予算比', s0.custRate, s1.custRate, false, 'rate');
