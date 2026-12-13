@@ -2185,7 +2185,7 @@ window.__mergeOk = true;
     const f = x => v => x.unit === 'loss' ? pct2(v) : pct(v);
     const prog = [];
     if (s1) prog.push(li(`${X.L1}：予算比 <b>${pct(s1.rate)}</b>（${sman(s1.diff)}）${s1.fc ? `／着地見込み <b>${man(s1.fc.landing)}</b>（月予算比 ${pct(s1.fc.landRate)}）` : ''}${s1.fc && s1.fc.need > 0 ? `／達成に必要な日販 ${man(s1.fc.needPerDay)}` : ''}`, s1.diff >= 0 ? 'ok' : 'ng'));
-    items.filter(x => x.label !== '予算比').slice(0, 5).forEach(x => { const [t, cl] = ST[x.st]; prog.push(`<li class="fu"${ed}><span class="st ${cl}">${t}</span>${esc(x.label)} ${x.st === 'none' ? f(x)(x.r0) : `${f(x)(x.r0)} → <b>${f(x)(x.r1)}</b>`}</li>`); });
+    items.filter(x => x.label !== '予算比').slice(0, 5).forEach(x => { const [t, cl] = ST[x.st]; const lb = /予算比$/.test(x.label) ? x.label : x.unit === 'yoy' ? `${x.label.replace(/（前年比）$/, '')} 前年比` : x.unit === 'loss' ? x.label : `${x.label} 予算比`; prog.push(`<li class="fu"${ed}><span class="st ${cl}">${t}</span>${esc(lb)} ${x.st === 'none' ? f(x)(x.r0) : `${f(x)(x.r0)} → <b>${f(x)(x.r1)}</b>`}</li>`); });
     // アクションポイント（手で直すと保存。次に作るときもその内容）
     const gen = actionsFor({ ...s, stores: [s] }, items, []);
     const akey = `詳細:${s.code}|${X.k}`, saved = actGet(akey), acts = saved && saved.lines && saved.lines.length ? saved.lines : gen;
@@ -2245,8 +2245,8 @@ window.__mergeOk = true;
     if (!codes.length) return;
     let parts = [];
     withClosedMonth(() => {
-      const { k0, k1 } = reportMonths(), X = { k: k0 != null ? k0 : S.k, L0: k0 != null ? `${k0 % 12 + 1}月` : monthLabel(S.k, STORE.months[S.k].cur.rows), R1: null, L1: '' };
-      if (k0 != null && k1 != null) { X.R1 = anaMonth(k1, 'all'); X.L1 = monthLabel(k1, STORE.months[k1].cur.rows); }
+      const { k0 } = reportMonths(), X = { k: k0 != null ? k0 : S.k, L0: k0 != null ? `${k0 % 12 + 1}月` : monthLabel(S.k, STORE.months[S.k].cur.rows), R1: null, L1: '' };
+      // 月初に送る資料なので、当月途中の進捗は入れない（課題は確定した月だけで出す）
       codes = codes.filter(c => R.stores.some(s => s.code === c));
       if (R.companies) { const ord = R.companies.flatMap(c => c.codes); codes.sort((a, b) => (ord.indexOf(a) + 1 || 1e9) - (ord.indexOf(b) + 1 || 1e9)); }
       parts = codes.map(c => detailPages(capture(c), X));
