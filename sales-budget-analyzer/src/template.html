@@ -9,8 +9,8 @@
   --accent: #23407a; --accent-ink: #ffffff; --accent-soft: #e6ebf5;
   --neg: #d03b3b; --pos: #2a78d6; --mid: #f0efec; --neg-ink: #b42323; --pos-ink: #1d5fae;
   --c1: #2a78d6; --c2: #eb6834; --c3: #1baf7a; --c4: #eda100; --c5: #e87ba4; --c0: #a3a29c; --prev: #b9b8b1;
-  --font-display: "Zen Kaku Gothic New", "Hiragino Sans", "Yu Gothic", sans-serif;
-  --font-body: "BIZ UDPGothic", "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif;
+  --font-display: "Zen Kaku Gothic New", "Hiragino Sans", "Yu Gothic", "Meiryo", "Noto Sans JP", "Noto Sans CJK JP", "IPAPGothic", sans-serif; /* 日本語の字形で出す（中国語のフォントに落ちないように） */
+  --font-body: "BIZ UDPGothic", "Hiragino Sans", "Yu Gothic", "Meiryo", "Noto Sans JP", "Noto Sans CJK JP", "IPAPGothic", sans-serif;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #141518; --panel: #1d1f23; --fg: #eceae4; --muted: #a7a8ad; --line: #34363c;
@@ -335,7 +335,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 .rp-page .dt-t th, .rp-page .dt-t td { border: 1px solid #c9c8c2; padding: 1mm 2mm; font-size: 10pt; text-align: center; }
 .rp-page .dt-t thead th { background: #23407a; color: #fff; font-size: 9.5pt; }
 .rp-page .dt-t tbody th { background: #f3f5fa; text-align: left; white-space: nowrap; } .dt-t th small { display: block; font-size: 8pt; font-weight: 400; color: #5d6068; }
-.rp-page .dt-t td.l { text-align: left; } .dt-t td.neg { color: #b42323; font-weight: 700; } .dt-t td.pos { color: #1d5fae; font-weight: 700; }
+.rp-page .dt-t td.l { text-align: left; } .rp-page .dt-t th.sub { background: #e6ebf5; font-size: 9pt; text-align: left; } .rp-page .dt-t tr.tot th, .rp-page .dt-t tr.tot td { font-weight: 700; border-top: 1.5px solid #1d1f24; } .dt-t td.neg { color: #b42323; font-weight: 700; } .dt-t td.pos { color: #1d5fae; font-weight: 700; }
 .rp-page .dt-sum td { font-size: 10.5pt; } .dt-sum td.ok { color: #1d5fae; font-weight: 700; background: #e9f1fb; } .dt-sum td.ng { color: #b42323; font-weight: 700; background: #fbecec; }
 .dt-cs { display: grid; gap: 2.5mm; } .rp-page.pt .cs-sec { overflow: visible; } .rp-page.pt .cs-sec li { font-size: 10.5pt; } .rp-page.pt .cs-sec h3 { font-size: 12pt; }
 .dt-plan .cm { font-size: 10pt; }
@@ -2123,6 +2123,17 @@ window.__mergeOk = true;
         rows.push(`<tr>${i ? '' : `<th rowspan="${q.items.filter(x => x.v != null).length}">${esc(q.label)}<small>${esc(q.mean || '')}</small></th>`}<td class="l">${esc(it.label)}</td><td><b>${it.v.toFixed(1)}</b></td><td>${ai && ai.v != null ? ai.v.toFixed(1) : '－'}</td><td class="${g == null ? '' : g < -0.5 ? 'neg' : g > 0.5 ? 'pos' : ''}">${g == null ? '－' : (g >= 0 ? '+' : '▲') + Math.abs(g).toFixed(1)}</td><td class="${it.d == null ? '' : it.d <= -1 ? 'neg' : it.d >= 1 ? 'pos' : ''}">${it.d == null ? '－' : (it.d >= 0 ? '+' : '▲') + Math.abs(it.d).toFixed(1)}</td></tr>`); }); });
     return rows.length ? `<table class="dt-t"><thead><tr><th>評価</th><th>項目</th><th>当店</th><th>業態平均</th><th>平均との差</th><th>先月差</th></tr></thead><tbody>${rows.join('')}</tbody></table>` : '';
   }
+  /** コース比率と飲み放題比率の表（当年・前年・差） */
+  function dtCourseTbl(s) {
+    const m = s.menu, P = s.pMenuAgg; if (!m || !m.courses.length) return '';
+    const d = (a, b) => a == null || b == null ? '<td>－</td>' : (v => `<td class="${v > 0.005 ? 'pos' : v < -0.005 ? 'neg' : ''}">${v >= 0 ? '+' : '▲'}${Math.abs(v * 100).toFixed(1)}pt</td>`)(a - b);
+    const p1 = v => v == null ? '－' : (v * 100).toFixed(1) + '%';
+    const rows = m.courses.slice(0, 8).map(c => { const pc = P ? P.courses.find(x => x.name === c.name) : null;
+      return `<tr><th>${esc(c.name)}</th><td>${Math.round(c.q).toLocaleString('ja-JP')}人</td><td><b>${p1(c.share)}</b></td><td>${pc ? p1(pc.share) : '－'}</td>${d(c.share, pc ? pc.share : null)}</tr>`; });
+    const dk = m.drink, pd = P && P.drink;
+    const drows = dk ? [['飲み放題 合計', 'rate'], ['ソフトドリンク', 'softRate'], ['ランチソフト', 'lunchRate'], ['アルコール', 'alcRate']].map(([n, k]) => `<tr${k === 'rate' ? ' class="tot"' : ''}><th>${n}</th><td>－</td><td><b>${p1(dk[k])}</b></td><td>${pd ? p1(pd[k]) : '－'}</td>${d(dk[k], pd ? pd[k] : null)}</tr>`) : [];
+    return `<table class="dt-t"><thead><tr><th>コース</th><th>人数</th><th>比率</th><th>前年</th><th>前年差</th></tr></thead><tbody>${rows.join('')}${drows.length ? `<tr><th colspan="5" class="sub">飲み放題比率（飲み放題の注文数÷コースの人数）</th></tr>${drows.join('')}` : ''}</tbody></table>`;
+  }
   function detailPages({ s, S1, S2 }, X) {
     const isFc = /^FC/i.test(s.fcKind || ''), nm = s.name;
     const per = $('period').textContent || `${fmtD(R.firstDate)}〜${R.lastDate.getMonth() + 1}月${R.lastDate.getDate()}日`;
@@ -2134,7 +2145,7 @@ window.__mergeOk = true;
     const text = (title, lines) => lines.length ? `<div class="dt-txt"><h3>${title}</h3>${cmtHtml(lines.join('\n'), true)}</div>` : '';
     const page = (n, title, body) => `<section class="rp-page pt"><div class="rp-head"><div><div class="muted">${isFc ? 'オーナー様 月次報告（詳細版）' : '店舗 月次報告（詳細版）'}</div><h1>${esc(nm)}</h1></div><div style="text-align:right"><h2>${title}</h2><div class="muted">${esc(per)}</div></div></div>
       <div class="rp-body" data-lbl="${esc(nm.replace(/^焼肉きんぐ/, ''))}の${title}"><div class="rp-in">${body}</div></div><div class="rp-foot"><span>${made}${s.am ? `　担当AM ${esc(s.am)}` : ''}</span><span>${n} / 4</span></div></section>`;
-    const noAvg = l => isFc ? l.replace(/[、・／]?(対象店|エリア)(の)?平均[^、・／）)。]*/g, '').replace(/（[、・／]/g, '（').replace(/（）|\(\)/g, '') : l; // オーナー様資料では他の店の平均を出さない
+    const noAvg = l => isFc ? l.replace(/[、・／]?(対象店|エリア)(の)?平均[^、・／）)。]*/g, '').replace(/(?<=[（(])平均[^、・／）)。]*[、・／]?|[、・／]平均[^、・／）)。]*/g, '').replace(/（[、・／]/g, '（').replace(/（）|\(\)/g, '') : l; // オーナー様資料では他の店の平均を出さない
     const T0 = dtSplit(s.lines), T = { sales: T0.sales.map(noAvg), nps: T0.nps, plan: T0.plan.map(noAvg) }, yc = yb === 'cust' && s.hasPrev && s.pCust, I = s.inv;
     const NP = S && S.nps ? S.nps.data : null, np = NP && NP.stores[s.code] && NP.stores[s.code].nps != null ? NP.stores[s.code] : null, npA = np && NP.brands[np.brand];
     const ser = np ? npsSeries(HIST, s.code, 6, NP.ym) : [], npPrev = ser.length >= 2 ? ser[ser.length - 2].nps : null;
@@ -2197,7 +2208,8 @@ window.__mergeOk = true;
     const costLinesTxt = commentText(s.costLines || [], true).split('\n').filter(l => l.trim()).map(noAvg);
     const p3 = concl(costConcl(s)) + (C.kpis ? `<div class="kpis">${C.kpis}</div>` : '') + (grid([
       panel('当店と前年の比較', C.cmp), panel('原価率の推移（原価管理表）', C.inv), panel('曜日別のロス額', C.loss),
-      panel('食べ放題の分類別 1人あたり原価', C.cat), panel('コース構成・飲み放題比率', C.course, '青＝当店' + (s.pMenuAgg ? '　点線＝前年' : ''), true),
+      panel('食べ放題の分類別 1人あたり原価', C.cat), panel('コース構成・飲み放題比率', C.course, '青＝当店' + (s.pMenuAgg ? '　点線＝前年' : '')),
+      dtCourseTbl(s) ? `<div class="rp-p"><h3>コース比率・飲み放題比率<span>前年差：青＝増・赤＝減</span></h3>${dtCourseTbl(s)}</div>` : `<div class="rp-p"><h3>コース比率・飲み放題比率</h3><div class="rp-none">メニュー別（ABC分析）を読み込むと表示します。</div></div>`,
     ]) || '<div class="rp-none">原価のデータがありません。売上集計表の原価・廃棄額、メニュー別（ABC分析）、原価管理表を読み込むと表示します。</div>') + text('原価の分析コメント', costLinesTxt);
 
     // ===== 4ページ目：NPS・満卓率 =====
