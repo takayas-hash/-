@@ -344,6 +344,9 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 @media print { .dt-memo:empty::before { content: ''; } }
 @media print {
   @page { size: A4 landscape; margin: 0; }
+  /* 詳細版のページは、どの方法で印刷してもA4縦（名前つきのページ。ボタンを押さずに Ctrl+P で印刷しても縦になる） */
+  @page a4p { size: A4 portrait; margin: 0; }
+  .rp-page.pt { page: a4p; height: 296.5mm; }
   body { background: #fff !important; margin: 0 !important; padding: 0 !important; }
   body.printing > *:not(#repWrap) { display: none !important; }
   body.printing #repWrap { position: static; padding: 0; background: none; overflow: visible; }
