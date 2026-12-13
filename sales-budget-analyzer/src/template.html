@@ -326,6 +326,8 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 .rp-page.pt .rp-p { break-inside: avoid; } .rp-page.pt .rp-p h3 { font-size: 11.5pt; }
 .rp-page.pt .rp-v > svg { height: auto; max-height: 40mm; } /* グラフの高さを抑えて、文字を大きく残す */
 .rp-page.pt .rp-p.wide .rp-v > svg { max-width: 110mm; margin: 0 auto; } .rp-page.pt .rp-p.wide .qs svg { max-width: 140mm; margin: 0 auto; display: block; }
+.rp-page.pt .dt-k2 .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; } .rp-page.pt .dt-k2 .rp-v > svg { max-height: 46mm; }
+.dt-jp2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4mm; align-items: end; margin-bottom: 2mm; } .rp-page.pt .dt-jp2 .rp-v > svg { max-height: 52mm; max-width: none; }
 .rp-page.pt .np { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); }
 .dt-h { font-size: 13pt; font-weight: 700; color: #23407a; border-left: 2mm solid #23407a; padding-left: 2.5mm; display: flex; justify-content: space-between; align-items: baseline; }
 .dt-h span { font-size: 9.5pt; font-weight: 400; color: #5d6068; }
@@ -645,6 +647,12 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
       <p class="small muted" style="margin:2px 0 8px">各卓が使われていた時間（注文〜会計）の割合を1時間ごとに出したもの（1分＝1コマ。「全卓が同時に埋まっていた時間」ではない）。<b>事業部目標は4時間平均で85%以上</b>。赤字＝85%未満。どの時間帯が低いかで、A：全時間帯が低い＝営業全体が円滑でない／B：17時台だけ低い＝立ち上がり／C：20時台だけ低い＝後段の集客、と推察します。色が濃いほど高い。</p>
       <div class="grid2"><div class="tbl"><table id="mtTbl"></table></div><div class="tbl"><table id="mtWeekTbl"></table></div></div>
       <div class="tbl" id="stayWrap" hidden style="margin-top:10px"><table id="stayTbl"></table></div>
+      <div id="jpWrap" hidden style="margin-top:12px">
+        <h3 style="font-size:15px">JustPass（受付数・キャンセル率）と満卓率<span class="small muted" id="jpPeriod" style="font-weight:400;margin-left:8px"></span></h3>
+        <p class="small muted" style="margin:2px 0 8px">受付が多くてもキャンセルが多いと、席が空いて満卓率が下がります。<b>満卓率が85%未満でキャンセル率が高い月</b>は、呼び出し時の不在・待ち時間の案内・アプリ予約の時間ずれなどを確認してください。受付方法ごとのキャンセル率は、件数の多い方法から手を打つと効果が大きくなります。</p>
+        <div class="tbl"><table id="jpTbl"></table></div>
+        <div class="small" id="jpNote" style="margin-top:6px"></div>
+      </div>
     </div>
     <div id="nsBox" hidden>
       <h3>従業員別のNPS（アンケート×タイムカード）<span class="small muted" id="nsPeriod" style="font-weight:400;margin-left:8px"></span></h3>
@@ -921,6 +929,8 @@ window.__mergeOk = true;
     }
     if (!/\.(csv|txt|tsv)$/i.test(f.name)) fixRefs(XLSX, wb); // 範囲の記録がおかしいxlsx（損益など）でも全部読む
     // アプリ会員数（月ごとのシート「2026.11」に獲得数）
+    // JustPass（月ごとのシート「2026.11」に受付数・CA数・CA率。アプリ会員数と同じシート名なので先に中身で見分ける）
+    if (isJustpassBook(XLSX, wb)) { const jp = extractJustpass(XLSX, wb); if (jp.latest) return { name: f.name, justpass: jp }; }
     if (wb.SheetNames.some(n => memSheetYm(n))) { const mm = extractMembers(XLSX, wb); if (Object.keys(mm.months).length) return { name: f.name, members: mm }; }
     // シフト表（パターンシフト基本線）
     if (isShiftBook(wb)) return { name: f.name, shift: extractShift(XLSX, wb, f.name) };
@@ -1160,6 +1170,7 @@ window.__mergeOk = true;
       + (GAS && (EV || EV_ERR) ? `<li><span class="label">出来事表</span> ${EV ? `読み込み済み <span class="muted">${Object.keys(EV.stores || {}).length}店・期間限定${(EV.fairs || []).length}件・販促${(EV.promos || []).length}件</span>` : `<span class="neg">読めませんでした（${esc(EV_ERR)}）</span>`}</li>` : '')
       + (S.nps ? `<li><span class="label">NPS</span> ${esc(S.nps.name)} <span class="muted">${esc(S.nps.data.period)}・${Object.keys(S.nps.data.stores).length}店</span></li>` : '<li class="muted"><span class="label">NPS（訪問資料に使う）</span> なし</li>')
       + (S.mantaku ? `<li><span class="label">満卓率</span> ${esc(S.mantaku.name)} <span class="muted">${S.mantaku.data.latest ? ymTxt(S.mantaku.data.latest) + 'まで' : ''}・${Object.keys(S.mantaku.data.months).length}か月分</span></li>` : '<li class="muted"><span class="label">満卓率</span> なし</li>')
+      + (JP || JP_ERR ? `<li><span class="label">JustPass</span> ${JP ? `${esc(JP.name || '')} <span class="muted">${(ks => ks.length ? `${ymTxt(ks[0])}〜${ymTxt(ks[ks.length - 1])}（直近3か月を使います）` : '')(Object.keys(JP.months).sort())}</span>` : `<span class="neg">読めませんでした（${esc(JP_ERR)}）</span>`}</li>` : '')
       + (Object.keys(LEDGER).length ? `<li><span class="label">元帳</span> ${(ks => ks.length > 2 ? `${Number(ks[0].slice(5, 7))}月〜${Number(ks[ks.length - 1].slice(5, 7))}月の${ks.length}か月分` : ks.map(k => esc(LEDGER[k].name)).join('・'))(Object.keys(LEDGER).sort())} <span class="muted">（元帳タブで見られます。毎月8日ごろ、前の月の分が増えます）</span></li>` : '')
       + (S.pl ? `<li><span class="label">損益（予算）</span> ${esc(S.pl.name)} <span class="muted">${S.pl.rows.length}店・実績は${(r => r ? r.replace('-', '年').replace(/^(\d+年)0?/, '$1') + '月' : 'なし')(S.pl.rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, ''))}まで</span></li>` : '<li class="muted"><span class="label">損益（原価・雑給の予算）</span> なし</li>')
       + (S.master ? `<li><span class="label">店舗情報</span> ${esc(S.master.name)} <span class="muted">${S.master.rows.length}店・FC企業${new Set(S.master.rows.filter(r => r.company).map(r => r.company)).size}社</span></li>` : '<li class="muted"><span class="label">店舗情報（FC企業別に使う）</span> なし</li>')
@@ -1328,6 +1339,7 @@ window.__mergeOk = true;
       for (const g of got) {
         if (g.shift) { shiftLocal(g.shift); continue; }
         if (g.members) { MEM = g.members; continue; }
+        if (g.justpass) { JP = g.justpass; JP.name = g.name; continue; }
         if (g.ledger) { ldPut(g); continue; }
         const k = kOf(g);
         if (g.cur) { const m = M(k); m.cur = { name: g.name, rows: g.cur, file: g.file }; m.prev = g.prev.length ? { name: g.name + '（前年シート）', rows: g.prev, file: g.file, sheet: 'prev' } : (m.prev || null); loadedCur.push(k); }
@@ -1494,6 +1506,26 @@ window.__mergeOk = true;
     MEM_LOADING = false;
     if (R && tab === 'sales') renderStore();
   }
+  /* ===== JustPass（受付数・キャンセル数・キャンセル率）：共有のスプレッドシートを裏で読み、満卓率の欄と詳細版に使う ===== */
+  let JP = null, JP_ERR = '', JP_LOADING = false;
+  async function loadJustpass() {
+    if (!GAS || JP_LOADING) return;
+    JP_LOADING = true; JP_ERR = '';
+    try {
+      const info = await call('getJustpassInfo');
+      JP = await sharedLoad('jp', info, async () => {
+        const r = await call('getJustpassFile'), bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        // 月のシート（「2026.11」）だけ読む
+        const names = XLSX.read(u, { type: 'array', bookSheets: true }).SheetNames.filter(n => memSheetYm(n));
+        return extractJustpass(XLSX, XLSX.read(u, { type: 'array', dense: true, sheets: names }));
+      });
+      if (JP) JP.name = info.name;
+    } catch (e) { JP = null; JP_ERR = e.message || String(e); console.warn('JustPassを読めませんでした', e); }
+    JP_LOADING = false;
+    if (R && tab === 'guest') renderStore();
+  }
+  /** JustPass の月：分析している月（まだ月の途中でもその月まで） */
+  const jpYm = () => R ? (R.mtYm0 || plYm(R.lastDate)) : null;
   const memTarget = () => !R ? '' : R.plan ? `${Math.floor(R.plan.k / 12)}-${String(R.plan.k % 12 + 1).padStart(2, '0')}` : plYm(R.lastDate);
   function renderMember(s) {
     const box = $('memBox');
@@ -1811,7 +1843,7 @@ window.__mergeOk = true;
     ['シフト（パターンシフト）', /^(シフト表|登録人時|週の登録人時|曜日別の登録人時|最も少ない曜日|提出状況|未提出|必要人数|不足)/],
     ['課題と対策（下書き）', /^一番の課題|^対策|^目標/],
     ['出来事・販促', /^(今月|前年同月)の(出来事|全体出来事|店舗販促)|^期間限定メニュー|^販促/],
-    ['NPS・QSCs', /^NPS|QSC/],
+    ['NPS・QSCs', /^NPS|QSC/], ['JustPass（受付・キャンセル）', /^JustPass|^受付・キャンセル|^3か月の変化|^キャンセル最多/],
     ['前月の課題', /課題のその後|課題の.*状況/], ['着地見込み', /^着地見込み/], ['原価（予算差）', /値引後原価率|原価予算/], ['客数（前年比）', /^客数前年比/], ['満卓率', /^満卓率/], ['客数・客単価・値引', /要因分解|値引|誘客|客単価/],
     ['曜日・時間帯', /曜日|時間帯/], ['特異日・データ確認', /不振日|未達が大きかった日|上振れが大きかった日|売上0の日/],
     ['労働時間・雑給', /労働時間|雑給|勤務予定/], ['残業', /残業/], ['標準比', /標準比/], ['採用・定着', /勤務期間|戦力化|新規採用|退社|減り方|入社月/],
@@ -1926,12 +1958,55 @@ window.__mergeOk = true;
     return g + '</svg>';
   }
   /** 曜日区分 × 時間帯の前年比（1日あたり）。色の濃さで良し悪し */
-  function rpHeat(s, byCust) {
+  function rpHeat(s, byCust, tot) {
     if (!s.hasPrev) return '';
+    const tyV = dt => { const t = s.byType.find(x => x.key === dt); return !t || !t.days ? null : byCust ? t.custYoyDay : t.pAvg ? t.avg / t.pAvg : null; }; // 曜日区分の1日あたり前年比（詳細版の「曜日計」）
     const col = v => { if (v == null) return '#f0efec'; const t = Math.max(-1, Math.min(1, (v - 1) / 0.2)); const a = Math.abs(t); return t < 0 ? `rgba(208,59,59,${0.12 + a * 0.75})` : `rgba(42,120,214,${0.12 + a * 0.75})`; };
-    let h = `<table class="rp-heat"><thead><tr><th></th>${BANDS.map(b => `<th>${esc({ 'ディナー前半': 'ディナー', 'ディナーピーク': 'ピーク' }[b.name] || b.name)}<div>${esc(b.label)}</div></th>`).join('')}</tr></thead><tbody>`;
-    DAYTYPES.forEach((dt, ti) => { h += `<tr><th>${dt}</th>${BANDS.map((b, bi) => { const c = s.grid[ti][bi], v = byCust ? c.custYoyDay : c.yoyDay; const dark = v != null && Math.abs(v - 1) > 0.12; return `<td style="background:${col(v)};color:${dark ? '#fff' : RPC.ink}">${v == null ? '－' : Math.round(v * 100) + '%'}</td>`; }).join('')}</tr>`; });
+    const cell = (v, ex) => { const dark = v != null && Math.abs(v - 1) > 0.12; return `<td style="background:${col(v)};color:${dark ? '#fff' : RPC.ink}${ex || ''}">${v == null ? '－' : Math.round(v * 100) + '%'}</td>`; };
+    let h = `<table class="rp-heat"><thead><tr><th></th>${BANDS.map(b => `<th>${esc({ 'ディナー前半': 'ディナー', 'ディナーピーク': 'ピーク' }[b.name] || b.name)}<div>${esc(b.label)}</div></th>`).join('')}${tot ? '<th style="border-left:2px solid #1d1f24">曜日計<div>1日あたり</div></th>' : ''}</tr></thead><tbody>`;
+    DAYTYPES.forEach((dt, ti) => { h += `<tr><th>${dt}</th>${BANDS.map((b, bi) => { const c = s.grid[ti][bi]; return cell(byCust ? c.custYoyDay : c.yoyDay); }).join('')}${tot ? cell(tyV(dt), ';outline:2px solid #1d1f24;outline-offset:-1px') : ''}</tr>`; });
     return h + '</tbody></table>';
+  }
+  /* ===== 詳細版：JustPass（直近3か月）。受付方法の色（アプリ＝青系・タッチパネル＝橙系・不明など＝灰） ===== */
+  const JP_COL = c => /きんぐアプリ/.test(c) ? '#2a78d6' : /EPARK/i.test(c) ? '#8db8ee' : /受付タッチ/.test(c) ? '#eda100' : /スタッフ/.test(c) ? '#f5cf7a' : /情報無/.test(c) ? '#dcdbd5' : '#a9a8a2';
+  const jpChans = xs => (JP ? JP.chans : []).filter(c => xs.some(x => (x.ch || []).some(y => y[0] === c && y[1])));
+  /** 受付数：月ごとの積み上げ棒（受付方法別）。上に合計 */
+  function rpJpRecv(xs) {
+    const chs = jpChans(xs); if (!xs.length) return '';
+    const W = 440, H = 214, L = 8, Rr = 8, T = 18 + Math.ceil(chs.length / 3) * 19, B = 26, hi = Math.max(...xs.map(x => x.tot[0] || 0)) * 1.12 || 1;
+    const ys = v => T + (1 - v / hi) * (H - T - B), gw = (W - L - Rr) / xs.length, bw = Math.min(70, gw * 0.55);
+    let g = svgOpen(W, H, 'JustPassの受付数');
+    chs.forEach((c, i) => { const x = L + (i % 3) * 144, y = 4 + Math.floor(i / 3) * 19; g += `<rect x="${x}" y="${y}" width="12" height="12" rx="2" fill="${JP_COL(c)}"/><text x="${x + 16}" y="${y + 11}" font-size="13" fill="${RPC.mut}">${esc(c.length > 9 ? c.slice(0, 9) : c)}</text>`; });
+    xs.forEach((x, i) => { const x0 = L + i * gw + (gw - bw) / 2; let acc = 0;
+      chs.forEach(c => { const y = (x.ch || []).find(z => z[0] === c), v = y && y[1] || 0; if (!v) return; const t1 = ys(acc + v), t0 = ys(acc); g += `<rect x="${x0.toFixed(1)}" y="${t1.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0.5, t0 - t1).toFixed(1)}" fill="${JP_COL(c)}"/>`; acc += v; });
+      g += `<text x="${(x0 + bw / 2).toFixed(1)}" y="${(ys(x.tot[0]) - 5).toFixed(1)}" text-anchor="middle" font-size="16" font-weight="700" fill="${RPC.ink}">${Math.round(x.tot[0]).toLocaleString('ja-JP')}組</text>`;
+      g += `<text x="${(x0 + bw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="16" fill="${RPC.ink}">${+x.ym.slice(5)}月</text>`; });
+    return g + `<line x1="${L}" x2="${W - Rr}" y1="${ys(0)}" y2="${ys(0)}" stroke="${RPC.line}"/></svg>`;
+  }
+  /** キャンセル率：受付方法ごと（行）× 月（横棒3本）。いちばん上に合計 */
+  function rpJpCa(xs) {
+    const chs = jpChans(xs); if (!xs.length) return '';
+    const rows = [['合計', x => x.tot[2], x => x.tot[0]]].concat(chs.map(c => [c, x => { const y = (x.ch || []).find(z => z[0] === c); return y && y[1] ? y[2] / y[1] : null; }, x => { const y = (x.ch || []).find(z => z[0] === c); return y ? y[1] : 0; }]));
+    const mc = ['#cfcec8', '#93928c', RPC.neg].slice(-xs.length), bh = 8, rh = bh * xs.length + 7, W = 440, L = 150, Rr = 62, T = 24, H = T + rows.length * rh + 2;
+    const all = rows.flatMap(r => xs.map(r[1])).filter(v => v != null), hi = Math.max(0.3, ...all) * 1.02;
+    let g = svgOpen(W, H, 'JustPassのキャンセル率');
+    xs.forEach((x, i) => { const lx = W - Rr - (xs.length - i) * 74 + 20; g += `<rect x="${lx}" y="4" width="12" height="12" rx="2" fill="${mc[i]}"/><text x="${lx + 16}" y="15" font-size="14" fill="${RPC.mut}">${+x.ym.slice(5)}月</text>`; });
+    rows.forEach((r, ri) => { const y0 = T + ri * rh, few = xs.every(x => (r[2](x) || 0) < 30);
+      g += `<text x="${L - 6}" y="${y0 + rh / 2 + 3}" text-anchor="end" font-size="${ri ? 14 : 16}" font-weight="${ri ? 400 : 700}" fill="${few ? RPC.mut : RPC.ink}">${esc(r[0].length > 10 ? r[0].slice(0, 10) : r[0])}</text>`;
+      if (ri) g += `<line x1="8" x2="${W - 4}" y1="${y0 - 3}" y2="${y0 - 3}" stroke="#e6e5e0"/>`;
+      xs.forEach((x, i) => { const v = r[1](x); if (v == null) return; const w = Math.max(1, v / hi * (W - L - Rr)), y = y0 + i * bh, me = i === xs.length - 1;
+        g += `<rect x="${L}" y="${y}" width="${w.toFixed(1)}" height="${bh - 1}" fill="${mc[i]}"/>`;
+        if (me) g += `<text x="${(L + w + 4).toFixed(1)}" y="${y + bh}" font-size="14" font-weight="700" fill="${RPC.ink}">${(v * 100).toFixed(1)}%</text>`; }); });
+    return g + '</svg>';
+  }
+  /** 数字の表（受付数・キャンセル数・キャンセル率・アプリ予約比率） */
+  function rpJpTbl(xs) {
+    const n0 = v => v == null ? '－' : Math.round(v).toLocaleString('ja-JP'), p1 = v => v == null ? '－' : (v * 100).toFixed(1) + '%';
+    const row = (h, f) => `<tr><th>${h}</th>${xs.map(f).join('')}</tr>`;
+    return `<table class="dt-t dt-co"><thead><tr><th></th>${xs.map(x => `<th>${+x.ym.slice(0, 4)}年${+x.ym.slice(5)}月</th>`).join('')}</tr></thead><tbody>`
+      + row('受付数', x => `<td><b>${n0(x.tot[0])}組</b></td>`) + row('キャンセル数', x => `<td>${n0(x.tot[1])}組</td>`)
+      + row('キャンセル率', (x, i) => `<td class="${i && xs[i - 1].tot[2] != null && x.tot[2] != null ? (x.tot[2] - xs[i - 1].tot[2] >= 0.01 ? 'neg' : x.tot[2] - xs[i - 1].tot[2] <= -0.01 ? 'pos' : '') : ''}"><b>${p1(x.tot[2])}</b></td>`)
+      + (xs.some(x => x.app != null) ? row('アプリ予約比率', x => `<td>${p1(x.app)}</td>`) : '') + '</tbody></table>';
   }
   /** 訪問資料：満卓率の小さな表（土・日祝・土日祝平均 × 17〜20時台・平均）。下に事業部平均・前月 */
   function rpMantaku(s) {
@@ -2103,7 +2178,8 @@ window.__mergeOk = true;
   /** 店舗のコメント（詳細版）を、売上・NPS満卓率・総評に振り分ける。シフト・労働時間などは入れない */
   function dtSplit(lines) {
     const out = { sales: [], nps: [], plan: [] }; let to = 'sales';
-    const SKIP = /^(シフト|労働時間|残業|標準比|採用|営業部・店舗の比較|FC企業別)/; // 他の店の名前が出る比較は入れない
+    // 他の店の名前が出る比較は入れない。日別（特異日）・当月の着地見込みも出さない。曜日・時間帯と客数前年比は「曜日区分×時間帯」の表（曜日計つき）にまとめたので文は出さない
+    const SKIP = /^(シフト|労働時間|残業|標準比|採用|営業部・店舗の比較|FC企業別|特異日|着地見込み|曜日・時間帯|客数（前年比）)/;
     commentText(lines || [], true).split('\n').filter(l => l.trim()).forEach(l => {
       if (/^[　\s]/.test(l)) { if (to) out[to].push(l); return; }
       const m = l.match(/^・([^：:]{1,40})[：:]/) || (out.sales.length ? l.match(/^【([^】]+)】/) : null), sec = m ? secOf(m[1].replace(/（.*$/, '')) || secOf(m[1]) : null;
@@ -2220,12 +2296,12 @@ window.__mergeOk = true;
       + (s.yoy ? dtKp('売上前年比', pct(s.yoy), `前年 ${man(s.pSales)}`, s.yoy >= 1 ? 'pos' : 'neg') : '')
       + (yc ? dtKp('客数前年比', pct(s.custYoy), sppl(s.cust - s.pCust), s.custYoy >= 1 ? 'pos' : 'neg') : '');
     const heatOk = byCust => s.hasPrev && s.grid.some(r => r.some(c => (byCust ? c.custYoyDay : c.yoyDay) != null)); // 時間帯のデータがなければ出さない
-    const p2 = concl(salesConcl(s)) + `<div class="kpis">${k1}</div>` + grid([
-      panel('予算差の要因', rpWaterfall(s), '予算→客数→客単価→実績'),
-      panel('日別の予算比', rpDaily(s), '青＝達成・赤＝未達'),
-      panel('曜日区分別', rpTypeChart(s, yc), s.hasPrev ? '色付き＝予算比・グレー＝前年比' : '予算比'),
-      heatOk(!!yc) ? panel(`時間帯別の${yc ? '客数' : '売上'}前年比（1日あたり）`, rpHeat(s, !!yc), '青＝前年超え・赤＝前年割れ') : '', // 上の「前年比：客数｜売上」で選んだ方
-    ]) + text('売上の分析コメント', T.sales);
+    const jx = JP ? jpSeries(JP, s.code, jpYm(), 3) : [];
+    const jpPanel = jx.length ? `<div class="rp-p wide dt-jp"><h3>JustPass 受付数・キャンセル率（直近${jx.length}か月）<span>キャンセル率：赤＝${+jx[jx.length - 1].ym.slice(5)}月</span></h3><div class="dt-jp2"><div class="rp-v">${rpJpRecv(jx)}</div><div class="rp-v">${rpJpCa(jx)}</div></div>${rpJpTbl(jx)}</div>` : '';
+    const p2 = concl(salesConcl(s)) + `<div class="dt-g dt-k2"><div class="kpis">${k1}</div>${panel('予算差の要因', rpWaterfall(s), '予算→客数→客単価→実績')}</div>` + grid([
+      heatOk(!!yc) ? panel(`曜日区分 × 時間帯の${yc ? '客数' : '売上'}前年比（1日あたり）`, rpHeat(s, !!yc, true), '青＝前年超え・赤＝前年割れ・右端＝曜日区分の計', true) : '', // 上の「前年比：客数｜売上」で選んだ方
+      jpPanel, // 時間帯の表と同じ幅で、その下に
+    ]) + text('売上の分析コメント', T.sales.concat(jx.length ? justpassLines(JP, s.code, jpYm()) : []));
 
     // ===== 3ページ目：原価分析 =====
     const C = rpCostParts(s, S2);
@@ -3517,7 +3593,10 @@ window.__mergeOk = true;
   const ymShift = (ym, d) => { const [y, m] = ym.split('-').map(Number), x = new Date(y, m - 1 + d, 1); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`; };
   function renderMantaku(s) {
     const D = S && S.mantaku ? S.mantaku.data : null, ym = R.mtYm, M = D && D.months[ym], st = M && M.stores[s.code];
-    $('mtBox').hidden = !st || !!R.plan; if (!st || R.plan) return;
+    const jp = !R.plan && JP ? jpSeries(JP, s.code, jpYm(), 3) : [];
+    $('mtBox').hidden = (!st && !jp.length) || !!R.plan; if (R.plan) return;
+    renderJustpass(s, jp);
+    $('mtTbl').closest('.grid2').hidden = !st; $('stayWrap').hidden = true; if (!st) { $('mtPeriod').textContent = ''; return; }
     $('mtPeriod').textContent = `${ymTxt(ym)}（${S.mantaku.name}）${ym !== R.mtYm0 ? `・${ymTxt(R.mtYm0)}分はまだ公開前のため${ymTxt(ym)}を表示` : ''}`;
     const P = mtOf(s.code, ymShift(ym, -1)), Y = mtOf(s.code, ymShift(ym, -12)), A = M.avg || {};
     const sh = v => v == null ? '' : `background:color-mix(in oklab, var(--c1) ${Math.round(Math.max(0, Math.min(1, (v - 0.6) / 0.4)) * 55)}%, var(--panel));`;
@@ -3537,6 +3616,35 @@ window.__mergeOk = true;
     $('stayWrap').hidden = !sms.length;
     if (sms.length) $('stayTbl').innerHTML = `<thead><tr><th>平均滞在時間（分）</th>${sms.map(k => `<th class="n">${+k.slice(5)}月</th>`).join('')}</tr></thead><tbody><tr><td>${esc(s.name)}</td>${sms.map(k => { const v = T.months[k][s.code], d = v - T.months[k]._avg; return `<td class="n ${d >= 2 ? 'neg' : ''}"><b>${v.toFixed(1)}</b></td>`; }).join('')}</tr><tr><td class="muted">全店平均</td>${sms.map(k => `<td class="n muted">${T.months[k]._avg.toFixed(1)}</td>`).join('')}</tr></tbody>`;
     $('mtWeekTbl').innerHTML = !ws.length ? '' : `<thead><tr><th>週（日付）</th>${nW.map(w => { const d = ws.filter(y => y.w === w).map(y => y.date).filter(Boolean).join('・'); return `<th class="n">${w}W<br><small>${esc(d)}</small></th>`; }).join('')}</tr></thead><tbody>${wrow('sat', '土')}${wrow('sun', '日祝')}</tbody>`;
+  }
+  /** 満卓率の欄の JustPass：直近3か月の受付数・キャンセル率（受付方法ごと）と満卓率を並べる */
+  function renderJustpass(s, xs) {
+    $('jpWrap').hidden = !xs.length; if (!xs.length) return;
+    const mm = k => `${+k.slice(5)}月`, n0 = v => v == null ? '－' : Math.round(v).toLocaleString('ja-JP'), p1 = v => v == null ? '－' : (v * 100).toFixed(1) + '%';
+    $('jpPeriod').textContent = `${mm(xs[0].ym)}〜${mm(xs[xs.length - 1].ym)}${JP.name ? `（${JP.name}）` : ''}${xs[xs.length - 1].ym === jpYm() && R.lastDate.getDate() < new Date(R.lastDate.getFullYear(), R.lastDate.getMonth() + 1, 0).getDate() ? '・当月は途中まで' : ''}`;
+    const mt = xs.map(x => { const m = mtOf(s.code, x.ym); return m && m.all ? m.all[4] : null; });
+    const chs = JP.chans.filter(c => xs.some(x => (x.ch || []).some(y => y[0] === c && y[1])));
+    const chOf = (x, c) => (x.ch || []).find(y => y[0] === c) || null;
+    const cr = (a, b) => a == null || b == null || !a ? null : b / a;
+    const caCls = v => v == null ? '' : v >= 0.25 ? 'neg' : '';
+    const row = (l, f, cls) => `<tr><td>${l}</td>${xs.map((x, i) => `<td class="n ${cls ? cls(x, i) : ''}">${f(x, i)}</td>`).join('')}</tr>`;
+    $('jpTbl').innerHTML = `<thead><tr><th></th>${xs.map(x => `<th class="n">${mm(x.ym)}</th>`).join('')}</tr></thead><tbody>`
+      + (mt.some(v => v != null) ? row('<b>満卓率（土日祝平均）</b>', (x, i) => mt[i] == null ? '－' : `<b>${p1(mt[i])}</b>`, (x, i) => mt[i] != null && mt[i] < MT_GOAL ? 'neg' : '') : '')
+      + row('<b>受付数</b>', x => `<b>${n0(x.tot[0])}</b>`) + row('キャンセル数', x => n0(x.tot[1]))
+      + row('<b>キャンセル率</b>', x => `<b>${p1(x.tot[2])}</b>`, x => caCls(x.tot[2]))
+      + (xs.some(x => x.app != null) ? row('アプリ予約比率', x => p1(x.app)) : '')
+      + chs.map(c => row(`<span class="muted">${esc(c)}</span>`, x => { const y = chOf(x, c); return y && y[1] ? `${n0(y[1])}組・<b>${p1(cr(y[1], y[2]))}</b>` : '－'; }, x => { const y = chOf(x, c); return y && y[1] >= 30 ? caCls(cr(y[1], y[2])) : ''; })).join('')
+      + '</tbody>';
+    // 満卓率と絡めた見立て
+    const L = justpassLines(JP, s.code, jpYm()).map(t => t.replace(/^・/, ''));
+    const last = xs[xs.length - 1], im = xs.length - 1, m = mt[im] != null ? mt[im] : mt.filter(v => v != null).slice(-1)[0];
+    if (m != null && last.tot[2] != null) {
+      const lost = Math.round((last.tot[1] || 0));
+      L.push(m < MT_GOAL
+        ? (last.tot[2] >= 0.2 ? `満卓率 ${p1(m)} は目標未達で、キャンセル率 ${p1(last.tot[2])} も高めです。キャンセル${n0(lost)}組の一部でも来店につなげられれば、ピークの空席を埋められます（呼び出し時の不在対策・待ち時間の正確な案内）。` : `満卓率 ${p1(m)} は目標未達ですが、キャンセル率は ${p1(last.tot[2])} と高くありません。受付そのもの（集客）か、席の回転（提供・会計の速さ）を見てください。`)
+        : (last.tot[2] >= 0.2 ? `満卓率 ${p1(m)} は目標達成。キャンセル率 ${p1(last.tot[2])} は高めなので、待ちが長くて帰られている可能性があります（受付から案内までの時間を確認）。` : `満卓率 ${p1(m)}・キャンセル率 ${p1(last.tot[2])} とも良好です。`));
+    }
+    $('jpNote').innerHTML = L.map(t => `<div>・${esc(t)}</div>`).join('');
   }
   /** 標準比：店舗設定・日別・週別 */
   function renderStd(s) {
@@ -4231,6 +4339,7 @@ window.__mergeOk = true;
         WD_ERR = ''; } catch (e) { WD_ERR = e.message || String(e); console.warn('曜日差を読めませんでした', e); } })();
       // アプリ会員数（共有のスプレッドシート）：分析を待たせずに裏で読み、読めたら店舗のグラフを描き直す
       if (!MEM) loadMembers();
+      if (!JP) loadJustpass();
       // 採用・定着の履歴（各エリアの「履歴データ」フォルダ）
       let hist = null; try { const h = await call('getHistory', ids), vr = x => { if (x && Array.isArray(x.recs) && visOn()) x.recs = x.recs.filter(r => visC(r.c)); return x; };
         hist = mergeHistory(null, { tc: h.tc.map(x => vr(JSON.parse(x))), wage: h.wage.map(x => vr(JSON.parse(x))), nps: (h.nps || []).map(x => vr(JSON.parse(x))) }); } catch (e) { console.warn(e); }

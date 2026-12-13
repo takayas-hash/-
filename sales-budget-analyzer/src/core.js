@@ -3451,6 +3451,62 @@ function shiftAreaLines(list, o) {
   return L;
 }
 
+/* ===== JustPass（スプレッドシート「JustPass　受付データ実績」：月ごとのシート「2026.11」に店ごと・受付方法ごとの受付数・CA数・CA率）===== */
+/** 月のシートの見出し（「店舗コード」と「受付数」がある行）で見分ける。アプリ会員数も同じ名前のシートなので中身で区別 */
+function isJustpassBook(XLSX, wb) {
+  const n = wb.SheetNames.find(x => memSheetYm(x) && wb.Sheets[x]); if (!n) return false;
+  const v = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '', range: 0 }).slice(0, 8);
+  return v.some(r => r.some(c => String(c).trim() === '店舗コード') && r.some(c => String(c).trim() === '受付数') && r.some(c => /^CA(数|率)$/.test(String(c).trim())));
+}
+/** → { months: { '2026-11': { code: { name, fc, ch: [[受付方法, 受付数, CA数]], tot: [受付数, CA数, CA率], app: アプリ予約比率 } } }, chans: [受付方法], latest }。店番号は先頭の0を取ったもの */
+function extractJustpass(XLSX, wb) {
+  const out = { months: {}, chans: [] };
+  const num = v => { if (v == null || v === '') return null; if (typeof v === 'number') return v; const t = String(v).replace(/[,\s]/g, ''); if (!t || /^[-－]$/.test(t)) return null; const x = parseFloat(t); return isFinite(x) ? x : null; };
+  const rate = v => { const x = num(v); if (x == null) return null; return /%/.test(String(v)) || x > 1.5 ? x / 100 : x; };
+  wb.SheetNames.forEach(sn => {
+    const ym = memSheetYm(sn); if (!ym || !wb.Sheets[sn]) return;
+    const v = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: '' });
+    const h = v.findIndex(r => r.some(c => String(c).trim() === '店舗コード') && r.some(c => String(c).trim() === '受付数')); if (h < 1) return;
+    const H = v[h].map(c => String(c).trim()), top = v[h - 1].map(c => String(c == null ? '' : c).trim());
+    const cCode = H.indexOf('店舗コード'), cName = H.indexOf('店舗名'), cFc = H.findIndex(c => /^直\s*[\/／]\s*FC$/.test(c)), cApp = H.findIndex(c => /アプリ予約比率/.test(c));
+    // 受付方法ごとの3列（受付数・CA数・CA率）。受付方法の名前は1行上（結合セルなので左端の列）
+    const chs = []; H.forEach((c, j) => { if (c !== '受付数') return; let nm = ''; for (let k = j; k >= Math.max(0, j - 2) && !nm; k--) nm = top[k]; chs.push({ name: nm || `受付${chs.length + 1}`, j }); });
+    const M = {};
+    for (let r = h + 1; r < v.length; r++) {
+      const code = String(v[r][cCode] == null ? '' : v[r][cCode]).trim().replace(/^0+/, ''); if (!/^\d+$/.test(code)) continue;
+      const ch = [], rec = { name: cName >= 0 ? String(v[r][cName] || '').trim() : '', fc: cFc >= 0 ? String(v[r][cFc] || '').trim() : '', ch, tot: null, app: cApp >= 0 ? rate(v[r][cApp]) : null };
+      chs.forEach(c => { const a = num(v[r][c.j]), x = num(v[r][c.j + 1]); if (/^合計$/.test(c.name)) rec.tot = [a, x, rate(v[r][c.j + 2]) != null ? rate(v[r][c.j + 2]) : a ? x / a : null]; else ch.push([c.name, a, x]); });
+      if (!rec.tot) { const a = ch.reduce((t, x) => t + (x[1] || 0), 0), x = ch.reduce((t, y) => t + (y[2] || 0), 0); rec.tot = [a, x, a ? x / a : null]; }
+      if (!rec.tot[0]) continue; // 受付のない月（先の月のシートなど）は入れない
+      M[code] = rec;
+      ch.forEach(x => { if (!out.chans.includes(x[0])) out.chans.push(x[0]); });
+    }
+    if (Object.keys(M).length) out.months[ym] = M;
+  });
+  const ks = Object.keys(out.months).sort(); out.latest = ks[ks.length - 1] || null;
+  return out;
+}
+/** 店の直近n か月（ym まで）。{ ym, tot, ch, app } の配列（古い順） */
+function jpSeries(J, code, ym, n) {
+  if (!J) return [];
+  const c = String(code).replace(/^0+/, '');
+  return Object.keys(J.months).filter(k => !ym || k <= ym).sort().slice(-(n || 3)).map(k => ({ ym: k, ...(J.months[k][c] || {}) })).filter(x => x.tot);
+}
+/** 満卓率の分析に添える JustPass の文（直近3か月の受付数とキャンセル率の動き） */
+function justpassLines(J, code, ym) {
+  const xs = jpSeries(J, code, ym, 3); if (!xs.length) return [];
+  const last = xs[xs.length - 1], first = xs[0], p1 = v => v == null ? '－' : (v * 100).toFixed(1) + '%', mm = k => `${+k.slice(5)}月`;
+  const L = [`・受付・キャンセル：${mm(last.ym)} 受付 ${Math.round(last.tot[0]).toLocaleString('ja-JP')}組・キャンセル ${Math.round(last.tot[1] || 0).toLocaleString('ja-JP')}組（キャンセル率 ${p1(last.tot[2])}）${last.app != null ? `・アプリ予約比率 ${p1(last.app)}` : ''}`];
+  if (xs.length >= 2) {
+    const dA = last.tot[0] / first.tot[0] - 1, dC = last.tot[2] != null && first.tot[2] != null ? last.tot[2] - first.tot[2] : null;
+    L.push(`・3か月の変化：${mm(first.ym)}→${mm(last.ym)} 受付数 ${dA >= 0 ? '+' : '▲'}${Math.abs(dA * 100).toFixed(1)}%${dC != null ? `・キャンセル率 ${dC >= 0 ? '+' : '▲'}${Math.abs(dC * 100).toFixed(1)}pt` : ''}`);
+  }
+  // キャンセルがいちばん多い受付方法（件数が少ないものは除く）
+  const top = (last.ch || []).filter(x => x[1] >= 30 && x[2] != null).map(x => ({ n: x[0], r: x[2] / x[1], c: x[2] })).sort((a, b) => b.c - a.c)[0];
+  if (top && last.tot[1]) L.push(`・キャンセル最多：「${top.n}」${Math.round(top.c)}組（キャンセル率 ${p1(top.r)}・全キャンセルの${Math.round(top.c / last.tot[1] * 100)}%）`);
+  return L;
+}
+
 /* ===== アプリ会員数（スプレッドシート「アプリ会員数57期～」：月ごとのシート「2026.11」に店ごとの獲得数・累計会員数・客数・初回来店者）===== */
 const memSheetYm = n => { const m = String(n).trim().match(/^(\d{4})\.(\d{1,2})$/); return m ? `${m[1]}-${m[2].padStart(2, '0')}` : null; };
 /** → { months: { '2026-11': { code: [獲得数, 累計会員数, 客数, 初回来店者] } } }。店番号は先頭の0を取ったもの */
@@ -3530,4 +3586,4 @@ function wdLines(lines, w) {
   });
   return out;
 }
-if (typeof module !== 'undefined') module.exports = { laborHearingList, npsStaff, npsAnsTime, npsNameNz, mergeXlsxSheets, buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { isJustpassBook, extractJustpass, jpSeries, justpassLines, laborHearingList, npsStaff, npsAnsTime, npsNameNz, mergeXlsxSheets, buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };

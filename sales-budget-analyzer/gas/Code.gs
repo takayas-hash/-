@@ -18,7 +18,7 @@ const COMMON_NAME = '共通';
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = '2a37236';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = 'd69fbc0';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -1080,6 +1080,13 @@ const memberId_ = () => PropertiesService.getScriptProperties().getProperty('MEM
 /** 更新日時（変わっていなければ画面側は前に読んだ結果を使う） */
 function getMemberInfo() { const f = DriveApp.getFileById(memberId_()); return { id: f.getId(), name: f.getName(), updated: f.getLastUpdated().getTime() }; }
 function getMemberFile() { return getFile(memberId_()); }
+
+/* ===== JustPass 受付データ実績（スプレッドシート。月ごとのシート「2026.11」に店ごと・受付方法ごとの受付数・CA数・CA率）：アプリは読むだけ ===== */
+// 変えるときはスクリプト プロパティ JUSTPASS_SHEET_ID
+const JUSTPASS_SHEET_DEFAULT = '1J1r6_U0Wzy4bCod04b5HBHJ-h1kovX6ZSuxiwbJac0U';
+const justpassId_ = () => PropertiesService.getScriptProperties().getProperty('JUSTPASS_SHEET_ID') || JUSTPASS_SHEET_DEFAULT;
+function getJustpassInfo() { const f = DriveApp.getFileById(justpassId_()); return { id: f.getId(), name: f.getName(), updated: f.getLastUpdated().getTime() }; }
+function getJustpassFile() { return getFile(justpassId_()); }
 
 /* ===== 曜日差（スプレッドシート「曜日差（2025.3～）」。月ごとのシート「2611」に店ごとの曜日差と曜日差込みの前年比）：アプリは読むだけ ===== */
 // 変えるときはスクリプト プロパティ WEEKDAY_SHEET_ID
