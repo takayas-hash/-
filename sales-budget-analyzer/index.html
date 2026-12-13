@@ -636,7 +636,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     <div class="stack" data-tab="guest" hidden>
     <div id="npsBox" hidden>
       <h3>NPS・QSC（お客様アンケート）<span class="small muted" id="npsPeriod" style="font-weight:400;margin-left:8px"></span></h3>
-      <div class="np-scr"><div class="np-card"><div class="label">NPS（お客様の推奨度）</div><div id="npsMain"></div></div><div class="np-card"><div class="label">QSCの評価（100点満点・オレンジの線＝業態平均）</div><div id="npsQsc"></div></div>
+      <div class="np-scr"><div class="np-card"><div class="label">NPS（お客様の推奨度）</div><div id="npsMain"></div></div><div class="np-card"><div class="label">QSCsの評価（100点満点・オレンジの線＝業態平均）</div><div id="npsQsc"></div></div>
       <div class="np-card" id="npsTrendCard"><div class="label">NPS・QSCの推移（青＝当店・点線＝業態平均。毎月NPSのファイルを入れると積み上がります）</div><div id="npsTrend"></div></div></div>
     </div>
     <div id="mtBox" hidden>
@@ -5529,7 +5529,7 @@ window.__mergeOk = true;
     const W = 600, L = 150, BW = 280, rh = 27, T = 2, lo = Math.min(80, ...rows.map(q => q.v)) , hi = 100;
     const xs = v => L + (Math.max(lo, v) - lo) / (hi - lo) * BW;
     const H = T + rows.length * rh + 4;
-    let g = svgOpen(W, H, 'QSCの評価');
+    let g = svgOpen(W, H, 'QSCsの評価');
     rows.forEach((q, i) => {
       const cy = T + i * rh + rh / 2, a = avg && avg.qsc.find(x => x.k === q.k);
       g += `<text x="${L - 8}" y="${cy + 6}" text-anchor="end" font-size="17" font-weight="700" fill="${RPC.ink}">${q.label}<tspan font-size="13" font-weight="400" fill="${RPC.mut}"> ${q.mean}</tspan></text>`;
@@ -5616,7 +5616,7 @@ window.__mergeOk = true;
     const mt = rpMantaku(s);
     const p1 = concl(salesConcl(s)) + `<div class="kpis">${k1}</div>` + grid([mt ? panel('満卓率（土日祝17〜21時）', mt.html, mt.note) : panel('曜日区分別の売上', typeChart),
       panel(`時間帯別の${yc ? '客数' : '売上'}前年比（1日あたり）`, rpHeat(s, yc), '青＝前年超え・赤＝前年割れ'),
-      np ? (() => { const ser = npsSeries(HIST, s.code, 6, NP.ym); return panel('NPS（お客様の推奨度）', rpNps(np, npA, ser), `${esc(NP.period.replace(/（.）/g, ''))}・回答${np.n}件`); })() : '', np ? panel('QSCの評価（100点満点）', rpQsc(np, npA), 'オレンジの線＝業態平均') : '']);
+      np ? (() => { const ser = npsSeries(HIST, s.code, 6, NP.ym); return panel('NPS（お客様の推奨度）', rpNps(np, npA, ser), `${esc(NP.period.replace(/（.）/g, ''))}・回答${np.n}件`); })() : '', np ? panel('QSCsの評価（100点満点）', rpQsc(np, npA), 'オレンジの線＝業態平均') : '']);
     // 2ページ目：原価
     const { kpis: k2, cmp: cmpSvg, inv: invSvg, loss: lossChart, cat: catChart, course } = rpCostParts(s, S2);
     // コース構成があるときは右半分の縦長の枠に。左は比較と、原価率の推移（なければロス→分類別原価）の2つ
@@ -5759,8 +5759,8 @@ window.__mergeOk = true;
       p4 += `<div class="dt-h">NPS（お客様の推奨度）<span>${esc(NP.period.replace(/（.）/g, ''))}</span></div><div class="kpis">${kN}</div>` + grid([
         panel('NPSと時間帯別', rpNps(np, npA, null), 'NPS＝推奨の割合−批判の割合', true),
         ser.length >= 2 ? panel('NPSの推移', rpNpsTrend(ser, false), '青＝当店　点線＝業態平均') : '',
-        panel('QSCの評価（100点満点）', rpQsc(np, npA), 'オレンジの線＝業態平均', ser.length < 2),
-      ]) + (dtQscTbl(np, npA) ? `<div class="rp-p wide"><h3>QSCの項目別の点数<span>赤＝業態平均・先月より低い</span></h3>${dtQscTbl(np, npA)}</div>` : '');
+        panel('QSCsの評価（100点満点）', rpQsc(np, npA), 'オレンジの線＝業態平均', ser.length < 2),
+      ]) + (dtQscTbl(np, npA) ? `<div class="rp-p wide"><h3>QSCsの項目別の点数<span>赤＝業態平均・先月より低い</span></h3>${dtQscTbl(np, npA)}</div>` : '');
     }
     if (mt && mtSt) {
       const kM = dtKp('土日祝 平均', (mtSt.all[4] * 100).toFixed(1) + '%', `目標 ${Math.round(MT_GOAL * 100)}%`, mtSt.all[4] >= MT_GOAL ? 'pos' : 'neg')
@@ -7707,7 +7707,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = 'deb962e'; // 版（build.py が書き込む）
+  const APP_VERSION = '39a997b'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
