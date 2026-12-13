@@ -316,6 +316,33 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 .rp-heat { border-spacing: .8mm; }
 .rp-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4mm; }
 .rp-none { color: #5d6068; font-size: 11pt; border: 1px dashed #dddcd6; border-radius: 2mm; padding: 3mm; }
+/* ===== 詳細版（A4縦・1店舗4ページ） ===== */
+.rp-page.pt { width: 210mm; height: 297mm; padding: 9mm 9mm 7mm; font-size: 11pt; gap: 3mm; }
+.rp-page.pt .rp-head h1 { font-size: 17pt; } .rp-page.pt .rp-head h2 { font-size: 14pt; }
+.rp-page.pt .rp-in { gap: 3mm; }
+.rp-page.pt .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2mm 3mm; }
+.rp-page.pt .kpi .v { font-size: 15pt; } .rp-page.pt .kpi .label, .rp-page.pt .kpi .small { font-size: 9pt; }
+.rp-page.pt .rp-c { font-size: 11.5pt; } .rp-page.pt .rp-c b { font-size: 13pt; }
+.dt-g { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 3mm 4mm; }
+.dt-g > .wide, .rp-p.wide { grid-column: 1 / -1; }
+.rp-page.pt .rp-p { break-inside: avoid; } .rp-page.pt .rp-p h3 { font-size: 11.5pt; }
+.rp-page.pt .rp-v > svg { height: auto; }
+.rp-page.pt .rp-p.wide .rp-v > svg { max-width: 110mm; margin: 0 auto; } .rp-page.pt .rp-p.wide .qs svg { max-width: 140mm; margin: 0 auto; display: block; }
+.rp-page.pt .np { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); }
+.dt-h { font-size: 13pt; font-weight: 700; color: #23407a; border-left: 2mm solid #23407a; padding-left: 2.5mm; display: flex; justify-content: space-between; align-items: baseline; }
+.dt-h span { font-size: 9.5pt; font-weight: 400; color: #5d6068; }
+.dt-txt h3 { font-size: 12pt; color: #23407a; margin: 0 0 1.5mm; }
+.rp-page.pt .dt-txt .cm { font-size: 10pt; line-height: 1.55; } .rp-page.pt .dt-txt .cm-item { grid-template-columns: 28mm minmax(0, 1fr); padding: 1mm 3mm; } .rp-page.pt .dt-txt .cm-lbl { font-size: 9.5pt; } .rp-page.pt .dt-txt .cm-sub { font-size: 9pt; } .rp-page.pt .dt-txt .cm-item.solo { grid-template-columns: minmax(0, 1fr); } .rp-page.pt .dt-txt .cm-head { font-size: 11pt; } .rp-page.pt .dt-txt .cm-sec { font-size: 10pt; }
+.dt-t { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.rp-page .dt-t th, .rp-page .dt-t td { border: 1px solid #c9c8c2; padding: 1mm 2mm; font-size: 10pt; text-align: center; }
+.rp-page .dt-t thead th { background: #23407a; color: #fff; font-size: 9.5pt; }
+.rp-page .dt-t tbody th { background: #f3f5fa; text-align: left; white-space: nowrap; } .dt-t th small { display: block; font-size: 8pt; font-weight: 400; color: #5d6068; }
+.rp-page .dt-t td.l { text-align: left; } .dt-t td.neg { color: #b42323; font-weight: 700; } .dt-t td.pos { color: #1d5fae; font-weight: 700; }
+.rp-page .dt-sum td { font-size: 10.5pt; } .dt-sum td.ok { color: #1d5fae; font-weight: 700; background: #e9f1fb; } .dt-sum td.ng { color: #b42323; font-weight: 700; background: #fbecec; }
+.dt-cs { display: grid; gap: 2.5mm; } .rp-page.pt .cs-sec { overflow: visible; } .rp-page.pt .cs-sec li { font-size: 10.5pt; } .rp-page.pt .cs-sec h3 { font-size: 12pt; }
+.dt-plan .cm { font-size: 10pt; }
+.dt-memo { min-height: 22mm; } .dt-memo:empty::before { content: 'クリックして記入'; color: #a3a29c; font-size: 10pt; }
+@media print { .dt-memo:empty::before { content: ''; } }
 @media print {
   @page { size: A4 landscape; margin: 0; }
   body { background: #fff !important; margin: 0 !important; padding: 0 !important; }
@@ -337,6 +364,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   .help-tbl th, .help-tbl td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
   .help-tbl th { color: var(--muted); font-weight: 600; }
 </style>
+<style id="pgSize"></style>
 
 <div class="wrap">
   <header class="top">
@@ -387,7 +415,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
         <li><b>損益・元帳</b>：部門別推移表の予算・前年比較。「明細›」で元帳の取引へ</li>
         <li><b>人（労働時間・雑給）／シフト／採用・定着</b>：労働時間と標準比、雑給の見込み、出勤可能人数、定着</li>
         <li><b>NPS・満卓率</b>：NPS・QSCと業態平均の差、土日祝17〜21時の満卓率</li>
-        <li><b>FC企業別／業績速報</b>：FC企業ごとの集計と訪問資料、日報のPDF・Chat送信</li>
+        <li><b>FC企業別／業績速報</b>：FC企業ごとの集計と訪問資料・詳細版（A4縦・1店舗4ページ）、日報のPDF・Chat送信</li>
       </ul>
       <p class="small muted">上の帯で店舗（← →）・分析する月（↑ ↓）を切り替えられます。店舗の行を押すと詳しい画面と訪問資料（PDF）が出ます。</p>
       <h3>FC企業を複数のエリアで見る</h3>
@@ -459,6 +487,8 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
         <button type="button" class="btn ghost" id="copyAll">全店コメントを一括コピー</button>
         <button type="button" class="btn ghost" id="repDirect">直営全店の訪問資料（PDF）</button>
         <button type="button" class="btn ghost" id="repFc">FC全店の訪問資料（PDF）</button>
+        <button type="button" class="btn ghost" id="repDirectD" title="A4縦・1店舗4ページ（総評・売上分析・原価分析・NPS満卓率）">直営全店の詳細版（A4縦）</button>
+        <button type="button" class="btn ghost" id="repFcD" title="A4縦・1店舗4ページ（総評・売上分析・原価分析・NPS満卓率）。FCオーナー様への月次報告用">FC全店の詳細版（A4縦）</button>
       </div>
     </div>
     <div class="kpis" id="kpis"></div>
@@ -542,7 +572,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   <section class="card" id="coCard" data-tab="company" hidden>
     <div class="row">
       <div><div class="label">FC企業の詳細</div><h2 id="coName"></h2><div class="small muted" id="coSub"></div></div>
-      <div class="row" style="gap:8px"><select id="coSel" aria-label="企業を選択" class="btn ghost"></select><button type="button" class="btn ghost" id="copyCo">この企業のコメントをコピー</button><button type="button" class="btn" id="repCo">この企業の訪問資料（PDF）</button></div>
+      <div class="row" style="gap:8px"><select id="coSel" aria-label="企業を選択" class="btn ghost"></select><button type="button" class="btn ghost" id="copyCo">この企業のコメントをコピー</button><button type="button" class="btn" id="repCo">この企業の訪問資料（PDF）</button><button type="button" class="btn ghost" id="repCoD" title="A4縦・1店舗4ページ（総評・売上分析・原価分析・NPS満卓率）。オーナー様への月次報告用">この企業の詳細版（A4縦）</button></div>
     </div>
     <div class="kpis" id="coKpis"></div>
     <h3>報告コメント（下書き）</h3>
@@ -555,7 +585,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
   <section class="card" id="storeCard">
     <div class="row">
       <div><div class="label">店舗詳細</div><h2 id="storeName"></h2></div>
-      <div class="row" style="gap:8px"><button type="button" class="btn" id="repOne">訪問資料（PDF）</button></div>
+      <div class="row" style="gap:8px"><button type="button" class="btn" id="repOne">訪問資料（PDF）</button><button type="button" class="btn ghost" id="repOneD" title="A4縦・4ページ（総評・売上分析・原価分析・NPS満卓率）">詳細版（A4縦・4ページ）</button></div>
     </div>
     <div class="kpis" id="sKpis"></div>
     <div>
@@ -729,7 +759,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 <div class="tip" id="tip" hidden></div>
 <div id="repWrap" hidden>
   <div id="repBar">
-    <div><b id="repTitle">訪問資料</b><div class="small" id="repShrink" style="color:var(--neg-ink)"></div><div class="small muted">1店舗2ページ（売上・原価）。結論の文はクリックして直接書き換えられます。「印刷・PDF保存」で、送り先を「PDFに保存」にしてください（用紙A4・横、余白なし）。</div></div>
+    <div><b id="repTitle">訪問資料</b><div class="small" id="repShrink" style="color:var(--neg-ink)"></div><div class="small muted" id="repHint">1店舗2ページ（売上・原価）。結論の文はクリックして直接書き換えられます。「印刷・PDF保存」で、送り先を「PDFに保存」にしてください（用紙A4・横、余白なし）。</div></div>
     <div class="row" style="gap:8px"><button type="button" class="btn" id="repChat" hidden>Google Chat に送る</button><button type="button" class="btn" id="repPrint">印刷・PDF保存</button><button type="button" class="btn ghost" id="repClose">閉じる</button></div>
   </div>
   <div id="rep"></div>
@@ -5541,29 +5571,14 @@ window.__mergeOk = true;
       L.push({ c: pc != null && m.costPP > pc ? 'ng' : 'info', t: `1人あたり原価 <b>${yen(m.costPP)}</b>${pc != null ? `（前年 ${yen(pc)}）` : ''}${many ? `（平均 ${yen(a.costPP)}）` : ''}${many && top && top.d > 5 ? `／平均より多いのは<b>${esc(top.cat)}</b>（${syen(top.d)}）` : ''}` }); }
     return L.slice(0, 3);
   }
-  function reportPages({ s, S1, S2 }) {
-    const per = $('period').textContent || `${fmtD(R.firstDate)}〜${R.lastDate.getMonth() + 1}月${R.lastDate.getDate()}日`;
-    const today = new Date(), made = `${today.getFullYear()}/${today.getMonth() + 1}/${today.getDate()} 作成`;
-    const concl = L => `<div class="rp-concl">${L.map(x => `<div class="rp-c ${x.c}"${' contenteditable="true"'}>${x.t}</div>`).join('')}</div>`;
-    const panel = (title, body, note) => body ? `<div class="rp-p"><h3>${title}${note ? `<span>${note}</span>` : ''}</h3><div class="rp-v">${body}</div></div>` : '';
-    const page = (n, title, body) => `<section class="rp-page"><div class="rp-head"><div><div class="muted">オーナー様 訪問資料</div><h1>${esc(s.name)}</h1></div><div style="text-align:right"><h2>${title}</h2><div class="muted">${esc(per)}</div></div></div>
-      <div class="rp-body fixed"><div class="rp-in">${body}</div></div><div class="rp-foot"><span>${made}</span><span>${n} / 2</span></div></section>`;
-    const kp = (l, v, sub, c) => `<div class="kpi"><div class="label">${l}</div><div class="v ${c || ''}">${v}</div>${sub ? `<div class="small muted">${sub}</div>` : ''}</div>`;
-    // 1ページ目：売上
-    const yc = yb === 'cust' && s.hasPrev && s.pCust;
-    const k1 = kp('売上', man(s.sales), `予算 ${man(s.budget)}`) + kp('予算比', pct(s.rate), sman(s.diff), cls(s.diff)) + (s.yoy ? kp('売上前年比', pct(s.yoy), `前年 ${man(s.pSales)}`, s.yoy >= 1 ? 'pos' : 'neg') : '')
-      + (yc ? kp('客数前年比', pct(s.custYoy), `${Math.round(s.cust).toLocaleString('ja-JP')}人・前年差 ${sppl(s.cust - s.pCust)}`, s.custYoy >= 1 ? 'pos' : 'neg')
-        : kp('客数', `${Math.round(s.cust).toLocaleString('ja-JP')}人`, s.custYoy ? `客数前年比 ${pct(s.custYoy)}` : `客数予算比 ${pct(s.custRate)}`)) + kp('客単価', yen(s.up), s.pUp ? `客単価前年比 ${pct(s.up / s.pUp)}（前年 ${yen(s.pUp)}）` : '')
-      + (s.fc ? kp('着地見込み', man(s.fc.landing), `予算比 ${pct(s.fc.landRate)}`, cls(s.fc.landDiff)) : '');
+  /** 曜日区分別の売上予算比（＋前年比）の縦棒 */
+  function rpTypeChart(s, yc) {
     const ty = s.byType.filter(t => t.days);
-    const typeChart = rpBars(ty.map(t => t.key), [{ name: '売上予算比', color: v => v >= 1 ? RPC.pos : RPC.neg, vals: ty.map(t => t.rate) }].concat(s.hasPrev ? [yc ? { name: '客数前年比（1日あたり）', color: RPC.cmp, vals: ty.map(t => t.custYoyDay) } : { name: '売上前年比（1日あたり）', color: RPC.cmp, vals: ty.map(t => t.pAvg ? t.avg / t.pAvg : null) }] : []), v => Math.round(v * 100) + '%', { ref: 1, label: '曜日区分別' });
-    const grid = ps => { ps = ps.filter(Boolean); return ps.length ? `<div class="rp-g n${ps.length}">${ps.join('')}</div>` : ''; };
-    const NP = S && S.nps ? S.nps.data : null, np = NP && NP.stores[s.code], npA = np && NP.brands[np.brand];
-    const mt = rpMantaku(s);
-    const p1 = concl(salesConcl(s)) + `<div class="kpis">${k1}</div>` + grid([mt ? panel('満卓率（土日祝17〜21時）', mt.html, mt.note) : panel('曜日区分別の売上', typeChart),
-      panel(`時間帯別の${yc ? '客数' : '売上'}前年比（1日あたり）`, rpHeat(s, yc), '青＝前年超え・赤＝前年割れ'),
-      np ? (() => { const ser = npsSeries(HIST, s.code, 6, NP.ym); return panel('NPS（お客様の推奨度）', rpNps(np, npA, ser), `${esc(NP.period.replace(/（.）/g, ''))}・回答${np.n}件`); })() : '', np ? panel('QSCの評価（100点満点）', rpQsc(np, npA), 'オレンジの線＝業態平均') : '']);
-    // 2ページ目：原価
+    return rpBars(ty.map(t => t.key), [{ name: '売上予算比', color: v => v >= 1 ? RPC.pos : RPC.neg, vals: ty.map(t => t.rate) }].concat(s.hasPrev ? [yc ? { name: '客数前年比（1日あたり）', color: RPC.cmp, vals: ty.map(t => t.custYoyDay) } : { name: '売上前年比（1日あたり）', color: RPC.cmp, vals: ty.map(t => t.pAvg ? t.avg / t.pAvg : null) }] : []), v => Math.round(v * 100) + '%', { ref: 1, label: '曜日区分別' });
+  }
+  /** 原価ページの数字（KPI）とグラフ。訪問資料と詳細版で共通 */
+  function rpCostParts(s, S2) {
+    const kp = (l, v, sub, c) => `<div class="kpi"><div class="label">${l}</div><div class="v ${c || ''}">${v}</div>${sub ? `<div class="small muted">${sub}</div>` : ''}</div>`;
     const A = R.area, many = false, I = s.inv, p2f = v => (v * 100).toFixed(2) + '%'; // オーナー資料では対象店の平均を出さない
     const k2 = (I ? kp('値引前原価率', pct2(I.preRate)) + kp('理論原価率', pct2(I.theory)) + kp('原価率理論差', pt2(I.gap), sman(I.gapAmt), I.gap > 0.01 ? 'neg' : '')
         : kp('原価率', pct(s.costRate), s.pCostRate != null ? `前年 ${pct(s.pCostRate)}` : '') + kp('仕入率', pct(s.buyRate)) + (s.gapRate != null ? kp('理論差（概算）', pt(s.gapRate), '', s.gapRate > 0.01 ? 'neg' : '') : ''))
@@ -5578,13 +5593,191 @@ window.__mergeOk = true;
     let catChart = '';
     if (s.menu && A.menu) { const cs = s.menu.cats.slice(0, 6); catChart = rpBars(cs.map(c => (c.cat || 'その他').slice(0, 5)), [{ name: '当店', color: RPC.pos, vals: cs.map(c => c.costPP) }].concat(many ? [{ name: '平均', color: RPC.avg, vals: cs.map(c => { const a = A.menu.cats.find(x => x.cat === c.cat); return a ? a.costPP : null; }) }] : []).concat(s.pMenuAgg ? [{ name: '前年', color: RPC.cmp, vals: cs.map(c => { const a = s.pMenuAgg.cats.find(x => x.cat === c.cat); return a ? a.costPP : null; }) }] : []), v => Math.round(v) + '円', { label: '食べ放題の分類別 1人あたり原価' }); }
     const course = s.menu && s.menu.courses.length ? courseChart(s, true) : '';
+    return { kpis: k2, cmp: rpCompare(cmpRows), inv: invSvg, loss: lossChart, cat: catChart, course };
+  }
+  function reportPages({ s, S1, S2 }) {
+    const per = $('period').textContent || `${fmtD(R.firstDate)}〜${R.lastDate.getMonth() + 1}月${R.lastDate.getDate()}日`;
+    const today = new Date(), made = `${today.getFullYear()}/${today.getMonth() + 1}/${today.getDate()} 作成`;
+    const concl = L => `<div class="rp-concl">${L.map(x => `<div class="rp-c ${x.c}"${' contenteditable="true"'}>${x.t}</div>`).join('')}</div>`;
+    const panel = (title, body, note) => body ? `<div class="rp-p"><h3>${title}${note ? `<span>${note}</span>` : ''}</h3><div class="rp-v">${body}</div></div>` : '';
+    const page = (n, title, body) => `<section class="rp-page"><div class="rp-head"><div><div class="muted">オーナー様 訪問資料</div><h1>${esc(s.name)}</h1></div><div style="text-align:right"><h2>${title}</h2><div class="muted">${esc(per)}</div></div></div>
+      <div class="rp-body fixed"><div class="rp-in">${body}</div></div><div class="rp-foot"><span>${made}</span><span>${n} / 2</span></div></section>`;
+    const kp = (l, v, sub, c) => `<div class="kpi"><div class="label">${l}</div><div class="v ${c || ''}">${v}</div>${sub ? `<div class="small muted">${sub}</div>` : ''}</div>`;
+    // 1ページ目：売上
+    const yc = yb === 'cust' && s.hasPrev && s.pCust;
+    const k1 = kp('売上', man(s.sales), `予算 ${man(s.budget)}`) + kp('予算比', pct(s.rate), sman(s.diff), cls(s.diff)) + (s.yoy ? kp('売上前年比', pct(s.yoy), `前年 ${man(s.pSales)}`, s.yoy >= 1 ? 'pos' : 'neg') : '')
+      + (yc ? kp('客数前年比', pct(s.custYoy), `${Math.round(s.cust).toLocaleString('ja-JP')}人・前年差 ${sppl(s.cust - s.pCust)}`, s.custYoy >= 1 ? 'pos' : 'neg')
+        : kp('客数', `${Math.round(s.cust).toLocaleString('ja-JP')}人`, s.custYoy ? `客数前年比 ${pct(s.custYoy)}` : `客数予算比 ${pct(s.custRate)}`)) + kp('客単価', yen(s.up), s.pUp ? `客単価前年比 ${pct(s.up / s.pUp)}（前年 ${yen(s.pUp)}）` : '')
+      + (s.fc ? kp('着地見込み', man(s.fc.landing), `予算比 ${pct(s.fc.landRate)}`, cls(s.fc.landDiff)) : '');
+    const typeChart = rpTypeChart(s, yc);
+    const grid = ps => { ps = ps.filter(Boolean); return ps.length ? `<div class="rp-g n${ps.length}">${ps.join('')}</div>` : ''; };
+    const NP = S && S.nps ? S.nps.data : null, np = NP && NP.stores[s.code], npA = np && NP.brands[np.brand];
+    const mt = rpMantaku(s);
+    const p1 = concl(salesConcl(s)) + `<div class="kpis">${k1}</div>` + grid([mt ? panel('満卓率（土日祝17〜21時）', mt.html, mt.note) : panel('曜日区分別の売上', typeChart),
+      panel(`時間帯別の${yc ? '客数' : '売上'}前年比（1日あたり）`, rpHeat(s, yc), '青＝前年超え・赤＝前年割れ'),
+      np ? (() => { const ser = npsSeries(HIST, s.code, 6, NP.ym); return panel('NPS（お客様の推奨度）', rpNps(np, npA, ser), `${esc(NP.period.replace(/（.）/g, ''))}・回答${np.n}件`); })() : '', np ? panel('QSCの評価（100点満点）', rpQsc(np, npA), 'オレンジの線＝業態平均') : '']);
+    // 2ページ目：原価
+    const { kpis: k2, cmp: cmpSvg, inv: invSvg, loss: lossChart, cat: catChart, course } = rpCostParts(s, S2);
     // コース構成があるときは右半分の縦長の枠に。左は比較と、原価率の推移（なければロス→分類別原価）の2つ
     const others = [panel('原価率の推移（原価管理表）', invSvg), panel('曜日別のロス額', lossChart), panel('食べ放題の分類別 1人あたり原価', catChart)].filter(Boolean);
-    const cmpP = panel('当店と前年の比較', rpCompare(cmpRows));
+    const cmpP = panel('当店と前年の比較', cmpSvg);
     const coP = course ? panel('コース構成・飲み放題比率', course, '青＝当店' + (s.pMenuAgg ? '　点線＝前年' : '')).replace('class="rp-p"', 'class="rp-p tall"') : '';
     const panels2 = coP ? [...[cmpP, ...others].filter(Boolean).slice(0, 2), coP] : [cmpP, ...others].filter(Boolean).slice(0, 4);
     const p2 = concl(costConcl(s)) + `<div class="kpis">${k2}</div>` + (panels2.length ? (coP ? `<div class="rp-g tallg">${panels2.join('')}</div>` : grid(panels2)) : '<div class="rp-none">原価のデータがありません。売上集計表の原価・廃棄額、メニュー別（ABC分析）、原価管理表を読み込むと表示します。</div>');
     return page(1, '売上', p1) + page(2, '原価', p2);
+  }
+  /* ---------- 詳細版（A4縦・1店舗4ページ：総評／売上分析／原価分析／NPS・満卓率）。FCオーナー様への月次報告用。直営も同じ作り ---------- */
+  /** 店舗のコメント（詳細版）を、売上・NPS満卓率・総評に振り分ける。シフト・労働時間などは入れない */
+  function dtSplit(lines) {
+    const out = { sales: [], nps: [], plan: [] }; let to = 'sales';
+    const SKIP = /^(シフト|労働時間|残業|標準比|採用|営業部・店舗の比較|FC企業別)/; // 他の店の名前が出る比較は入れない
+    commentText(lines || [], true).split('\n').filter(l => l.trim()).forEach(l => {
+      if (/^[　\s]/.test(l)) { if (to) out[to].push(l); return; }
+      const m = l.match(/^・([^：:]{1,40})[：:]/) || (out.sales.length ? l.match(/^【([^】]+)】/) : null), sec = m ? secOf(m[1].replace(/（.*$/, '')) || secOf(m[1]) : null;
+      to = !sec ? (m ? to || 'sales' : 'sales') : /^(NPS|満卓率)/.test(sec) ? 'nps' : /^課題と対策/.test(sec) ? 'plan' : SKIP.test(sec) ? null : 'sales';
+      if (to) out[to].push(l);
+    });
+    return out;
+  }
+  const dtKp = (l, v, sub, c) => `<div class="kpi"><div class="label">${l}</div><div class="v ${c || ''}">${v}</div>${sub ? `<div class="small muted">${sub}</div>` : ''}</div>`;
+  /** 満卓率（土日祝平均）の月ごとの推移（最大6か月） */
+  function dtMtTrend(code) {
+    const M = S && S.mantaku ? S.mantaku.data.months : null; if (!M || !R.mtYm) return '';
+    const yms = Object.keys(M).filter(y => y <= R.mtYm).sort().slice(-6), vals = yms.map(y => { const x = mtOf(code, y); return x && x.all && x.all[4] != null ? x.all[4] : null; });
+    if (vals.filter(v => v != null).length < 2) return '';
+    return rpBars(yms.map(y => `${+y.slice(5)}月`), [{ name: '満卓率', color: v => v >= MT_GOAL ? RPC.pos : RPC.neg, vals }], v => (v * 100).toFixed(1) + '%', { ref: MT_GOAL, label: '満卓率の推移' });
+  }
+  /** QSCの項目ごとの点数（業態平均・先月差つき） */
+  function dtQscTbl(np, avg) {
+    const rows = []; (np.qsc || []).forEach(q => { const a = avg && avg.qsc ? avg.qsc.find(x => x.k === q.k) : null;
+      (q.items || []).forEach((it, i) => { if (it.v == null) return; const ai = a && a.items ? a.items.find(x => x.label === it.label) : null, g = ai && ai.v != null ? it.v - ai.v : null;
+        rows.push(`<tr>${i ? '' : `<th rowspan="${q.items.filter(x => x.v != null).length}">${esc(q.label)}<small>${esc(q.mean || '')}</small></th>`}<td class="l">${esc(it.label)}</td><td><b>${it.v.toFixed(1)}</b></td><td>${ai && ai.v != null ? ai.v.toFixed(1) : '－'}</td><td class="${g == null ? '' : g < -0.5 ? 'neg' : g > 0.5 ? 'pos' : ''}">${g == null ? '－' : (g >= 0 ? '+' : '▲') + Math.abs(g).toFixed(1)}</td><td class="${it.d == null ? '' : it.d <= -1 ? 'neg' : it.d >= 1 ? 'pos' : ''}">${it.d == null ? '－' : (it.d >= 0 ? '+' : '▲') + Math.abs(it.d).toFixed(1)}</td></tr>`); }); });
+    return rows.length ? `<table class="dt-t"><thead><tr><th>評価</th><th>項目</th><th>当店</th><th>業態平均</th><th>平均との差</th><th>先月差</th></tr></thead><tbody>${rows.join('')}</tbody></table>` : '';
+  }
+  function detailPages({ s, S1, S2 }, X) {
+    const isFc = /^FC/i.test(s.fcKind || ''), nm = s.name;
+    const per = $('period').textContent || `${fmtD(R.firstDate)}〜${R.lastDate.getMonth() + 1}月${R.lastDate.getDate()}日`;
+    const today = new Date(), made = `${today.getFullYear()}/${today.getMonth() + 1}/${today.getDate()} 作成`;
+    const ed = ' contenteditable="true"';
+    const concl = L => `<div class="rp-concl">${L.map(x => `<div class="rp-c ${x.c}"${ed}>${x.t}</div>`).join('')}</div>`;
+    const panel = (title, body, note, wide) => body ? `<div class="rp-p${wide ? ' wide' : ''}"><h3>${title}${note ? `<span>${note}</span>` : ''}</h3><div class="rp-v">${body}</div></div>` : '';
+    const grid = ps => { ps = ps.filter(Boolean); return ps.length ? `<div class="dt-g">${ps.join('')}</div>` : ''; };
+    const text = (title, lines) => lines.length ? `<div class="dt-txt"><h3>${title}</h3>${cmtHtml(lines.join('\n'), true)}</div>` : '';
+    const page = (n, title, body) => `<section class="rp-page pt"><div class="rp-head"><div><div class="muted">${isFc ? 'オーナー様 月次報告（詳細版）' : '店舗 月次報告（詳細版）'}</div><h1>${esc(nm)}</h1></div><div style="text-align:right"><h2>${title}</h2><div class="muted">${esc(per)}</div></div></div>
+      <div class="rp-body" data-lbl="${esc(nm.replace(/^焼肉きんぐ/, ''))}の${title}"><div class="rp-in">${body}</div></div><div class="rp-foot"><span>${made}${s.am ? `　担当AM ${esc(s.am)}` : ''}</span><span>${n} / 4</span></div></section>`;
+    const noAvg = l => isFc ? l.replace(/[、・／]?(対象店|エリア)(の)?平均[^、・／）)。]*/g, '').replace(/（[、・／]/g, '（').replace(/（）|\(\)/g, '') : l; // オーナー様資料では他の店の平均を出さない
+    const T0 = dtSplit(s.lines), T = { sales: T0.sales.map(noAvg), nps: T0.nps, plan: T0.plan.map(noAvg) }, yc = yb === 'cust' && s.hasPrev && s.pCust, I = s.inv;
+    const NP = S && S.nps ? S.nps.data : null, np = NP && NP.stores[s.code] && NP.stores[s.code].nps != null ? NP.stores[s.code] : null, npA = np && NP.brands[np.brand];
+    const ser = np ? npsSeries(HIST, s.code, 6, NP.ym) : [], npPrev = ser.length >= 2 ? ser[ser.length - 2].nps : null;
+    const mt = rpMantaku(s), mtSt = (() => { const x = R.mtYm ? mtOf(s.code, R.mtYm) : null; return x && x.all && x.all[4] != null ? x : null; })();
+    const mtAvg = (() => { const M = S && S.mantaku && R.mtYm ? S.mantaku.data.months[R.mtYm] : null; return M && M.avg && M.avg.all ? M.avg.all[4] : null; })();
+    const gap = I ? I.gap : s.gapRate;
+
+    // ===== 1ページ目：総評 =====
+    const k0 = dtKp('売上', man(s.sales), `予算 ${man(s.budget)}`) + dtKp('予算比', pct(s.rate), sman(s.diff), cls(s.diff))
+      + dtKp('売上前年比', s.yoy ? pct(s.yoy) : '－', s.pSales ? `前年 ${man(s.pSales)}` : '', s.yoy ? (s.yoy >= 1 ? 'pos' : 'neg') : '')
+      + dtKp('客数', `${Math.round(s.cust).toLocaleString('ja-JP')}人`, s.custYoy ? `前年比 ${pct(s.custYoy)}` : `予算比 ${pct(s.custRate)}`)
+      + dtKp('客単価', yen(s.up), s.pUp ? `前年比 ${pct(s.up / s.pUp)}` : '')
+      + (gap != null ? dtKp(I ? '原価率理論差' : '理論差（概算）', I ? pt2(gap) : pt(gap), I ? `値引前原価率 ${pct2(I.preRate)}` : `仕入率 ${pct(s.buyRate)}`, gap > 0.01 ? 'neg' : '') : dtKp('原価率', pct(s.costRate), s.pCostRate != null ? `前年 ${pct(s.pCostRate)}` : ''))
+      + dtKp('NPS', np ? np.nps.toFixed(1) : '－', np ? `${npA ? `業態平均 ${npA.nps.toFixed(1)}` : ''}${npPrev != null ? `・先月${np.nps - npPrev >= 0 ? '+' : '▲'}${Math.abs(np.nps - npPrev).toFixed(1)}` : ''}` : 'データなし', np && npA ? (np.nps >= npA.nps ? 'pos' : 'neg') : '')
+      + dtKp('満卓率（土日祝）', mtSt ? (mtSt.all[4] * 100).toFixed(1) + '%' : '－', mtSt ? `目標 ${Math.round(MT_GOAL * 100)}%` : 'データなし', mtSt ? (mtSt.all[4] >= MT_GOAL ? 'pos' : 'neg') : '');
+    // 4項目のまとめ表
+    const J = ok => ok == null ? '<td>－</td>' : `<td class="${ok ? 'ok' : 'ng'}">${ok ? '○ 良好' : '△ 要改善'}</td>`;
+    const sumRows = [
+      ['売上', man(s.sales), `予算比 ${pct(s.rate)}（${sman(s.diff)}）${s.yoy ? `・前年比 ${pct(s.yoy)}` : ''}`, s.diff >= 0],
+      ['客数', `${Math.round(s.cust).toLocaleString('ja-JP')}人`, `予算比 ${pct(s.custRate)}${s.custYoy ? `・前年比 ${pct(s.custYoy)}（${sppl(s.cust - s.pCust)}）` : ''}`, s.custYoy ? s.custYoy >= 1 : s.custRate >= 1],
+      ['客単価', yen(s.up), s.pUp ? `前年 ${yen(s.pUp)}（前年比 ${pct(s.up / s.pUp)}）` : '', s.pUp ? s.up >= s.pUp : null],
+      I ? ['原価率', pct2(I.preRate), `理論原価率 ${pct2(I.theory)}・理論差 ${pt2(I.gap)}`, I.gap <= 0.01]
+        : ['原価率', pct(s.costRate), `${s.pCostRate != null ? `前年 ${pct(s.pCostRate)}` : ''}${s.gapRate != null ? `・理論差（概算） ${pt(s.gapRate)}` : ''}`, s.gapRate != null ? s.gapRate <= 0.01 : null],
+      s.lossRate != null ? ['ロス率', pct2(s.lossRate), `ロス額 ${man(s.loss)}${s.pLossRate != null ? `・前年 ${pct2(s.pLossRate)}` : ''}`, s.pLossRate != null ? s.lossRate <= s.pLossRate : null] : null,
+      np ? ['NPS', np.nps.toFixed(1), `${npA ? `業態平均 ${npA.nps.toFixed(1)}` : ''}${np.rank ? `・業態内 ${np.rank}位／${np.rankN}店` : ''}${npPrev != null ? `・先月 ${npPrev.toFixed(1)}` : ''}`, npA ? np.nps >= npA.nps : null] : null,
+      mtSt ? ['満卓率（土日祝17〜21時）', (mtSt.all[4] * 100).toFixed(1) + '%', `目標 ${Math.round(MT_GOAL * 100)}%${mtAvg != null ? `・事業部平均 ${(mtAvg * 100).toFixed(1)}%` : ''}`, mtSt.all[4] >= MT_GOAL] : null,
+    ].filter(Boolean);
+    const sumTbl = `<table class="dt-t dt-sum"><thead><tr><th>項目</th><th>当月</th><th>比較</th><th>判定</th></tr></thead><tbody>${sumRows.map(r => `<tr><th>${r[0]}</th><td><b>${r[1]}</b></td><td class="l">${r[2]}</td>${J(r[3])}</tr>`).join('')}</tbody></table>`;
+    const li = (t, cl) => `<li${cl ? ` class="${cl}"` : ''}${ed}>${t}</li>`;
+    const res = salesConcl(s).concat(costConcl(s)).map(x => li(x.t, x.c === 'info' ? '' : x.c));
+    if (np) res.push(li(`NPS <b>${np.nps.toFixed(1)}</b>${npA ? `（業態平均 ${npA.nps.toFixed(1)}）` : ''}${npPrev != null ? `／先月から${np.nps - npPrev >= 0 ? '+' : '▲'}${Math.abs(np.nps - npPrev).toFixed(1)}` : ''}`, npA ? (np.nps >= npA.nps ? 'ok' : 'ng') : ''));
+    if (mtSt) res.push(li(`満卓率（土日祝平均） <b>${(mtSt.all[4] * 100).toFixed(1)}%</b>（目標${Math.round(MT_GOAL * 100)}%）${mt && mt.note ? `／${esc(mt.note.replace(/^目標85%・?/, ''))}` : ''}`, mtSt.all[4] >= MT_GOAL ? 'ok' : 'ng'));
+    // 課題と当月の進捗
+    const s1 = X.R1 ? X.R1.stores.find(x => x.code === s.code) : null;
+    const items = s1 ? followUp(s, s1) : followUp(s, s).map(x => ({ ...x, st: 'none' })).filter(x => x.label !== '予算比' && x.r0 < 1);
+    const ST = { worse: ['悪化', 'ng'], flat: ['横ばい', 'flat'], better: ['改善中', 'ok'], solved: ['解消', 'ok'], none: ['課題', 'ng'] };
+    const f = x => v => x.unit === 'loss' ? pct2(v) : pct(v);
+    const prog = [];
+    if (s1) prog.push(li(`${X.L1}：予算比 <b>${pct(s1.rate)}</b>（${sman(s1.diff)}）${s1.fc ? `／着地見込み <b>${man(s1.fc.landing)}</b>（月予算比 ${pct(s1.fc.landRate)}）` : ''}${s1.fc && s1.fc.need > 0 ? `／達成に必要な日販 ${man(s1.fc.needPerDay)}` : ''}`, s1.diff >= 0 ? 'ok' : 'ng'));
+    items.filter(x => x.label !== '予算比').slice(0, 5).forEach(x => { const [t, cl] = ST[x.st]; prog.push(`<li class="fu"${ed}><span class="st ${cl}">${t}</span>${esc(x.label)} ${x.st === 'none' ? f(x)(x.r0) : `${f(x)(x.r0)} → <b>${f(x)(x.r1)}</b>`}</li>`); });
+    // アクションポイント（手で直すと保存。次に作るときもその内容）
+    const gen = actionsFor({ ...s, stores: [s] }, items, []);
+    const akey = `詳細:${s.code}|${X.k}`, saved = actGet(akey), acts = saved && saved.lines && saved.lines.length ? saved.lines : gen;
+    const mkey = `詳細メモ:${s.code}|${X.k}`, memo = actGet(mkey), memoL = memo && memo.lines ? memo.lines : [];
+    const sec = (n, title, body) => `<div class="cs-sec"><h3><span class="cs-n">${n}</span>${title}</h3><ul>${body.join('')}</ul></div>`;
+    const actSec = `<div class="cs-sec"><h3><span class="cs-n">3</span>アクションポイント<span class="cs-tag no-print" data-act-tag="${esc(akey)}">${saved ? '手入力（保存済み）' : '自動の下書き'}</span><button type="button" class="cs-reset no-print" data-act-reset="${esc(akey)}" data-gen="${esc(JSON.stringify(gen))}"${saved ? '' : ' hidden'}>自動の下書きに戻す</button></h3><ul contenteditable="true" data-act="${esc(akey)}">${acts.map(t => `<li class="act">${esc(t)}</li>`).join('')}</ul><div class="cs-hint no-print">クリックして書き換え・Enterで行を追加。書き換えると自動で保存されます</div></div>`;
+    const memoSec = `<div class="cs-sec"><h3><span class="cs-n">4</span>${isFc ? 'オーナー様へのコメント' : '所感・店長へのコメント'}<span class="cs-tag no-print" data-act-tag="${esc(mkey)}">${memoL.length ? '手入力（保存済み）' : '未記入'}</span></h3><ul class="dt-memo" contenteditable="true" data-act="${esc(mkey)}">${memoL.map(t => `<li class="fu">${esc(t)}</li>`).join('')}</ul><div class="cs-hint no-print">クリックして自由に記入できます（空欄のままなら印刷には空の枠が出ます）。書き換えると自動で保存されます</div></div>`;
+    const p1 = `<div class="kpis">${k0}</div>${sumTbl}<div class="dt-cs">${sec(1, `結果のポイント（${esc(X.L0 || '当月')}）`, res)}${sec(2, s1 ? `課題と${esc(X.L1)}の進捗` : '課題', prog.length ? prog : [li('大きな課題はありません')])}${T.plan.length ? `<div class="cs-sec dt-plan"><h3>課題と対策（自動の下書き）</h3>${cmtHtml(T.plan.join('\n'), true)}</div>` : ''}${actSec}${memoSec}</div>`;
+
+    // ===== 2ページ目：売上分析 =====
+    const k1 = dtKp('売上', man(s.sales), `予算 ${man(s.budget)}`) + dtKp('予算比', pct(s.rate), sman(s.diff), cls(s.diff))
+      + dtKp('客数', `${Math.round(s.cust).toLocaleString('ja-JP')}人`, `予算比 ${pct(s.custRate)}${s.custYoy ? `・前年比 ${pct(s.custYoy)}` : ''}`)
+      + dtKp('客単価', yen(s.up), s.pUp ? `前年 ${yen(s.pUp)}` : '')
+      + dtKp('客数要因', sman(s.custEff), '', cls(s.custEff)) + dtKp('単価要因', sman(s.upEff), '', cls(s.upEff))
+      + (s.yoy ? dtKp('売上前年比', pct(s.yoy), `前年 ${man(s.pSales)}`, s.yoy >= 1 ? 'pos' : 'neg') : '')
+      + (yc ? dtKp('客数前年比', pct(s.custYoy), sppl(s.cust - s.pCust), s.custYoy >= 1 ? 'pos' : 'neg') : '');
+    const heatOk = byCust => s.hasPrev && s.grid.some(r => r.some(c => (byCust ? c.custYoyDay : c.yoyDay) != null)); // 時間帯のデータがなければ出さない
+    const p2 = concl(salesConcl(s)) + `<div class="kpis">${k1}</div>` + grid([
+      panel('予算差の要因', rpWaterfall(s), '予算→客数→客単価→実績'),
+      panel('日別の予算比', rpDaily(s), '青＝達成・赤＝未達'),
+      panel('曜日区分別', rpTypeChart(s, yc), s.hasPrev ? '色付き＝予算比・グレー＝前年比' : '予算比'),
+      heatOk(false) ? panel('時間帯別の売上前年比（1日あたり）', rpHeat(s, false), '青＝前年超え・赤＝前年割れ') : '',
+      heatOk(true) ? panel('時間帯別の客数前年比（1日あたり）', rpHeat(s, true), '青＝前年超え・赤＝前年割れ') : '',
+    ]) + text('売上の分析コメント', T.sales);
+
+    // ===== 3ページ目：原価分析 =====
+    const C = rpCostParts(s, S2);
+    const costLinesTxt = commentText(s.costLines || [], true).split('\n').filter(l => l.trim()).map(noAvg);
+    const p3 = concl(costConcl(s)) + (C.kpis ? `<div class="kpis">${C.kpis}</div>` : '') + (grid([
+      panel('当店と前年の比較', C.cmp), panel('原価率の推移（原価管理表）', C.inv), panel('曜日別のロス額', C.loss),
+      panel('食べ放題の分類別 1人あたり原価', C.cat), panel('コース構成・飲み放題比率', C.course, '青＝当店' + (s.pMenuAgg ? '　点線＝前年' : ''), true),
+    ]) || '<div class="rp-none">原価のデータがありません。売上集計表の原価・廃棄額、メニュー別（ABC分析）、原価管理表を読み込むと表示します。</div>') + text('原価の分析コメント', costLinesTxt);
+
+    // ===== 4ページ目：NPS・満卓率 =====
+    let p4 = '';
+    if (np) {
+      const kN = dtKp('NPS', np.nps.toFixed(1), npA ? `業態平均 ${npA.nps.toFixed(1)}` : '', npA ? (np.nps >= npA.nps ? 'pos' : 'neg') : '')
+        + dtKp('先月差', npPrev != null ? `${np.nps - npPrev >= 0 ? '+' : '▲'}${Math.abs(np.nps - npPrev).toFixed(1)}` : '－', npPrev != null ? `先月 ${npPrev.toFixed(1)}` : '', npPrev != null ? (np.nps >= npPrev ? 'pos' : 'neg') : '')
+        + dtKp('業態内順位', np.rank ? `${np.rank}位` : '－', np.rankN ? `${np.rankN}店中` : '') + dtKp('回答数', `${np.n}件`, np.pro != null ? `推奨${Math.round(np.pro * 100)}%・批判${Math.round((np.crit || 0) * 100)}%` : '');
+      p4 += `<div class="dt-h">NPS（お客様の推奨度）<span>${esc(NP.period.replace(/（.）/g, ''))}</span></div><div class="kpis">${kN}</div>` + grid([
+        panel('NPSと時間帯別', rpNps(np, npA, null), 'NPS＝推奨の割合−批判の割合', true),
+        ser.length >= 2 ? panel('NPSの推移', rpNpsTrend(ser, false), '青＝当店　点線＝業態平均') : '',
+        panel('QSCの評価（100点満点）', rpQsc(np, npA), 'オレンジの線＝業態平均', ser.length < 2),
+      ]) + (dtQscTbl(np, npA) ? `<div class="rp-p wide"><h3>QSCの項目別の点数<span>赤＝業態平均・先月より低い</span></h3>${dtQscTbl(np, npA)}</div>` : '');
+    }
+    if (mt && mtSt) {
+      const kM = dtKp('土日祝 平均', (mtSt.all[4] * 100).toFixed(1) + '%', `目標 ${Math.round(MT_GOAL * 100)}%`, mtSt.all[4] >= MT_GOAL ? 'pos' : 'neg')
+        + (mtSt.sat && mtSt.sat[4] != null ? dtKp('土曜', (mtSt.sat[4] * 100).toFixed(1) + '%') : '') + (mtSt.sun && mtSt.sun[4] != null ? dtKp('日祝', (mtSt.sun[4] * 100).toFixed(1) + '%') : '')
+        + (mtAvg != null ? dtKp('事業部平均', (mtAvg * 100).toFixed(1) + '%') : '');
+      p4 += `<div class="dt-h">満卓率（土日祝 17〜21時）<span>${esc(`${+R.mtYm.slice(5)}月`)}</span></div><div class="kpis">${kM}</div>` + grid([panel('時間帯別の満卓率', mt.html, mt.note, true), panel('満卓率の推移（土日祝平均）', dtMtTrend(s.code), `点線＝目標${Math.round(MT_GOAL * 100)}%`, true)]);
+    }
+    p4 = p4 ? p4 + text('NPS・満卓率の分析コメント', T.nps) : '<div class="rp-none">NPS・満卓率のデータがありません。共通フォルダのNPS（月次）と満卓率のデータが読み込まれると表示します。</div>';
+    return page(1, '総評', p1) + page(2, '売上分析', p2) + page(3, '原価分析', p3) + page(4, 'NPS・満卓率', p4);
+  }
+  /** 詳細版を開く。codes：店舗コード（FCは企業ごとに並べる）。月は訪問資料と同じく確定した月 */
+  function openDetail(codes) {
+    if (!codes.length) return;
+    let parts = [];
+    withClosedMonth(() => {
+      const { k0, k1 } = reportMonths(), X = { k: k0 != null ? k0 : S.k, L0: k0 != null ? `${k0 % 12 + 1}月` : monthLabel(S.k, STORE.months[S.k].cur.rows), R1: null, L1: '' };
+      if (k0 != null && k1 != null) { X.R1 = anaMonth(k1, 'all'); X.L1 = monthLabel(k1, STORE.months[k1].cur.rows); }
+      codes = codes.filter(c => R.stores.some(s => s.code === c));
+      if (R.companies) { const ord = R.companies.flatMap(c => c.codes); codes.sort((a, b) => (ord.indexOf(a) + 1 || 1e9) - (ord.indexOf(b) + 1 || 1e9)); }
+      parts = codes.map(c => detailPages(capture(c), X));
+    });
+    if (!parts.length) { setStatus('詳細版を作れる店舗がありません。', true); return; }
+    render();
+    $('rep').innerHTML = parts.join(''); $('repChat').hidden = true; repPerf = null;
+    $('repHint').textContent = '1店舗4ページ（総評・売上分析・原価分析・NPS満卓率）。文はクリックして直接書き換えられます。「印刷・PDF保存」で、送り先を「PDFに保存」にしてください（用紙A4・縦、余白なし）。';
+    $('repTitle').textContent = codes.length > 1 ? `詳細版（${codes.length}店舗・${codes.length * 4}ページ）` : `詳細版：${R.stores.find(x => x.code === codes[0]).name}（4ページ）`;
+    $('repWrap').hidden = false; document.body.style.overflow = 'hidden';
+    requestAnimationFrame(fitPages);
   }
   /** ページからあふれる分は縮小して、1店舗4ページに収める */
   /**
@@ -5601,10 +5794,11 @@ window.__mergeOk = true;
       // 高さと幅の両方が収まるか（業績速報の横に長い表のため）
       const fits = z => { inner.style.zoom = z; const ts = [...inner.querySelectorAll('table.perf, table.perf2')]; return inner.getBoundingClientRect().height <= avail && ts.every(t => t.getBoundingClientRect().width <= availW); };
       let lo, hi;
-      if (fits(1)) { lo = 1; hi = ZOOM_MAX; if (fits(hi)) lo = hi; } else { lo = ZOOM_MIN; hi = 1; }
+      const zmax = b.closest('.pt') ? 1.15 : ZOOM_MAX; // 詳細版（縦）は文字が大きくなりすぎないように
+      if (fits(1)) { lo = 1; hi = zmax; if (fits(hi)) lo = hi; } else { lo = ZOOM_MIN; hi = 1; }
       for (let k = 0; k < 9 && hi - lo > 0.01; k++) { const m = (lo + hi) / 2; if (fits(m)) lo = m; else hi = m; }
       inner.style.zoom = lo.toFixed(3);
-      if (lo < 0.85) small.push(`${Math.floor(i / 2) + 1}店目の${i % 2 + 1}ページ（${Math.round(lo * 100)}%）`);
+      if (lo < 0.85) small.push(b.dataset.lbl ? `${b.dataset.lbl}（${Math.round(lo * 100)}%）` : `${Math.floor(i / 2) + 1}店目の${i % 2 + 1}ページ（${Math.round(lo * 100)}%）`);
     });
     // 総評の枠（結果・課題など）：文字が枠からはみ出すときは、収まるまで文字を小さくする（12pt → 最小9pt）
     document.querySelectorAll('#rep .cs-sec').forEach(sec => {
@@ -5785,8 +5979,23 @@ window.__mergeOk = true;
     if (!ds.length) { setStatus('表示中の店舗に直営店がありません。上の「直営のみ」または「全店」に切り替えてから押してください。', true); return; }
     openReport(ds.map(s => s.code), [DIRECT]); // 先頭に直営全店の総評、続いて各店2ページ
   });
-  $('repClose').addEventListener('click', () => { $('repWrap').hidden = true; $('rep').innerHTML = ''; document.body.style.overflow = ''; });
-  $('repPrint').addEventListener('click', () => { document.body.classList.add('printing'); fitPages(); setTimeout(() => { window.print(); }, 50); });
+  const repNoPlan = () => { if (R.plan) { setStatus('予測月は資料を作れません。実績のある月を選んでください。', true); return false; } return true; };
+  $('repOneD').addEventListener('click', () => { if (repNoPlan()) openDetail([cur]); });
+  $('repFcD').addEventListener('click', () => {
+    if (!repNoPlan()) return;
+    const fc = R.stores.filter(s => /^FC/i.test(s.fcKind || ''));
+    if (!fc.length) { setStatus('表示中の店舗にFC店がありません。上の「FCのみ」または「全店」に切り替えてから押してください。', true); return; }
+    openDetail(fc.map(s => s.code));
+  });
+  $('repDirectD').addEventListener('click', () => {
+    if (!repNoPlan()) return;
+    const ds = R.stores.filter(s => !/^FC/i.test(s.fcKind || ''));
+    if (!ds.length) { setStatus('表示中の店舗に直営店がありません。上の「直営のみ」または「全店」に切り替えてから押してください。', true); return; }
+    openDetail(ds.map(s => s.code));
+  });
+  const REP_HINT = $('repHint').textContent;
+  $('repClose').addEventListener('click', () => { $('repWrap').hidden = true; $('rep').innerHTML = ''; document.body.style.overflow = ''; $('repHint').textContent = REP_HINT; });
+  $('repPrint').addEventListener('click', () => { $('pgSize').textContent = $('rep').querySelector('.rp-page.pt') ? '@media print { @page { size: A4 portrait; margin: 0; } }' : ''; document.body.classList.add('printing'); fitPages(); setTimeout(() => { window.print(); }, 50); });
   addEventListener('afterprint', () => document.body.classList.remove('printing'));
 
   /* ---------- 業績速報（日報）：日別・着地見込・累計 ---------- */
@@ -6329,6 +6538,11 @@ window.__mergeOk = true;
     if (R.plan) { setStatus('予測月は訪問資料を作れません。実績のある月を選んでください。', true); return; }
     const c = (coR().companies || []).find(x => x.name === curCo); if (!c) return;
     ensureFc(c.codes); openReport(c.codes, [c.name]);
+  });
+  $('repCoD').addEventListener('click', () => {
+    if (R.plan) { setStatus('予測月は資料を作れません。実績のある月を選んでください。', true); return; }
+    const c = (coR().companies || []).find(x => x.name === curCo); if (!c) return;
+    ensureFc(c.codes); openDetail(c.codes);
   });
 
   /* ---------- 採用・定着 ---------- */
@@ -7482,7 +7696,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = '99a0489'; // 版（build.py が書き込む）
+  const APP_VERSION = '99056bf'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
