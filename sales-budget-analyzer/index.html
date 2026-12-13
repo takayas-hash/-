@@ -326,7 +326,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
 .dt-g { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 3mm 4mm; }
 .dt-g > .wide, .rp-p.wide { grid-column: 1 / -1; }
 .rp-page.pt .rp-p { break-inside: avoid; } .rp-page.pt .rp-p h3 { font-size: 11.5pt; }
-.rp-page.pt .rp-v > svg { height: auto; }
+.rp-page.pt .rp-v > svg { height: auto; max-height: 40mm; } /* グラフの高さを抑えて、文字を大きく残す */
 .rp-page.pt .rp-p.wide .rp-v > svg { max-width: 110mm; margin: 0 auto; } .rp-page.pt .rp-p.wide .qs svg { max-width: 140mm; margin: 0 auto; display: block; }
 .rp-page.pt .np { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); }
 .dt-h { font-size: 13pt; font-weight: 700; color: #23407a; border-left: 2mm solid #23407a; padding-left: 2.5mm; display: flex; justify-content: space-between; align-items: baseline; }
@@ -5674,13 +5674,6 @@ window.__mergeOk = true;
     const gap = I ? I.gap : s.gapRate;
 
     // ===== 1ページ目：総評 =====
-    const k0 = dtKp('売上', man(s.sales), `予算 ${man(s.budget)}`) + dtKp('予算比', pct(s.rate), sman(s.diff), cls(s.diff))
-      + dtKp('売上前年比', s.yoy ? pct(s.yoy) : '－', s.pSales ? `前年 ${man(s.pSales)}` : '', s.yoy ? (s.yoy >= 1 ? 'pos' : 'neg') : '')
-      + dtKp('客数', `${Math.round(s.cust).toLocaleString('ja-JP')}人`, s.custYoy ? `前年比 ${pct(s.custYoy)}` : `予算比 ${pct(s.custRate)}`)
-      + dtKp('客単価', yen(s.up), s.pUp ? `前年比 ${pct(s.up / s.pUp)}` : '')
-      + (gap != null ? dtKp(I ? '原価率理論差' : '理論差（概算）', I ? pt2(gap) : pt(gap), I ? `値引前原価率 ${pct2(I.preRate)}` : `仕入率 ${pct(s.buyRate)}`, gap > 0.01 ? 'neg' : '') : dtKp('原価率', pct(s.costRate), s.pCostRate != null ? `前年 ${pct(s.pCostRate)}` : ''))
-      + dtKp('NPS', np ? np.nps.toFixed(1) : '－', np ? `${npA ? `業態平均 ${npA.nps.toFixed(1)}` : ''}${npPrev != null ? `・先月${np.nps - npPrev >= 0 ? '+' : '▲'}${Math.abs(np.nps - npPrev).toFixed(1)}` : ''}` : 'データなし', np && npA ? (np.nps >= npA.nps ? 'pos' : 'neg') : '')
-      + dtKp('満卓率（土日祝）', mtSt ? (mtSt.all[4] * 100).toFixed(1) + '%' : '－', mtSt ? `目標 ${Math.round(MT_GOAL * 100)}%` : 'データなし', mtSt ? (mtSt.all[4] >= MT_GOAL ? 'pos' : 'neg') : '');
     // 4項目のまとめ表
     const J = ok => ok == null ? '<td>－</td>' : `<td class="${ok ? 'ok' : 'ng'}">${ok ? '○ 良好' : '△ 要改善'}</td>`;
     const sumRows = [
@@ -5713,7 +5706,7 @@ window.__mergeOk = true;
     const sec = (n, title, body) => `<div class="cs-sec"><h3><span class="cs-n">${n}</span>${title}</h3><ul>${body.join('')}</ul></div>`;
     const actSec = `<div class="cs-sec"><h3><span class="cs-n">3</span>アクションポイント<span class="cs-tag no-print" data-act-tag="${esc(akey)}">${saved ? '手入力（保存済み）' : '自動の下書き'}</span><button type="button" class="cs-reset no-print" data-act-reset="${esc(akey)}" data-gen="${esc(JSON.stringify(gen))}"${saved ? '' : ' hidden'}>自動の下書きに戻す</button></h3><ul contenteditable="true" data-act="${esc(akey)}">${acts.map(t => `<li class="act">${esc(t)}</li>`).join('')}</ul><div class="cs-hint no-print">クリックして書き換え・Enterで行を追加。書き換えると自動で保存されます</div></div>`;
     const memoSec = `<div class="cs-sec"><h3><span class="cs-n">4</span>${isFc ? 'オーナー様へのコメント' : '所感・店長へのコメント'}<span class="cs-tag no-print" data-act-tag="${esc(mkey)}">${memoL.length ? '手入力（保存済み）' : '未記入'}</span></h3><ul class="dt-memo" contenteditable="true" data-act="${esc(mkey)}">${memoL.map(t => `<li class="fu">${esc(t)}</li>`).join('')}</ul><div class="cs-hint no-print">クリックして自由に記入できます（空欄のままなら印刷には空の枠が出ます）。書き換えると自動で保存されます</div></div>`;
-    const p1 = `<div class="kpis">${k0}</div>${sumTbl}<div class="dt-cs">${sec(1, `結果のポイント（${esc(X.L0 || '当月')}）`, res)}${sec(2, s1 ? `課題と${esc(X.L1)}の進捗` : '課題', prog.length ? prog : [li('大きな課題はありません')])}${T.plan.length ? `<div class="cs-sec dt-plan"><h3>課題と対策（自動の下書き）</h3>${cmtHtml(T.plan.join('\n'), true)}</div>` : ''}${actSec}${memoSec}</div>`;
+    const p1 = `${sumTbl}<div class="dt-cs">${sec(1, `結果のポイント（${esc(X.L0 || '当月')}）`, res)}${sec(2, s1 ? `課題と${esc(X.L1)}の進捗` : '課題', prog.length ? prog : [li('大きな課題はありません')])}${T.plan.length ? `<div class="cs-sec dt-plan"><h3>課題と対策（自動の下書き）</h3>${cmtHtml(T.plan.join('\n'), true)}</div>` : ''}${actSec}${memoSec}</div>`;
 
     // ===== 2ページ目：売上分析 =====
     const k1 = dtKp('売上', man(s.sales), `予算 ${man(s.budget)}`) + dtKp('予算比', pct(s.rate), sman(s.diff), cls(s.diff))
@@ -5727,8 +5720,7 @@ window.__mergeOk = true;
       panel('予算差の要因', rpWaterfall(s), '予算→客数→客単価→実績'),
       panel('日別の予算比', rpDaily(s), '青＝達成・赤＝未達'),
       panel('曜日区分別', rpTypeChart(s, yc), s.hasPrev ? '色付き＝予算比・グレー＝前年比' : '予算比'),
-      heatOk(false) ? panel('時間帯別の売上前年比（1日あたり）', rpHeat(s, false), '青＝前年超え・赤＝前年割れ') : '',
-      heatOk(true) ? panel('時間帯別の客数前年比（1日あたり）', rpHeat(s, true), '青＝前年超え・赤＝前年割れ') : '',
+      heatOk(!!yc) ? panel(`時間帯別の${yc ? '客数' : '売上'}前年比（1日あたり）`, rpHeat(s, !!yc), '青＝前年超え・赤＝前年割れ') : '', // 上の「前年比：客数｜売上」で選んだ方
     ]) + text('売上の分析コメント', T.sales);
 
     // ===== 3ページ目：原価分析 =====
@@ -7696,7 +7688,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = '99056bf'; // 版（build.py が書き込む）
+  const APP_VERSION = 'c7ab424'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
