@@ -839,7 +839,7 @@ window.__mergeOk = true;
   // 1ファイルを読み、{cur, prev} または {raw} を返す
   async function readOne(f) {
     // ウェブアプリ：前に読んだことがあり変わっていないファイルは、保存しておいた読み取り結果を使う（ダウンロードもしない）
-    if (f.__parsed) { const r = { ...f.__parsed, file: { name: f.name, raw: null }, area: f.__area || null, id: f.__id || null, mtime: f.lastModified || 0 }; return r; }
+    if (f.__parsed) { const r = { ...f.__parsed, file: { name: f.name, raw: null }, area: f.__area || null, id: f.__id || null, mtime: f.lastModified || 0, split: f.__split || null, block: f.__block || null }; return r; }
     const r = await readOneInner(f);
     if (f.__cacheKey) parseCache.put(f.__cacheKey, f.name, r);
     if (f.__pcKey && f.__pcWhere && PC_OK && GAS && !pcNoWrite.has(f.__pcWhere)) pcPut(f.__pcWhere, f.__pcKey, pcJson(r));
@@ -847,6 +847,7 @@ window.__mergeOk = true;
     r.area = f.__area || null; // ウェブアプリ：どのエリアのフォルダのファイルか
     r.id = f.__id || null;
     r.mtime = f.lastModified || 0; // 同じ月のファイルが重なったときに新しい方を使う
+    r.split = f.__split || null; r.block = f.__block || null; // ブロック共通のファイル：エリアごとの店（下で振り分ける）
     return r;
   }
   /**
@@ -1042,6 +1043,26 @@ window.__mergeOk = true;
     Object.keys(o).forEach(k => { const v = o[k]; if (!Array.isArray(v) || !v.length || !v.some(r => r && typeof r === 'object' && 'code' in r)) return;
       had = true; o[k] = v.filter(r => !(r && typeof r === 'object' && 'code' in r) || visC(r.code)); if (o[k].length) left = true; });
     return had && !left ? null : o; };
+  /** 読み取ったファイル1つから、keep(店舗コード) が true の店の行だけ残す。店のある行が1つも残らなければ null */
+  const codeG = (g, keep) => { const o = { ...g }; let had = false, left = false;
+    Object.keys(o).forEach(k => { const v = o[k]; if (k === 'split' || !Array.isArray(v) || !v.length || !v.some(r => r && typeof r === 'object' && 'code' in r)) return;
+      had = true; o[k] = v.filter(r => !(r && typeof r === 'object' && 'code' in r) || keep(nzCode(r.code))); if (o[k].length) left = true; });
+    return had && left ? o : null; };
+  /** ブロック共通のファイル（「西一ブロック共通」に入れたブロック全体の売上集計表など）を、担当AMの店ごとに各エリアのファイルとして分ける */
+  function splitBlock(got, notes) {
+    const out = [], none = [], err = new Set();
+    got.forEach(g => {
+      if (!g.block) { out.push(g); return; }
+      if (!g.split) { err.add(`「${g.name}」`); return; }
+      let n = 0;
+      Object.entries(g.split).forEach(([area, codes]) => { const set = new Set(codes.map(nzCode)), x = codeG(g, c => set.has(c)); if (!x) return;
+        n++; out.push({ ...x, area, split: null, file: { name: g.name, raw: null }, name: `${g.name}（${g.block}共通→${(DRIVE_AREAS.find(a => a.id === area) || {}).name || 'エリア'}）` }); });
+      if (!n) none.push(`「${g.name}」`);
+    });
+    if (err.size) notes.push(`ブロック共通の${[...err].join('')}は、担当AMを決められず（出来事表のマスタを読めませんでした）使いませんでした`);
+    if (none.length) notes.push(`ブロック共通の${none.join('')}には、選んだエリアの店がありませんでした`);
+    return out;
+  }
   /** 月のデータ（cur・prev・tc など { rows } と invFiles）から、見せない店の行を除く */
   const visM = m => { if (!m || !visOn()) return m; const o = { ...m };
     Object.keys(o).forEach(k => { const v = o[k];
@@ -1287,16 +1308,20 @@ window.__mergeOk = true;
   let superseded = []; // 新しいファイルがあって使わなかったもの（ウェブアプリはあとで「過去」へ移す）
   function dropDup(got, notes) {
     superseded = [];
-    const codesOf = (g, k) => new Set(g[k].map(r => r.code));
-    const keep = [], dropped = [];
+    const codesOf = (g, k) => new Set(g[k].map(r => nzCode(r.code)));
+    const keep = [], dropped = [], part = [];
+    // 新しい順に見て、同じ月・同じ種類で新しいファイルにある店は、古いファイルから外す（店ごとに新しい方。エリアのフォルダとブロック共通の両方にあっても重ならない）
     [...got].sort((a, b) => (b.mtime || 0) - (a.mtime || 0)).forEach(g => {
       const k = MERGE_KINDS.find(x => g[x]); if (!k) { keep.push(g); return; }
-      const cs = codesOf(g, k);
-      const dup = keep.find(x => x[k] && mKey(x[k]) === mKey(g[k]) && [...codesOf(x, k)].some(c => cs.has(c)));
-      if (dup) { dropped.push(`「${g.name}」（「${dup.name}」の方が新しいため）`); superseded.push(g); } else keep.push(g);
+      const cs = codesOf(g, k), dups = keep.filter(x => x[k] && mKey(x[k]) === mKey(g[k]) && [...codesOf(x, k)].some(c => cs.has(c)));
+      if (!dups.length) { keep.push(g); return; }
+      const newer = new Set(dups.flatMap(x => [...codesOf(x, k)])), rest = codeG(g, c => !newer.has(c));
+      if (!rest || ![...cs].some(c => !newer.has(c))) { dropped.push(`「${g.name}」（「${dups[0].name}」の方が新しいため）`); if (!g.block && !/共通→/.test(g.name)) superseded.push(g); return; }
+      keep.push({ ...rest, file: { name: g.name, raw: null }, __orig: g }); part.push(`「${g.name}」の${[...cs].filter(c => newer.has(c)).length}店`);
     });
     if (dropped.length) notes.push(`同じ月・同じ店舗のファイルが重なっていたため、古い方を使いませんでした：${dropped.join('、')}`);
-    return got.filter(g => keep.includes(g));
+    if (part.length) notes.push(`同じ月・同じ店舗で新しいファイルがある店は、新しい方を使いました：${part.join('、')}`);
+    return got.map(g => keep.find(x => x === g || x.__orig === g)).filter(Boolean);
   }
   function mergeSame(got) {
     const out = [], idx = {};
@@ -1319,8 +1344,9 @@ window.__mergeOk = true;
     try {
       let got = [];
       for (const f of files) got.push(await readOne(f));
-      got = got.map(visG).filter(Boolean); // 閲覧者として開いたエリアは、共有するFC企業の店だけ
       const notes0 = [];
+      got = splitBlock(got, notes0); // ブロック共通のファイルは、エリアごとに分ける
+      got = got.map(visG).filter(Boolean); // 閲覧者として開いたエリアは、共有するFC企業の店だけ
       got = dropDup(got, notes0);
       const gotRaw = got;
       got = mergeSame(got);
@@ -4344,12 +4370,12 @@ window.__mergeOk = true;
       let hist = null; try { const h = await call('getHistory', ids), vr = x => { if (x && Array.isArray(x.recs) && visOn()) x.recs = x.recs.filter(r => visC(r.c)); return x; };
         hist = mergeHistory(null, { tc: h.tc.map(x => vr(JSON.parse(x))), wage: h.wage.map(x => vr(JSON.parse(x))), nps: (h.nps || []).map(x => vr(JSON.parse(x))) }); } catch (e) { console.warn(e); }
       const files = []; let n = 0;
-      const b64ToFile = (r, m) => { const bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const f = new File([u], r.name, { lastModified: m.updated || Date.now() }); f.__area = m.common ? null : m.folderId; f.__id = m.id; return f; };
+      const b64ToFile = (r, m) => { const bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const f = new File([u], r.name, { lastModified: m.updated || Date.now() }); f.__area = m.common ? null : m.folderId; f.__id = m.id; f.__split = m.split || null; f.__block = m.block || null; return f; };
       // 前に読んで変わっていないファイルは保存してある読み取り結果を使い、それ以外だけダウンロードする
       const t0 = Date.now(), need = []; let hit = 0;
       for (const m of list) {
         const k = parseCache.key(m), g = await parseCache.get(k);
-        if (g) { hit++; files.push({ name: m.name, lastModified: m.updated || 0, __area: m.common ? null : m.folderId, __id: m.id, __parsed: g }); }
+        if (g) { hit++; files.push({ name: m.name, lastModified: m.updated || 0, __area: m.common ? null : m.folderId, __id: m.id, __parsed: g, __split: m.split || null, __block: m.block || null }); }
         else need.push({ m, k });
       }
       // 端末にないものは、共有ドライブの「読み取り結果」（だれかが前に読んだもの）を受け取る
@@ -4359,7 +4385,7 @@ window.__mergeOk = true;
         const wheres = [...new Set(need.map(({ m }) => m.common ? 'common' : m.folderId))], got = await pcGet(wheres, need.map(({ m }) => pcKey(m)));
         if (stale()) return;
         for (let i = need.length - 1; i >= 0; i--) { const { m, k } = need[i], g = got[pcKey(m)]; if (!g) continue;
-          shared++; parseCache.put(k, m.name, g); files.push({ name: m.name, lastModified: m.updated || 0, __area: m.common ? null : m.folderId, __id: m.id, __parsed: g }); need.splice(i, 1); }
+          shared++; parseCache.put(k, m.name, g); files.push({ name: m.name, lastModified: m.updated || 0, __area: m.common ? null : m.folderId, __id: m.id, __parsed: g, __split: m.split || null, __block: m.block || null }); need.splice(i, 1); }
       }
       // 4件ずつ並行して取得。ドライブのエラーは少し待って2回まで取り直し、それでもだめなファイルは飛ばして続ける
       const skipped = [];

@@ -15,10 +15,11 @@
  * を登録する。
  */
 const COMMON_NAME = '共通';
+const BLOCK_COMMON_RE = /共通$/;                  // ブロックのフォルダの中の「西一ブロック共通」など：ブロック全体のファイルを入れると、担当AMごとに各エリアへ振り分ける
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = 'd69fbc0';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = 'dd42acf';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -41,14 +42,16 @@ function rootFolder_() {
  */
 function buildTree_(root) {
   const skip = n => n === COMMON_NAME || n === HISTORY_NAME || SKIP_NAMES.indexOf(n) >= 0;
-  const tree = { common: null, areas: [], at: new Date().toISOString() };
+  const tree = { common: null, areas: [], blocks: {}, at: new Date().toISOString() };
   const it = root.getFolders();
   while (it.hasNext()) {
     const f = it.next(), name = f.getName();
     if (name === COMMON_NAME) { tree.common = f.getId(); continue; }
     if (skip(name)) continue;
     const subs = []; const si = f.getFolders();
-    while (si.hasNext()) { const g = si.next(); if (!skip(g.getName())) subs.push(g); }
+    while (si.hasNext()) { const g = si.next(), gn = g.getName(); if (skip(gn)) continue;
+      if (BLOCK_COMMON_RE.test(gn)) { tree.blocks[name] = { common: g.getId(), commonName: gn }; continue; } // 「西一ブロック共通」：エリアではなく、ブロック全体のファイルの置き場所
+      subs.push(g); }
     if (subs.length) subs.forEach(g => tree.areas.push({ id: g.getId(), name: g.getName(), block: name }));
     else tree.areas.push({ id: f.getId(), name: name, block: '' });
   }
@@ -72,7 +75,8 @@ function folderTree_() {
 function refreshFolders() {
   const t = buildTree_(rootFolder_());
   PropertiesService.getScriptProperties().setProperty(TREE_KEY, JSON.stringify(t));
-  Logger.log('フォルダの一覧を更新しました：共通 ' + (t.common ? 'あり' : 'なし') + '、エリア ' + t.areas.length + '件\n' + t.areas.map(a => (a.block ? a.block + ' / ' : '') + a.name).join('\n'));
+  Logger.log('フォルダの一覧を更新しました：共通 ' + (t.common ? 'あり' : 'なし') + '、エリア ' + t.areas.length + '件\n' + t.areas.map(a => (a.block ? a.block + ' / ' : '') + a.name).join('\n')
+    + '\nブロック共通：' + (Object.keys(t.blocks || {}).map(b => b + ' / ' + t.blocks[b].commonName).join('、') || 'なし'));
 }
 /** 診断用：この人がドライブ自体を使えるか（マイドライブを開けるか）。使えなければその理由 */
 function driveOk_() { try { DriveApp.getRootFolder().getName(); return true; } catch (e) { return String(e && e.message || e); } }
@@ -182,6 +186,8 @@ function listFiles(areaIds) {
     files.sort((a, b) => b.updated - a.updated);
     files.slice(0, MAX_FILES_PER_FOLDER).forEach(x => out.push(x));
   });
+  // ブロック共通のフォルダ（「西一ブロック共通」）：選んだエリアのブロックのもの。中のファイルは画面側で、担当AM（出来事表のマスタ）ごとに各エリアへ振り分ける
+  blockFiles_(tree, areaIds || []).forEach(x => out.push(x));
   // 満卓率の共有スプレッドシート（毎週更新）。見られない人は飛ばす
   mantakuIds_().forEach(id => {
     try { const f = DriveApp.getFileById(id); out.push({ id: id, name: f.getName(), folder: '満卓率', folderId: id, common: true, updated: f.getLastUpdated().getTime(), size: f.getSize() }); } catch (e) { /* 見られない */ }
@@ -241,6 +247,29 @@ function ledgerFiles_() {
   return out;
 }
 
+/**
+ * ブロック共通のフォルダのファイル。各ファイルに split＝{ エリアのフォルダID: [店舗コード] }（選んだエリアのうち、そのブロックのもの）をつける。
+ * エリアの店＝出来事表のマスタの「担当AM」がエリア名（「金エリア」→金）と同じ店。マスタを読めないときは split: null と splitErr
+ */
+function blockFiles_(tree, areaIds) {
+  const blocks = tree.blocks || {}, out = [];
+  const want = {}; areaIds.forEach(id => { const a = tree.areas.find(x => x.id === id); if (a && a.block && blocks[a.block]) (want[a.block] = want[a.block] || []).push(a); });
+  Object.keys(want).forEach(b => {
+    let folder; try { folder = DriveApp.getFolderById(blocks[b].common); folder.getName(); } catch (e) { return; } // 見られない人は飛ばす
+    let split = {}, err = '';
+    try { const rows = masterStores_(); want[b].forEach(a => { const am = String(a.name).replace(/エリア$/, ''); split[a.id] = rows.filter(r => amIs_(r, am)).map(r => r.code); }); }
+    catch (e) { split = null; err = String(e && e.message || e); }
+    const files = [], it = folder.getFiles();
+    while (it.hasNext()) {
+      const f = it.next(), name = f.getName(), mime = f.getMimeType();
+      if (/^~\$/.test(name)) continue;
+      if (!/\.(csv|txt|xlsx|xlsm|xls)$/i.test(name) && mime !== MimeType.GOOGLE_SHEETS) continue;
+      files.push({ id: f.getId(), name: name, folder: folder.getName(), folderId: folder.getId(), common: false, block: b, split: split, splitErr: err, updated: f.getLastUpdated().getTime(), size: f.getSize() });
+    }
+    files.sort((x, y) => y.updated - x.updated).slice(0, MAX_FILES_PER_FOLDER).forEach(x => out.push(x));
+  });
+  return out;
+}
 /** 満卓率の共有スプレッドシート。スクリプト プロパティ MANTAKU_ID（カンマ区切りで複数可）。未設定なら【焼肉事業部】満卓率共有 */
 const MANTAKU_DEFAULT = '1mJU5889emL7vJp1T3obwQupWZzN2tewgGaNL85henmk';
 function mantakuIds_() {
