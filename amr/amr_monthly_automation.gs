@@ -134,8 +134,9 @@ function setupAMR() {
       SpreadsheetApp.newDataValidation().requireValueInList(['ルール', 'Claude'], true).build());
     cfg.getRange(C.storeHeaderRow, 1, 1, 6).setValues([[
       'AMRシート名', '店舗コード', '近隣店舗コード（カンマ区切り）', '標準比 平日(%)', '標準比 休日(%)', '臨店報告書ID（空欄=フォルダから自動検索）']]).setFontWeight('bold').setBackground('#eeeeee');
-    cfg.getRange(C.storeFirstRow, 1, DEFAULTS.stores.length, 6).setValues(DEFAULTS.stores);
+    // 先に文字列書式にしてから書く（逆順だと「2118,2161,…」が1つの数値に変換される）
     cfg.getRange(C.storeFirstRow, 2, DEFAULTS.stores.length, 2).setNumberFormat('@');
+    cfg.getRange(C.storeFirstRow, 1, DEFAULTS.stores.length, 6).setValues(DEFAULTS.stores);
     cfg.getRange('G3').setValue('すべてメニューから自動更新されます（標準比は臨店報告書から転記。手で直した場合は③の再実行で上書きされます）。').setFontColor('#c00000');
     cfg.setColumnWidth(1, 230); cfg.setColumnWidth(3, 260);
   }
