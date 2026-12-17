@@ -1189,7 +1189,7 @@ window.__mergeOk = true;
       + (GAS && (WD || WD_ERR) ? `<li><span class="label">曜日差</span> ${WD ? `読み込み済み <span class="muted">${(ks => ks.length ? `${shYmTxt(ks[0])}〜${shYmTxt(ks[ks.length - 1])}（月が終わった月だけ使います）` : '')(Object.keys(WD.months).sort())}</span>` : `<span class="neg">読めませんでした（${esc(WD_ERR)}）</span>`}</li>` : '')
       + (GAS && (MEM || MEM_ERR) ? `<li><span class="label">アプリ会員数</span> ${MEM ? `読み込み済み <span class="muted">${(ks => ks.length ? `${shYmTxt(ks[0])}〜${shYmTxt(ks[ks.length - 1])}` : '')(Object.keys(MEM.months).sort())}</span>` : `<span class="neg">読めませんでした（${esc(MEM_ERR)}）</span>`}</li>` : '')
       + (GAS && (SHM || SH_ERR) ? `<li><span class="label">シフト表</span> ${SH_ERR ? `<span class="neg">読めませんでした（${esc(SH_ERR)}）</span>` : `${SHM.length}か月分 <span class="muted">${SHM.filter(m => m.ym).map(m => shYmTxt(m.ym)).join('・')}（分析する月のフォルダを使います。シフトタブを開くと表示中の店の分を読みます）</span>`}</li>` : '')
-      + (GAS && (EV || EV_ERR) ? `<li><span class="label">出来事表</span> ${EV ? `読み込み済み <span class="muted">${Object.keys(EV.stores || {}).length}店・期間限定${(EV.fairs || []).length}件・販促${(EV.promos || []).length}件</span>` : `<span class="neg">読めませんでした（${esc(EV_ERR)}）</span>`}</li>` : '')
+      + (GAS && (EV || EV_ERR) ? `<li><span class="label">出来事表</span> ${EV ? `読み込み済み <span class="muted">${Object.keys(EV.stores || {}).length}店・期間限定${(EV.fairs || []).length}件・販促${(EV.promos || []).length}件${(EV.promos || []).some(r => r[4] === '自動') ? `（うち「販促内容」の全体販促から読み取り${EV.promos.filter(r => r[4] === '自動').length}件）` : ''}</span>` : `<span class="neg">読めませんでした（${esc(EV_ERR)}）</span>`}</li>` : '')
       + (S.nps ? `<li><span class="label">NPS</span> ${esc(S.nps.name)} <span class="muted">${esc(S.nps.data.period)}・${Object.keys(S.nps.data.stores).length}店</span></li>` : '<li class="muted"><span class="label">NPS（訪問資料に使う）</span> なし</li>')
       + (S.mantaku ? `<li><span class="label">満卓率</span> ${esc(S.mantaku.name)} <span class="muted">${S.mantaku.data.latest ? ymTxt(S.mantaku.data.latest) + 'まで' : ''}・${Object.keys(S.mantaku.data.months).length}か月分</span></li>` : '<li class="muted"><span class="label">満卓率</span> なし</li>')
       + (JP || JP_ERR ? `<li><span class="label">JustPass</span> ${JP ? `${esc(JP.name || '')} <span class="muted">${(ks => ks.length ? `${ymTxt(ks[0])}〜${ymTxt(ks[ks.length - 1])}（直近3か月を使います）` : '')(Object.keys(JP.months).sort())}</span>` : `<span class="neg">読めませんでした（${esc(JP_ERR)}）</span>`}</li>` : '')
@@ -1484,6 +1484,26 @@ window.__mergeOk = true;
     // 出来事表：今月と前年同月の出来事・期間限定メニュー・販促
     if (!PLAN && EV && S && S.k != null) { const ym = `${Math.floor(S.k / 12)}-${String(S.k % 12 + 1).padStart(2, '0')}`;
       try { R.stores.forEach(st => { st.lines = st.lines.concat(storeEventLines(EV, st.code, ym)); }); R.area.lines = R.area.lines.concat(areaEventLines(EV, ym)); } catch (e) { console.warn('出来事の表示に失敗', e); } }
+    // 全体販促の効果：販促前（開始前の14日）と販促中を比べる。前の月の売上集計表・営業内訳詳細表も使う
+    if (!PLAN && EV && S && S.k != null && R.lastDate) try {
+      const ym = `${Math.floor(S.k / 12)}-${String(S.k % 12 + 1).padStart(2, '0')}`, ps = promosInMonth(EV, ym, R.lastDate, 4);
+      if (ps.length) {
+        const codes = new Set(R.stores.map(x => x.code)), pm = STORE && STORE.months && STORE.months[S.k - 1] ? visM(STORE.months[S.k - 1]) : null;
+        const rowsOf = m => m ? ((m.cur && m.cur.rows) || []) : [];
+        const rows = [...rowsOf(pm), ...((S.cur && S.cur.rows) || [])].filter(r => codes.has(r.code));
+        const pays = [...(pm && pm.pays ? pm.pays.rows : []), ...(S.pays ? S.pays.rows : [])].filter(r => codes.has(r.code));
+        const prevOf = m => m ? ((m.prev && m.prev.rows) || []) : [];
+        const pRows = [...prevOf(pm), ...((S.prev && S.prev.rows) || [])].filter(r => codes.has(r.code));
+        const nm = r => `${r[0]}（${r[1].slice(5).replace(/^0/, '').replace('/0', '/')}〜${r[2].slice(5).replace(/^0/, '').replace('/0', '/')}）`;
+        R.promoEffects = [];
+        ps.forEach(pr => {
+          const ef = promoEffect(pr, rows, pays, R.lastDate, pRows); if (!ef) return; R.promoEffects.push(ef);
+          const others = ps.filter(o => o !== pr).map(nm);
+          R.area.lines = R.area.lines.concat(promoEffectLines(ef, others));
+          R.stores.forEach(st => { const e2 = promoEffect(pr, rows.filter(r => r.code === st.code), pays.filter(r => r.code === st.code), R.lastDate, pRows.filter(r => r.code === st.code)); if (e2) st.lines = st.lines.concat(promoEffectLines(e2, []).map(x => ({ ...x, d: true }))); });
+        });
+        if (ps.length && !R.promoEffects.length) R.area.lines.push({ t: `・販促の効果：${ps.map(nm).join('、')}は、販促前（開始前の14日）の売上集計表がないため比べられません（前の月の売上集計表も入れると出ます）。`, d: true });
+      } } catch (e) { console.warn('販促の効果に失敗', e); }
     if (!PLAN) try { R.area.lines = summaryRows(areaSummary(R.area, R.stores)).concat(R.area.lines); } catch (e) { console.warn('エリアの要約に失敗', e); }
     // 曜日差込みの前年比（曜日差のスプレッドシート。月間の値なので、月が終わって全日そろったときだけ）
     R.stores.forEach(st => { st.wd = null; }); R.area.wd = null;
@@ -1879,8 +1899,8 @@ window.__mergeOk = true;
   const CM_SECTIONS = [
     ['シフト（パターンシフト）', /^(シフト表|登録人時|週の登録人時|曜日別の登録人時|最も少ない曜日|提出状況|未提出|必要人数|不足)/],
     ['課題と対策（下書き）', /^一番の課題|^対策|^目標/],
-    ['出来事・販促', /^(今月|前年同月)の(出来事|全体出来事|店舗販促)|^期間限定メニュー|^販促/],
-    ['NPS・QSCs', /^NPS|QSC/], ['JustPass（受付・キャンセル）', /^JustPass|^受付・キャンセル|^3か月の変化|^キャンセル最多/], ['PayPay（販促）', /PayPay/],
+    ['出来事・販促', /^(今月|前年同月)の(出来事|全体出来事|店舗販促)|^期間限定メニュー|^販促(?!の効果)/],
+    ['NPS・QSCs', /^NPS|QSC/], ['JustPass（受付・キャンセル）', /^JustPass|^受付・キャンセル|^3か月の変化|^キャンセル最多/], ['販促の効果', /^販促の効果/], ['PayPay（販促）', /PayPay/],
     ['前月の課題', /課題のその後|課題の.*状況/], ['着地見込み', /^着地見込み/], ['原価（予算差）', /値引後原価率|原価予算/], ['客数（前年比）', /^客数前年比/], ['満卓率', /^満卓率/], ['客数・客単価・値引', /要因分解|値引|誘客|客単価/],
     ['曜日・時間帯', /曜日|時間帯/], ['特異日・データ確認', /不振日|未達が大きかった日|上振れが大きかった日|売上0の日/],
     ['労働時間・雑給', /労働時間|雑給|勤務予定/], ['残業', /残業/], ['標準比', /標準比/], ['採用・定着', /勤務期間|戦力化|新規採用|退社|減り方|入社月/],

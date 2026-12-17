@@ -655,9 +655,106 @@ function extractEvents(XLSX, wb) {
       Object.entries(L.cols).forEach(([ym, c]) => { const t = txt(row[c]); if (t && !NONE.test(t)) (out.global[ym] = out.global[ym] || {})[lb] = t; }); }
     out.stores = storesOf(v, L); }
   const p = sheet('【販促内容】店舗'); if (p) out.storePromo = storesOf(p, layout(p));
+  // 全体販促（【販促内容】店舗の上の行「全体販促①〜⑤」）：月の列の文から日付と販促名を読み取る（「販促期間」シートにないものを足す）
+  const auto = [];
+  if (p) { const L = layout(p), end = L.mRow < 0 ? 0 : L.mRow;
+    for (let r = 0; r < end; r++) { const row = p[r] || []; if (!/全体販促/.test(txt(row[2]))) continue;
+      Object.entries(L.cols).forEach(([ym, c]) => { const t = txt(row[c]); if (t && !NONE.test(t)) parsePromoCell(t, ym).forEach(x => auto.push(x)); }); } }
   const list = (n, k) => (sheet(n) || []).slice(1).map(r => { const a = day(r[1]), b = day(r[2]); return txt(r[0]) && a && b ? [txt(r[0]), a.join('/'), b.join('/'), ...(k > 3 ? [txt(r[3])] : [])] : null; }).filter(Boolean);
   out.fairs = list('期間限定メニュー期間', 3); out.promos = list('販促期間', 4);
+  // 自動で読んだ販促は、「販促期間」シートに同じ開始日・似た名前のものがなければ足す（同じ販促が2つの月の列にあるときも1つに）
+  const nzP = t => String(t).normalize('NFKC').replace(/[\s（）()【】]/g, '').replace(/投函|実施|配信/g, '');
+  const near = (x, y) => +promoDate(x[1]) === +promoDate(y[1]) && (nzP(x[0]).includes(nzP(y[0]).slice(0, 3)) || nzP(y[0]).includes(nzP(x[0]).slice(0, 3)));
+  auto.forEach(x => { if (!out.promos.some(y => near(x, y))) out.promos.push(x); });
+  out.promos.sort((a, b) => promoDate(a[1]) - promoDate(b[1]));
   return out;
+}
+const promoDate = t => { const x = String(t).match(/(\d{4})\/(\d{1,2})\/(\d{1,2})/); return x ? new Date(+x[1], +x[2] - 1, +x[3]) : null; };
+/** 販促の種類（「販促期間」シートと同じ分け方） */
+function promoKind(n) {
+  if (/チラシ|折込|折り込み/.test(n)) return 'チラシ';
+  if (/CM|映画館|ウォーカー|テレビ|TV|ラジオ/i.test(n)) return 'CM・メディア';
+  if (/SNS|広告|YouTube|ドラマ|インスタ|Instagram|TikTok|X\s/i.test(n)) return 'SNS・Web広告';
+  if (/クーポン|割引|%|％|PayPay|リロ|U29|肉の日|再来店|優待/i.test(n)) return 'クーポン・割引';
+  return 'アプリ・キャンペーン';
+}
+/**
+ * 「【販促内容】店舗」の全体販促のセル（書き方がまちまち・箇条書き）から [販促名, 開始, 終了, 種類, '自動'] を読む。ym＝その列の年月（年を決めるのに使う）
+ * 例：「11/2~12/25 PayPayクーポン」「SNS販促 7/1~7/31」「1月10日～3月2日 チラシ投函」「7/28~30肉の日」「肉の日クーポン実施9/29・9/30」「10/中旬～11/31 リロクラブ10％」「9/2~SNSキャンペーン」（終わりがないときは月末まで）
+ */
+function parsePromoCell(text, ym) {
+  const [cy, cm] = ym.split('-').map(Number), out = [];
+  const yearOf = m => { let best = cy, bd = 99; [cy - 1, cy, cy + 1].forEach(y => { const d = Math.abs((y * 12 + m) - (cy * 12 + cm)); if (d < bd) { bd = d; best = y; } }); return best; };
+  const dayOf = t => t === '上旬' ? 5 : t === '中旬' ? 15 : t === '下旬' ? 25 : +t;
+  const fmt = (y, m, d) => { const last = new Date(y, m, 0).getDate(); return `${y}/${String(m).padStart(2, '0')}/${String(Math.min(d, last)).padStart(2, '0')}`; };
+  String(text).normalize('NFKC').split(/\n+/).map(x => x.trim()).filter(Boolean).forEach(line => {
+    const D = '(\\d{1,2})\\s*[\\/月]\\s*(\\d{1,2}|上旬|中旬|下旬)日?';
+    const re = new RegExp(D + '(?:\\s*[~〜～\\-ー]\\s*(?:(\\d{1,2})\\s*[\\/月]\\s*)?(\\d{1,2}|上旬|中旬|下旬)?日?)?' + '(?:\\s*[・,、]\\s*' + D + ')?');
+    const m = line.match(re); if (!m) return;
+    const m1 = +m[1], d1 = dayOf(m[2]); if (!(m1 >= 1 && m1 <= 12) || !(d1 >= 1)) return;
+    let m2, d2;
+    if (m[4]) { m2 = m[3] ? +m[3] : m1; d2 = dayOf(m[4]); }
+    else if (m[5]) { m2 = +m[5]; d2 = dayOf(m[6]); }   // 「9/29・9/30」
+    else if (/[~〜～\-ー]/.test(m[0])) { m2 = m1; d2 = 31; } // 「9/2~」：終わりがない → 月末まで
+    else { m2 = m1; d2 = d1; }                       // 1日だけ
+    const y1 = yearOf(m1), y2 = m2 < m1 ? y1 + 1 : y1;
+    let name = line.replace(m[0], ' ').replace(/^[\s:：・\-]+|[\s:：・\-]+$/g, '').replace(/\s+/g, ' ').replace(/実施$/, '').trim();
+    if (!name) return;
+    out.push([name, fmt(y1, m1, d1), fmt(y2, m2, d2), promoKind(name), '自動']);
+  });
+  return out;
+}
+/**
+ * 販促の効果：販促前（開始の前の14日）と販促中（開始〜終了、ただし分析した日まで）を比べる
+ * rows＝売上集計表の日別（前の月も含める）、pays＝営業内訳詳細表（PayPay の行）。客数前年比・1日あたり客数・客単価・PayPay比率
+ */
+function promoEffect(promo, rows, pays, lastDate, pRows) {
+  const a = promoDate(promo[1]), e = promoDate(promo[2]); if (!a || !e || a > lastDate) return null;
+  const b = e < lastDate ? e : lastDate, b0 = new Date(a.getTime() - 86400e3), a0 = new Date(a.getTime() - 14 * 86400e3);
+  const payDays = new Set((pays || []).filter(p => p.pay && p.date).map(p => p.code + '|' + +p.date)), payAll = new Set((pays || []).filter(p => p.date).map(p => p.code + '|' + +p.date));
+  // 前年：売上集計表の「客数前年」「売上前年」の列。なければ前年のファイルの364日前（同じ曜日）
+  const pk = {}; (pRows || []).forEach(r => { if (r.date) pk[r.code + '|' + +r.date] = r; });
+  const withP = r => { if (r.pCustPos > 0 || !pRows || !pRows.length) return r; const q = pk[r.code + '|' + (+r.date - 364 * 86400e3)] || pk[r.code + '|' + +new Date(r.date.getFullYear(), r.date.getMonth(), r.date.getDate() - 364)];
+    return q ? { ...r, pCustPos: q.cust, pSalesPos: q.sales } : r; };
+  const win = (x, y) => {
+    const rs = rows.filter(r => r.date >= x && r.date <= y && r.sales > 0).map(withP), days = new Set(rs.map(r => +r.date)).size;
+    if (!days) return null;
+    const S = k => sum(rs, r => r[k] || 0), cust = S('cust'), sales = S('sales');
+    const yr = rs.filter(r => r.pCustPos > 0), pc = sum(yr, r => r.pCustPos), ps = sum(yr.filter(r => r.pSalesPos > 0), r => r.pSalesPos);
+    const pr = rs.filter(r => payAll.has(r.code + '|' + +r.date)), pg = sum(pr, r => r.groups || 0);
+    const pp = sum((pays || []).filter(p => p.pay && p.date >= x && p.date <= y && pr.some(r => r.code === p.code && +r.date === +p.date)), p => p.count);
+    return { from: x, to: y, days, custDay: cust / days, up: cust ? sales / cust : null, custYoy: pc ? sum(yr, r => r.cust) / pc : null,
+      upYoy: pc && ps ? (sum(yr, r => r.sales) / sum(yr, r => r.cust)) / (ps / pc) : null, payShare: pr.length >= days * 0.6 && pg ? pp / pg : null, payDays: pr.length };
+  };
+  const before = win(a0, b0), during = win(a, b);
+  if (!before || !during || before.days < 5) return null;
+  return { name: promo[0], kind: promo[3] || promoKind(promo[0]), start: a, end: e, before, during, partial: e > lastDate, auto: promo[4] === '自動' };
+}
+/** 販促の効果のコメント。others＝同じ時期のほかの販促の名前（効果が混ざる） */
+function promoEffectLines(ef, others) {
+  if (!ef) return [];
+  const B = ef.before, D = ef.during, n = v => Math.round(v).toLocaleString('ja-JP');
+  const ptx = (x, y) => x != null && y != null ? `${pct(x)}→${pct(y)}（${pt(y - x)}）` : null;
+  const parts = [];
+  const cy = ptx(B.custYoy, D.custYoy); if (cy) parts.push(`客数前年比 ${cy}`);
+  parts.push(`1日あたり客数 ${n(B.custDay)}→${n(D.custDay)}人`);
+  if (B.up && D.up) parts.push(`客単価 ${n(B.up)}→${n(D.up)}円（${D.up - B.up >= 0 ? '+' : '▲'}${n(Math.abs(D.up - B.up))}円）`);
+  const py = ptx(B.payShare, D.payShare); if (py) parts.push(`PayPay比率 ${py}`); else if (D.payShare != null) parts.push(`PayPay比率（販促中）${pct(D.payShare)}`);
+  let v = '';
+  if (B.custYoy != null && D.custYoy != null) { const d = D.custYoy - B.custYoy;
+    v = d >= 0.02 ? '客数前年比が上がっており、来店増につながった可能性があります' : d <= -0.02 ? '客数前年比は下がっており、来店増は見られません' : '客数前年比はほぼ変わらず、来店増ははっきりしません';
+    if (B.payShare != null && D.payShare != null && D.payShare - B.payShare >= 0.03 && d < 0.02) v += '（PayPayの利用は増えたので、来店したお客様の支払いが切り替わった可能性）'; }
+  const md2 = d => `${d.getMonth() + 1}/${d.getDate()}`;
+  if (D.days < 7) v = (v ? v + '。' : '') + `販促中のデータがまだ${D.days}日のため参考値です`;
+  const L = [{ t: `・販促の効果：${ef.name}（${md2(ef.start)}〜${md2(ef.end)}${ef.partial ? `、${md2(D.to)}まで` : ''}）　販促前${B.days}日→販促中${D.days}日：${parts.join('、')}。${v ? v + '。' : ''}`, d: false }];
+  if (others && others.length) L.push({ t: `　※同じ時期のほかの販促：${others.join('、')}（効果が混ざります）。比べ方：販促前＝開始前の14日、前年比は売上集計表の「客数前年」。`, d: true });
+  return L;
+}
+/** その月に重なり、分析した日までに始まった全体販促（新しい順に最大 n 件） */
+function promosInMonth(EV, ym, lastDate, n) {
+  const [y, m] = ym.split('-').map(Number), s = new Date(y, m - 1, 1);
+  return ((EV && EV.promos) || []).filter(r => { const a = promoDate(r[1]), b = promoDate(r[2]); return a && b && a <= lastDate && b >= s; })
+    .sort((p, q) => promoDate(q[1]) - promoDate(p[1])).slice(0, n || 4);
 }
 const evYm = (ym, d) => { const [y, m] = ym.split('-').map(Number), k = y * 12 + m - 1 + d; return `${Math.floor(k / 12)}-${String(k % 12 + 1).padStart(2, '0')}`; };
 const evFlat = t => /^(特に)?(なし|無し)$|^特記(事項)?なし$/.test(String(t || '').trim()) ? '' : String(t || '').split(/\n+/).map(x => x.trim()).filter(Boolean).join('／');
@@ -3704,4 +3801,4 @@ function wdLines(lines, w) {
   });
   return out;
 }
-if (typeof module !== 'undefined') module.exports = { isJustpassBook, extractJustpass, jpSeries, justpassLines, laborHearingList, npsStaff, npsAnsTime, npsNameNz, mergeXlsxSheets, buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, extractStoreMaster, payAgg, payLines, parseHours, masterStd, setExYoy, yoyTxt, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { isJustpassBook, extractJustpass, jpSeries, justpassLines, laborHearingList, npsStaff, npsAnsTime, npsNameNz, mergeXlsxSheets, buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, extractStoreMaster, payAgg, payLines, parsePromoCell, promoEffect, promoEffectLines, promosInMonth, parseHours, masterStd, setExYoy, yoyTxt, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
