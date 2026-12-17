@@ -762,11 +762,11 @@ function promosInMonth(EV, ym, lastDate, n) {
   return ((EV && EV.promos) || []).filter(r => { const a = promoDate(r[1]), b = promoMeasureEnd(r); return a && b && a <= lastDate && b >= s; })
     .sort((p, q) => promoDate(q[1]) - promoDate(p[1])).slice(0, n || 4);
 }
-/** PayPay を出す月か：出来事表の PayPay の販促の期間と、その翌月（効果の確認）。出来事表がなければ出す */
+/** PayPay を出す月か：出来事表の PayPay の販促の期間の月だけ（実施中にポイントが戻る施策で、集客も実施中だけ）。出来事表がなければ出す */
 function payMonth(EV, ym) {
   if (!EV || !EV.promos) return true;
   const [y, m] = ym.split('-').map(Number), s = new Date(y, m - 1, 1), e = new Date(y, m, 0);
-  return EV.promos.filter(isPayPromo).some(r => { const a = promoDate(r[1]), b = promoDate(r[2]); if (!a || !b) return false; const b2 = new Date(b.getFullYear(), b.getMonth() + 2, 0); return a <= e && b2 >= s; });
+  return EV.promos.filter(isPayPromo).some(r => { const a = promoDate(r[1]), b = promoDate(r[2]); if (!a || !b) return false; return a <= e && b >= s; });
 }
 const evYm = (ym, d) => { const [y, m] = ym.split('-').map(Number), k = y * 12 + m - 1 + d; return `${Math.floor(k / 12)}-${String(k % 12 + 1).padStart(2, '0')}`; };
 const evFlat = t => /^(特に)?(なし|無し)$|^特記(事項)?なし$/.test(String(t || '').trim()) ? '' : String(t || '').split(/\n+/).map(x => x.trim()).filter(Boolean).join('／');
