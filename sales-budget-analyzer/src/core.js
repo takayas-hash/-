@@ -762,7 +762,7 @@ function extractMaster(XLSX, ws) {
 const NEW_MONTHS = 18;
 function extractStoreMaster(aoa, hr) {
   const H = aoa[hr].map(x => String(x == null ? '' : x).trim()), col = n => H.indexOf(n);
-  const C = { code: col('CODE'), short: col('店舗名(業態名なし)'), abbr: col('略称'), kind: col('直FC'), m: col('M'), am: col('AM'), block: col('ブロック'), company: col('経営企業名'), address: col('住所') };
+  const C = { code: col('CODE'), short: col('店舗名(業態名なし)'), abbr: col('略称'), kind: col('直FC'), m: col('M'), am: col('AM'), block: col('ブロック'), company: col('経営企業名'), address: col('住所'), tables: col('卓数'), seats: col('席数'), hWd: H.findIndex(x => /^営業時間[(（]平日/.test(x)), hHd: H.findIndex(x => /^営業時間[(（]土日/.test(x)) };
   let cNew = -1;
   for (let j = Math.max(0, C.m); C.m >= 0 && j < Math.min(H.length, C.m + 4); j++) {
     const vs = aoa.slice(hr + 1, hr + 200).map(r => String((r || [])[j] == null ? '' : r[j]).trim());
@@ -775,9 +775,27 @@ function extractStoreMaster(aoa, hr) {
     const code = v(r, C.code).replace(/\.0+$/, '').replace(/,/g, ''); if (!/^\d+$/.test(code) || +code === 0) continue;
     const flag = v(r, cNew), mo = parseFloat(v(r, C.m).replace(/,/g, '')), company = v(r, C.company), kind = v(r, C.kind);
     out.push({ code: String(+code), name: v(r, C.short) || v(r, C.abbr).replace(/^(焼肉)?きんぐ\s*/, ''), kind: kind === '直' ? '直営' : kind, company: company === '0' ? '' : company, am: v(r, C.am), block: v(r, C.block), lane: '', address: v(r, C.address), status: flag ? '営業中' : '',
-      isNew: flag === '新' || (flag !== '既' && (isNaN(mo) || mo <= NEW_MONTHS)), months: isNaN(mo) ? null : mo });
+      isNew: flag === '新' || (flag !== '既' && (isNaN(mo) || mo <= NEW_MONTHS)), months: isNaN(mo) ? null : mo,
+      tables: posNum(v(r, C.tables)), seats: posNum(v(r, C.seats)), mset: masterStd(v(r, C.tables), v(r, C.hWd), v(r, C.hHd)) });
   }
   return out;
+}
+const posNum = t => { const n = parseFloat(String(t || '').replace(/,/g, '')); return n > 0 ? n : null; };
+/** 営業時間「11:00 - 23:00」「11:00 - 15:00　17:00 - 23:00」→ { hours: 時間数, lunch: 15時より前に開くか }。読めなければ null */
+function parseHours(t) {
+  const segs = [...String(t || '').normalize('NFKC').matchAll(/(\d{1,2}):(\d{2})\s*[-~〜～]\s*(\d{1,2}):(\d{2})/g)];
+  if (!segs.length) return null;
+  let hours = 0, first = null;
+  segs.forEach(m => { const a = +m[1] + m[2] / 60; let b = +m[3] + m[4] / 60; if (b <= a) b += 24; hours += b - a; if (first == null || a < first) first = a; });
+  return hours > 0 && hours <= 24 ? { hours: Math.round(hours * 2) / 2, lunch: first < 15 } : null;
+}
+/** 店舗マスタから標準比の店舗設定（卓数・営業時間・ランチ営業）。T8台数・自動案内はマスタにないので入れない */
+function masterStd(tables, hWd, hHd) {
+  const o = {}, t = posNum(tables), w = parseHours(hWd), h = parseHours(hHd);
+  if (t && t < 100) o.tables = t; // 100以上は入力ミスとみなす（席数を入れたものなど）
+  if (w) { o.hoursWd = w.hours; o.lunchWd = w.lunch; }
+  if (h) { o.hoursHd = h.hours; o.lunchHd = h.lunch; }
+  return Object.keys(o).length ? o : null;
 }
 /** 既存前年比：新店（店舗マスタの「新」）を除いた前年比。x に exYoy・exCustYoy・newN・newNames を付ける */
 function setExYoy(x, ss) {
@@ -2003,6 +2021,9 @@ function combineStd(normal, lane) {
 }
 // 店舗設定の初期値（利用者の指定：自動案内あり・T8は2台）。店舗ごとに保存した設定があればそちらを使う
 const STD_DEFAULT = { lunchWd: false, lunchHd: true, auto: true, t8: 2, hoursWd: 6, hoursHd: 12 };
+const STD_KEYS = ['tables', 'hoursWd', 'hoursHd', 'lunchWd', 'lunchHd'];
+const STD_LABEL = { tables: '卓数', hoursWd: '営業時間 平日', hoursHd: '営業時間 休日', lunchWd: '平日ランチ営業', lunchHd: '休日ランチ営業' };
+const stdVal = (k, v) => typeof v === 'boolean' ? (v ? '○' : '×') : /^hours/.test(k) ? v + 'h' : String(v);
 /** 1日の標準時間（見込君「原本」シートの式と同じ）。type：1＝平日、2＝土日祝 */
 function stdHours(cust, type, st, tables, M, lane) {
   const rows = lane ? M.laneTables : M.tables; if (!rows || !rows.length || !tables) return null;
@@ -2029,7 +2050,9 @@ function analyzeStd(s, lab, L, std, settings, salesLast, rows) {
   rows = rows || [];
   const info = std.info[s.code] || {}, set = settings && settings[s.code];
   const lane = !!info.lane;
-  const st = { ...STD_DEFAULT, ...(set || {}) }, tables = (set && set.tables) || info.tables;
+  // 店舗設定：保存した設定 ＞ 店舗マスタ（卓数・営業時間・ランチ営業）＞ 初期値。卓数は 保存 ＞ 店舗マスタ ＞ 標準比マスタ
+  const ms = s.mset || null;
+  const st = { ...STD_DEFAULT, ...(ms || {}), ...(set || {}) }, tables = (set && set.tables) || (ms && ms.tables) || info.tables;
   if (lane) st.perCust = info.perCust;
   if (!tables) return { missing: true };
   if (lane ? !(std.laneTables && std.laneTables.length) : !(std.tables && std.tables.length)) return { missing: true, need: lane ? 'lane' : 'normal' };
@@ -2064,7 +2087,8 @@ function analyzeStd(s, lab, L, std, settings, salesLast, rows) {
   const mo = mo0 + 1, br = (std.budget[s.code] || {})[mo] ?? null;
   const landStd = SH(all), landH = H(all);
   const r = {
-    settings: st, custom: !!set, tables, lane, budgetRate: br, days,
+    settings: st, custom: !!set, fromMaster: !set && !!ms, mset: ms, seats: s.seats || null, tables, lane, budgetRate: br, days,
+    masterDiff: set && ms ? STD_KEYS.filter(k => ms[k] != null && set[k] != null && ms[k] !== set[k]).map(k => ({ k, set: set[k], master: ms[k] })) : [],
     cutStd: SH(past), cutHours: H(past), cutCust: C(past), cutRate: SH(past) ? H(past) / SH(past) : null,
     landStd, landHours: landH, landCust: C(all), landRate: landStd ? landH / landStd : null,
     remDays: days.filter(d => !d.done && d.hours > 0).length, noPlanDays: days.filter(d => d.noPlan).length, complete: ok.length === days.length,
@@ -2171,7 +2195,9 @@ function stdLines(x, ctx) {
   if (x.noPlanDays) out.push({ t: `　※計画の労働時間がない${x.noPlanDays}日は着地見込みに含めていません。`, d: true });
   const bad = x.weeks.filter(w => w.n >= 3 && w.rate != null && w.rate >= 1.05).sort((a, b) => b.rate - a.rate)[0];
   if (bad) out.push({ t: `　週別で最も高いのは${md(bad.from)}〜${md(bad.to)}の${p0(bad.rate)}${bad.done ? '' : '（見込みを含む）'}。`, d: true });
-  if (!x.custom) out.push({ t: `　※店舗設定（ランチ営業・${x.lane ? '' : 'T8台数・'}営業時間${x.lane ? '' : '・自動案内'}）が初期値のままです。「人」タブの店舗詳細で確認してください。`, d: true });
+  if (x.fromMaster) { if (!x.lane) out.push({ t: `　※卓数・営業時間・ランチ営業は店舗マスタから自動で入れています。T8台数・自動案内は初期値（T8 ${x.settings.t8}台・自動案内${x.settings.auto ? 'あり' : 'なし'}）です。`, d: true }); }
+  else if (!x.custom) out.push({ t: `　※店舗設定（ランチ営業・${x.lane ? '' : 'T8台数・'}営業時間${x.lane ? '' : '・自動案内'}）が初期値のままです。「人」タブの店舗詳細で確認してください。`, d: true });
+  if (x.masterDiff && x.masterDiff.length) out.push({ t: `　※保存した店舗設定が店舗マスタと違います：${x.masterDiff.map(d => `${STD_LABEL[d.k]} 設定${stdVal(d.k, d.set)}・マスタ${stdVal(d.k, d.master)}`).join('、')}。営業時間が変わった場合は「人」タブの店舗詳細で直してください。`, d: true });
   return out;
 }
 
@@ -2629,7 +2655,7 @@ function analyze(curRows, prevRows, extra) {
   }
   // 店舗情報（経営企業名・担当AM）を付ける
   const master = extra.master && extra.master.length ? Object.fromEntries(extra.master.map(m => [m.code, m])) : null;
-  if (master) stores.forEach(s => { const m = master[s.code]; if (m) { s.company = m.company; s.am = m.am; s.block = m.block; s.isNew = !!m.isNew; s.openMonths = m.months == null ? null : m.months; } });
+  if (master) stores.forEach(s => { const m = master[s.code]; if (m) { s.company = m.company; s.am = m.am; s.block = m.block; s.isNew = !!m.isNew; s.openMonths = m.months == null ? null : m.months; s.mset = m.mset || null; s.seats = m.seats || null; } });
   setExYoy(area, stores);
   // 理論差（概算）＝仕入率−理論原価率
   stores.concat([area]).forEach(s => { s.gapRate = s.buyRate != null && s.costRate != null ? s.buyRate - s.costRate : null; s.pGapRate = s.pBuyRate != null && s.pCostRate != null ? s.pBuyRate - s.pCostRate : null; });
@@ -2719,7 +2745,8 @@ function analyze(curRows, prevRows, extra) {
       area.laborLines.push({ t: `・標準比：${labor.cut ? `実績${p0(A.cutRate)}（${cutTxt}）${labor.cut < labor.N ? `、着地見込み${p0(A.landRate)}` : ''}` : `勤務予定どおりなら${p0(A.landRate)}`}${A.budgetRate != null ? `（予算標準比${p0(A.budgetRate)}）` : ''}。${ws.length > 1 ? `予算標準比を最も上回る見込みの店：${rk.filter(s => s.std.budgetRate != null && s.std.over > 0).slice(0, 3).map(s => `${s.name}${p0(s.std.landRate)}（予算${p0(s.std.budgetRate)}、${hrs0(s.std.over * 60)}超過）`).join('、') || 'なし'}。` : ''}`, d: false });
       area.laborLines.push({ t: `・標準比（平日・土日祝別）：${btTxt}。`, d: false });
       if (A.planRate != null) area.laborLines.push({ t: `・計画標準比（店長の客数予測×計画労働時間）：${p0(A.planRate)}。これからの日で予算標準比を超える計画：${A.overDays}日（${ws.filter(s => (s.std.overDays || []).length).sort((a, b) => b.std.overDays.length - a.std.overDays.length).slice(0, 4).map(s => `${s.name}${s.std.overDays.length}日`).join('、') || 'なし'}）${A.fcAcc != null ? `。客数の実績は予測の${p0(A.fcAcc)}` : ''}。`, d: false });
-      if (ws.some(s => !s.std.custom)) area.laborLines.push({ t: `　※店舗設定が初期値のままの店：${ws.filter(s => !s.std.custom).map(s => s.name).join('、')}。`, d: true });
+      if (ws.some(s => !s.std.custom && !s.std.fromMaster)) area.laborLines.push({ t: `　※店舗設定が初期値のままの店：${ws.filter(s => !s.std.custom && !s.std.fromMaster).map(s => s.name).join('、')}。`, d: true });
+      if (ws.some(s => s.std.masterDiff && s.std.masterDiff.length)) area.laborLines.push({ t: `　※保存した店舗設定が店舗マスタ（卓数・営業時間）と違う店：${ws.filter(s => s.std.masterDiff && s.std.masterDiff.length).map(s => s.name).join('、')}。`, d: true });
     } else if (std) area.laborLines.push({ t: '・標準比：標準比マスタに対象店の卓数がありません。', d: false });
     if (labor.hasWage && fs.length > 1) {
       const rate = s => s.labor.wageless ? null : s.fc ? s.labor.landCost / s.fc.landing : sameCut ? s.labor.cost / s.sales : null;
@@ -3630,4 +3657,4 @@ function wdLines(lines, w) {
   });
   return out;
 }
-if (typeof module !== 'undefined') module.exports = { isJustpassBook, extractJustpass, jpSeries, justpassLines, laborHearingList, npsStaff, npsAnsTime, npsNameNz, mergeXlsxSheets, buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, extractStoreMaster, setExYoy, yoyTxt, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { isJustpassBook, extractJustpass, jpSeries, justpassLines, laborHearingList, npsStaff, npsAnsTime, npsNameNz, mergeXlsxSheets, buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, extractStoreMaster, parseHours, masterStd, setExYoy, yoyTxt, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
