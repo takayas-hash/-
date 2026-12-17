@@ -189,8 +189,27 @@ function setupAMR() {
     sh.getRange('AA27').setFormula('=' + cfgRef + '$E$' + row);
     done.push(st.sheet);
   });
+  if (linkCoverMonth_(ss)) done.push('表紙（〇月度売上報告）');
   SpreadsheetApp.getUi().alert('初期設定が完了しました。\n数式を付け替えたシート: ' + done.join('、') +
     '\n\n次に「② 曜日差・近隣趨勢・全体趨勢を更新」を実行してください。');
+}
+
+// 表紙の「〇月度売上報告」を対象年月（AMR設定 B3）に連動させる。
+// 「表紙」で始まるシートから「月度売上報告」を含むセルを探して数式にする（すでに数式なら何もしない）。
+function linkCoverMonth_(ss) {
+  const ym = "'" + CFG_SHEET + "'!$B$3";
+  const f = '=IFERROR(VALUE(RIGHT(TO_TEXT(' + ym + '),2))&"月度売上報告","月度売上報告")';
+  let linked = false;
+  ss.getSheets().filter(sh => /^表紙/.test(sh.getName())).forEach(sh => {
+    const rg = sh.getRange(1, 1, Math.min(sh.getMaxRows(), 60), Math.min(sh.getMaxColumns(), 30));
+    const vals = rg.getDisplayValues(), fx = rg.getFormulas();
+    vals.forEach((row, r) => row.forEach((v, c) => {
+      if (!/月度売上報告/.test(v)) return;
+      if (fx[r][c].indexOf(CFG_SHEET) < 0) sh.getRange(r + 1, c + 1).setFormula(f);
+      linked = true;
+    }));
+  });
+  return linked;
 }
 
 // ============================================================
@@ -272,6 +291,7 @@ function importManagementSheet_(silent) {
   }
 
   if (yymm) cfg.getRange(C.yymm).setValue(yymm);
+  linkCoverMonth_(ss);
   cfg.getRange(C.lastImport).setValue(file.getName() + '（' + Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm') + '）');
 
   // ファイル名の年月と違えば注意を出す
