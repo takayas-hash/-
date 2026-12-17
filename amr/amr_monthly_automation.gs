@@ -68,6 +68,7 @@ function onOpen() {
     .addItem('④ 値引表を値引実績CSVから集計', 'importDiscount')
     .addItem('⑤ コメント作成（空欄のみ）', 'generateCommentsBlankOnly')
     .addItem('⑤ コメント作成（上書き）', 'generateCommentsOverwrite')
+    .addItem('⑥ 語調チェック（オーナー様向けの言葉づかい）', 'checkTone')
     .addSeparator()
     .addItem('0. 初期設定（設定シート作成・数式付け替え）', 'setupAMR')
     .addItem('Claude APIキーを設定', 'setApiKey')
@@ -88,6 +89,7 @@ function runMonthlyAll() {
   log.push(importDiscount_());
   SpreadsheetApp.flush();
   log.push(generateComments_(true));
+  log.push(checkTone_());
   ui.alert('完了', log.join('\n\n'), ui.ButtonSet.OK);
 }
 
@@ -101,6 +103,8 @@ function generateCommentsOverwrite() {
   if (ui.alert('確認', '全店のコメント欄を上書きします。よろしいですか？', ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
   ui.alert(generateComments_(true));
 }
+
+function checkTone() { SpreadsheetApp.getUi().alert(checkTone_()); }
 
 function setApiKey() {
   const ui = SpreadsheetApp.getUi();
@@ -643,15 +647,17 @@ function generateComments_(overwrite) {
     }
     if (!c) c = ruleComments_(d);
 
-    const wrote = [];
+    const wrote = [], warns = [];
     [['sales', d.cells.sales], ['cost', d.cells.cost], ['labor', d.cells.labor], ['summary', d.cells.summary]].forEach(([k, a1]) => {
       if (!a1) return;
       const cell = sh.getRange(a1);
       if (!overwrite && String(cell.getValue()).trim() !== '') return;
       cell.setValue(c[k]);
       wrote.push(a1);
+      toneIssues_(c[k]).forEach(t => warns.push('  ⚠ ' + a1 + ' 語調: ' + t));
     });
     logs.push('・' + st.sheet + '（' + how + '）: ' + (wrote.length ? wrote.join(', ') + ' に書き込み' : '書き込みなし（記入済み）'));
+    logs.push.apply(logs, warns);
   });
   return '⑤ コメント作成\n' + logs.join('\n');
 }
@@ -889,6 +895,8 @@ function claudeComments_(d, apiKey, examples) {
     '- 時間帯別は前年割れ・前年超えの帯を具体的な％で書き、課題の曜日・時間帯を特定する。趨勢の比較は「自店の曜日差抜き趨勢」と「FC既存店曜日差抜き前年比」で行う。\n' +
     '- 文字数: sales 190字以内、cost 60字前後、labor 70字前後、summary 250字前後で2段落（結果→課題→お願い事項）。\n' +
     '- summary は「いつもお世話になっております。」で始め、今月の指導内容と矛盾させない。NPSの数値は使わない。\n' +
+    '- オーナー様向けのビジネス文書とする。「〜しましょう」「〜てまいりましょう」などの呼びかけ・勧誘、「〜してください」の命令形、「！」は使わず、「〜いただきますようお願い申し上げます」「〜をお願いいたします」で結ぶ。尊敬語と謙譲語を混ぜない（×健闘されております）。\n' +
+    '- 5店舗で同じ文型にならないよう、良い点から入る／課題から入る／逆接で組み立てるなど構成を変える。\n' +
     '# 数値データ\n' + facts + '\n' +
     (examples ? '# 文体見本（他店の既存コメント。長さと言い回しを合わせる）\n' + examples + '\n' : '');
 
@@ -928,6 +936,52 @@ function claudeComments_(d, apiKey, examples) {
   const out = JSON.parse(text);
   if (d.cells.summaryHasGreetingCell) out.summary = out.summary.replace(/^(いつも)?お世話になっております。\n?/, '');
   return out;
+}
+
+// ============================================================
+// ⑥ 語調チェック（オーナー様向けのビジネス文書になっているか）
+// ============================================================
+// 呼びかけ・勧誘・命令・くだけた表現・敬語の混在を検出する（自動では直さず、場所と言い換え例を知らせる）
+const TONE_RULES = [
+  { re: /ましょう/, hint: '「〜しましょう」は呼びかけ → 「〜いただきますようお願い申し上げます」' },
+  { re: /しよう|いこう|やろう|頑張ろう|がんばろう/, hint: '勧誘の口語 → 「〜をお願いいたします」' },
+  { re: /(して|って|て|で)ください/, hint: '命令形 → 「〜いただきますようお願いいたします」' },
+  { re: /頑張って|がんばって/, hint: '励ましの口語 → 「お取り組みいただきますよう」' },
+  { re: /[！!]/, hint: '「！」はビジネス文書では使わない' },
+  { re: /(よね|ですね|ますね|ね。|よ。)/, hint: '話し言葉の語尾 → 「です」「ます」で言い切る' },
+  { re: /され(ており|ておりま)/, hint: '尊敬語と謙譲語の混在 → 「されています」' },
+  { re: /(すごく|とても良かった|やばい|めっちゃ|ちゃんと|しっかりめ)/, hint: 'くだけた表現 → 「大変」「確実に」など' },
+];
+
+function toneIssues_(text) {
+  const t = String(text || '');
+  const out = [];
+  TONE_RULES.forEach(r => {
+    const m = t.match(r.re);
+    if (m) {
+      const i = m.index;
+      out.push('…' + t.slice(Math.max(0, i - 12), i + m[0].length + 4).replace(/\n/g, ' ') + '…  ' + r.hint);
+    }
+  });
+  return out;
+}
+
+// 各AMRシートのK列のコメント欄（売上・原価・人件費・総評。手直しやチャットで仕上げた文も対象）を点検する。
+// 「◆」で始まる指導内容は臨店報告書の転記なので対象外。
+function checkTone_() {
+  const ss = SpreadsheetApp.getActive();
+  const logs = [];
+  getStores_().forEach(st => {
+    const sh = ss.getSheetByName(st.sheet);
+    if (!sh) return;
+    const vals = sh.getRange('K1:K60').getValues();
+    vals.forEach((r, i) => {
+      const t = String(r[0]);
+      if (t.length < 20 || /^(◆|【|\s)/.test(t)) return;
+      toneIssues_(t).forEach(x => logs.push('・' + st.sheet + ' K' + (i + 1) + ': ' + x));
+    });
+  });
+  return '⑥ 語調チェック\n' + (logs.length ? logs.join('\n') : '問題は見つかりませんでした（呼びかけ・命令形・口語・敬語の混在なし）。');
 }
 
 // ============================================================
