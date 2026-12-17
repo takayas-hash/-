@@ -651,9 +651,14 @@ function ruleComments_(d) {
   const stdOver = (d.stdWeekday > 100) || (d.stdHoliday > 100);
   const stdTxt = '平日' + fmt_(d.stdWeekday, 1) + '％、休日' + fmt_(d.stdHoliday, 1) + '％';
   let l;
+  // 100％を超えた方だけを「超過」として挙げる（例：平日101.4％が超過、休日は79.3％）
+  const overParts = [], okParts = [];
+  [['平日', d.stdWeekday], ['休日', d.stdHoliday]].forEach(([k, x]) => (x > 100 ? overParts : okParts).push(k + fmt_(x, 1) + '％'));
+  const overTxt = overParts.length === 2 ? '標準比も平日' + fmt_(d.stdWeekday, 1) + '％、休日' + fmt_(d.stdHoliday, 1) + '％と超過しています。'
+                                         : '標準比は' + overParts.join('') + 'が超過しています（' + okParts.join('') + '）。';
   if (d.laborDiff > 0 && !stdOver) l = '人件費は標準比' + stdTxt + 'と適正ですが、' + (vsB < 100 ? '売上未達で' : '') + '予算を' + fmt_(lab, 2) + '％上回りました。';
-  else if (d.laborDiff > 0) l = '人件費は予算を' + fmt_(lab, 2) + '％上回り、標準比も' + stdTxt + 'と超過しています。';
-  else if (stdOver) l = '人件費は予算を' + fmt_(lab, 2) + '％下回りましたが、標準比は' + stdTxt + 'と超過しています。';
+  else if (d.laborDiff > 0) l = '人件費は予算を' + fmt_(lab, 2) + '％上回り、' + overTxt;
+  else if (stdOver) l = '人件費は予算を' + fmt_(lab, 2) + '％下回りましたが、' + overTxt.replace('標準比も', '標準比は');
   else l = '人件費は予算内に収まり、標準比も' + stdTxt + 'と適正です。';
   const opPct = d.op.vsBudget * 100;
   const opLoss = d.op.actual < 0;   // 営業赤字のときは「予算の-30％」ではなく金額で表現
