@@ -1194,7 +1194,7 @@ window.__mergeOk = true;
       + (JP || JP_ERR ? `<li><span class="label">JustPass</span> ${JP ? `${esc(JP.name || '')} <span class="muted">${(ks => ks.length ? `${ymTxt(ks[0])}〜${ymTxt(ks[ks.length - 1])}（直近3か月を使います）` : '')(Object.keys(JP.months).sort())}</span>` : `<span class="neg">読めませんでした（${esc(JP_ERR)}）</span>`}</li>` : '')
       + (Object.keys(LEDGER).length ? `<li><span class="label">元帳</span> ${(ks => ks.length > 2 ? `${Number(ks[0].slice(5, 7))}月〜${Number(ks[ks.length - 1].slice(5, 7))}月の${ks.length}か月分` : ks.map(k => esc(LEDGER[k].name)).join('・'))(Object.keys(LEDGER).sort())} <span class="muted">（元帳タブで見られます。毎月8日ごろ、前の月の分が増えます）</span></li>` : '')
       + (S.pl ? `<li><span class="label">損益（予算）</span> ${esc(S.pl.name)} <span class="muted">${S.pl.rows.length}店・実績は${(r => r ? r.replace('-', '年').replace(/^(\d+年)0?/, '$1') + '月' : 'なし')(S.pl.rows.reduce((m, r) => r.lastAct > m ? r.lastAct : m, ''))}まで</span></li>` : '<li class="muted"><span class="label">損益（原価・雑給の予算）</span> なし</li>')
-      + (S.master ? `<li><span class="label">店舗情報</span> ${esc(S.master.name)} <span class="muted">${S.master.rows.length}店・FC企業${new Set(S.master.rows.filter(r => r.company).map(r => r.company)).size}社</span></li>` : '<li class="muted"><span class="label">店舗情報（FC企業別に使う）</span> なし</li>')
+      + (S.master ? `<li><span class="label">店舗情報</span> ${esc(S.master.name)} <span class="muted">${S.master.rows.length}店・FC企業${new Set(S.master.rows.filter(r => r.company).map(r => r.company)).size}社${S.master.rows.some(r => r.isNew != null) ? `・新店${S.master.rows.filter(r => r.isNew).length}店（既存前年比から除く）` : ''}</span></li>` : '<li class="muted"><span class="label">店舗情報（FC企業別に使う）</span> なし</li>')
       + ((S.invFiles || []).length ? `<li><span class="label">原価管理表</span> ${S.invFiles.map(x => esc(x.name)).join('、')} <span class="muted">${sum(S.invFiles, x => x.rows.length)}店・${fmtYM(S.invFiles[0].rows)}</span></li>` : '<li class="muted"><span class="label">原価管理表</span> なし</li>');
     $('savedAt').textContent = GAS ? `読み込み ${fmtTime(new Date(S.savedAt))}` : `保存日時 ${fmtTime(new Date(S.savedAt))}`;
     $('saved').querySelector('p').hidden = !!GAS;
@@ -1392,7 +1392,9 @@ window.__mergeOk = true;
           if (!rows.length) continue; // 担当の店が1つも入っていないファイル
           ST.pl = { name: files.length > 1 ? `${files[0]} ほか${files.length - 1}ファイル` : (files[0] || g.name), rows, file: g.file, mtime: Math.max(...rows.map(r => r.mtime || 0)) };
         }
-        else if (g.master) { if (!(opt.fresh && ST.master && (ST.master.mtime || 0) >= (g.mtime || 0))) ST.master = { name: g.name, rows: g.master, file: g.file, mtime: g.mtime }; }
+        else if (g.master) { // 事業部の店舗マスタ（既／新のあるもの）を「店舗情報」より優先。同じ種類なら新しい方
+          const rk = rows => rows && rows.some(r => r.isNew != null) ? 1 : 0, o = ST.master, gr = rk(g.master), or = o ? rk(o.rows) : -1;
+          if (!o || gr > or || (gr === or && !(opt.fresh && (o.mtime || 0) >= (g.mtime || 0)))) ST.master = { name: g.name, rows: g.master, file: g.file, mtime: g.mtime }; }
         else if (g.wage) {
           // いちばん新しい月の時給データを使う（月がわからないときは更新日時の新しい方）
           const ymW = x => (x && x.rows && x.rows[0] && x.rows[0].ym) || '', nw = { name: g.name, rows: g.wage, file: g.file, mtime: g.mtime }, cw = ST.wage;
@@ -1685,7 +1687,8 @@ window.__mergeOk = true;
     $('areaTitle').textContent = `${R.titleLabel}（${R.stores.length}店）`;
     $('kpis').innerHTML = kpi('売上', man(a.sales), `予算 ${man(a.budget)}`) + kpi('予算比', pct(a.rate), `差額 ${sman(a.diff)}`, cls(a.diff))
       + kpi('客数要因', sman(a.custEff), `客数予算比 ${pct(a.custRate)}`, cls(a.custEff)) + kpi('単価要因', sman(a.upEff), `客単価 ${yen(a.up)}`, cls(a.upEff))
-      + kpi('達成店舗', `${okN}／${R.stores.length}店`, a.yoy ? `売上前年比 ${pct(a.yoy)}` : '')
+      + kpi('達成店舗', `${okN}／${R.stores.length}店`, a.yoy ? `売上前年比 ${pct(a.yoy)}${a.newN && a.exYoy != null ? '（新店込み）' : ''}` : '')
+      + (a.newN && a.exYoy != null ? kpi('既存前年比', pct(a.exYoy), `新店${a.newN}店を除く・新店込み ${pct(a.yoy)}${a.exCustYoy != null ? `・既存客数 ${pct(a.exCustYoy)}` : ''}`, a.exYoy >= 1 ? 'pos' : 'neg') : '')
       + (a.custYoy ? kpi('客数前年比', pct(a.custYoy), `前年差 ${sppl(a.cust - a.pCust)}・売上前年比 ${pct(a.yoy)}${a.wd && a.wd.cAdj != null ? `・曜日差込み ${pct(a.wd.cAdj)}` : ''}`, a.custYoy >= 1 ? 'pos' : 'neg') : '')
       + fcKpis(a.fc, `達成見込み ${R.stores.filter(s => s.fc && s.fc.landDiff >= 0).length}／${R.stores.filter(s => s.fc).length}店`);
     setCmt('areaComment', commentText(a.lines, detail), detail === 'sum' && a.lines.some(l => l.m));
@@ -1696,7 +1699,7 @@ window.__mergeOk = true;
       + rows.map(s => `<tr class="pick" tabindex="0" data-code="${esc(s.code)}" aria-selected="${s.code === cur}"><td>${esc(s.name)}</td>${R.multiArea ? `<td class="muted">${esc(s.area)}</td>` : ''}<td><span class="pill ${s.diff >= 0 ? 'ok' : 'ng'}">${s.diff >= 0 ? '達成' : '未達'}</span></td>
         <td class="n">${man(s.sales)}</td><td class="n ${cls(s.diff)}">${pct(s.rate)}</td><td class="n ${cls(s.diff)}">${sman(s.diff)}</td>
         <td><span class="bar" style="width:${Math.round(Math.abs(s.diff) / maxAbs * 110)}px;background:var(${s.diff < 0 ? '--neg' : '--pos'})"></span></td>${a.fc ? fcCells(s.fc) : ''}
-        <td class="n ${cls(s.custEff)}">${sman(s.custEff)}</td><td class="n ${cls(s.upEff)}">${sman(s.upEff)}</td><td class="n">${pct(s.custRate)}</td><td class="n">${yen(s.up)}</td><td class="n">${p2(s.discRate)}</td>${hasPD ? `<td class="n">${s.hasPrev && s.pDiscRate != null ? pt2(s.discRate - s.pDiscRate) : '－'}</td>` : ''}${hasDB ? (s.discBudget != null ? `<td class="n muted">${p2(s.discBudget)}</td><td class="n ${s.discRate > s.discBudget ? 'neg' : 'pos'}"><b>${cpt(s.discRate - s.discBudget)}</b></td>` : '<td class="n muted" colspan="2">損益なし</td>') : ''}<td class="n ${s.custYoy == null ? '' : s.custYoy >= 1 ? 'pos' : 'neg'}"><b>${pct(s.custYoy)}</b></td><td class="n">${pct(s.yoy)}</td></tr>`).join('') + '</tbody>';
+        <td class="n ${cls(s.custEff)}">${sman(s.custEff)}</td><td class="n ${cls(s.upEff)}">${sman(s.upEff)}</td><td class="n">${pct(s.custRate)}</td><td class="n">${yen(s.up)}</td><td class="n">${p2(s.discRate)}</td>${hasPD ? `<td class="n">${s.hasPrev && s.pDiscRate != null ? pt2(s.discRate - s.pDiscRate) : '－'}</td>` : ''}${hasDB ? (s.discBudget != null ? `<td class="n muted">${p2(s.discBudget)}</td><td class="n ${s.discRate > s.discBudget ? 'neg' : 'pos'}"><b>${cpt(s.discRate - s.discBudget)}</b></td>` : '<td class="n muted" colspan="2">損益なし</td>') : ''}<td class="n ${s.custYoy == null ? '' : s.custYoy >= 1 ? 'pos' : 'neg'}"><b>${pct(s.custYoy)}</b></td><td class="n">${pct(s.yoy)}${s.isNew ? ' <span class="small muted">新店</span>' : ''}</td></tr>`).join('') + '</tbody>';
     $('storeTbl').querySelectorAll('tr.pick').forEach(tr => {
       const go = () => { cur = tr.dataset.code; render(); $('storeCard').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); };
       tr.addEventListener('click', go); tr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
@@ -1718,7 +1721,7 @@ window.__mergeOk = true;
       + kpi('客数要因', sman(s.custEff), `客数 ${s.cust.toLocaleString('ja-JP')}人（予算比${pct(s.custRate)}）`, cls(s.custEff))
       + kpi('単価要因', sman(s.upEff), `客単価 ${yen(s.up)}（予算${syen(s.up - s.bUp)}）`, cls(s.upEff))
       + (s.hasPrev && s.pCust ? kpi('客数前年比', pct(s.custYoy), `${Math.round(s.cust).toLocaleString('ja-JP')}人・前年差 ${sppl(s.cust - s.pCust)}${s.wd && s.wd.cAdj != null ? `・曜日差込み ${pct(s.wd.cAdj)}` : ''}`, s.custYoy >= 1 ? 'pos' : 'neg') : '')
-      + kpi('売上前年比', pct(s.yoy), s.hasPrev ? `客単価前年比 ${s.pUp ? pct(s.up / s.pUp) : '－'}${s.wd && s.wd.sAdj != null ? `・曜日差込み ${pct(s.wd.sAdj)}` : ''}` : '前年データなし')
+      + kpi('売上前年比', pct(s.yoy), s.isNew ? `新店（${s.openMonths != null ? `開店${s.openMonths}か月` : '開店18か月以内'}）：前年は比べにくい` : s.hasPrev ? `客単価前年比 ${s.pUp ? pct(s.up / s.pUp) : '－'}${s.wd && s.wd.sAdj != null ? `・曜日差込み ${pct(s.wd.sAdj)}` : ''}` : '前年データなし')
       + fcKpis(s.fc);
     setCmt('storeComment', commentText(s.lines, detail), detail === 'sum' && s.lines.some(l => l.m));
     const fu = R.follow && R.follow.stores[s.code];
@@ -2179,7 +2182,7 @@ window.__mergeOk = true;
     const kp = (l, v, sub, c) => `<div class="kpi"><div class="label">${l}</div><div class="v ${c || ''}">${v}</div>${sub ? `<div class="small muted">${sub}</div>` : ''}</div>`;
     // 1ページ目：売上
     const yc = yb === 'cust' && s.hasPrev && s.pCust;
-    const k1 = kp('売上', man(s.sales), `予算 ${man(s.budget)}`) + kp('予算比', pct(s.rate), sman(s.diff), cls(s.diff)) + (s.yoy ? kp('売上前年比', pct(s.yoy), `前年 ${man(s.pSales)}`, s.yoy >= 1 ? 'pos' : 'neg') : '')
+    const k1 = kp('売上', man(s.sales), `予算 ${man(s.budget)}`) + kp('予算比', pct(s.rate), sman(s.diff), cls(s.diff)) + (s.yoy ? kp('売上前年比', pct(s.yoy), `前年 ${man(s.pSales)}${s.isNew ? '・新店' : ''}`, s.yoy >= 1 ? 'pos' : 'neg') : '')
       + (yc ? kp('客数前年比', pct(s.custYoy), `${Math.round(s.cust).toLocaleString('ja-JP')}人・前年差 ${sppl(s.cust - s.pCust)}`, s.custYoy >= 1 ? 'pos' : 'neg')
         : kp('客数', `${Math.round(s.cust).toLocaleString('ja-JP')}人`, s.custYoy ? `客数前年比 ${pct(s.custYoy)}` : `客数予算比 ${pct(s.custRate)}`)) + kp('客単価', yen(s.up), s.pUp ? `客単価前年比 ${pct(s.up / s.pUp)}（前年 ${yen(s.pUp)}）` : '')
       + (s.fc ? kp('着地見込み', man(s.fc.landing), `予算比 ${pct(s.fc.landRate)}`, cls(s.fc.landDiff)) : '');
@@ -2319,7 +2322,7 @@ window.__mergeOk = true;
       + dtKp('客数', `${Math.round(s.cust).toLocaleString('ja-JP')}人`, `予算比 ${pct(s.custRate)}${s.custYoy ? `・前年比 ${pct(s.custYoy)}` : ''}`)
       + dtKp('客単価', yen(s.up), s.pUp ? `前年 ${yen(s.pUp)}` : '')
       + dtKp('客数要因', sman(s.custEff), '', cls(s.custEff)) + dtKp('単価要因', sman(s.upEff), '', cls(s.upEff))
-      + (s.yoy ? dtKp('売上前年比', pct(s.yoy), `前年 ${man(s.pSales)}`, s.yoy >= 1 ? 'pos' : 'neg') : '')
+      + (s.yoy ? dtKp('売上前年比', pct(s.yoy), `前年 ${man(s.pSales)}${s.isNew ? '・新店' : ''}`, s.yoy >= 1 ? 'pos' : 'neg') : '')
       + (yc ? dtKp('客数前年比', pct(s.custYoy), sppl(s.cust - s.pCust), s.custYoy >= 1 ? 'pos' : 'neg') : '');
     const heatOk = byCust => s.hasPrev && s.grid.some(r => r.some(c => (byCust ? c.custYoyDay : c.yoyDay) != null)); // 時間帯のデータがなければ出さない
     const jx = JP ? jpSeries(JP, s.code, jpYm(), 3) : [];
@@ -2488,7 +2491,7 @@ window.__mergeOk = true;
     // 1. 結果（確定した月。なければ途中の月）
     const r = c0 || c1, rl = c0 ? L0 : L1;
     const ng = r.stores.filter(x => x.diff < 0).sort((a, b) => a.diff - b.diff);
-    const res = [li(`売上 <b>${man(r.sales)}</b>／予算比 <b>${pct(r.rate)}</b>（${sman(r.diff)}）${r.yoy ? `／売上前年比 <b>${pct(r.yoy)}</b>` : ''}`, r.diff >= 0 ? 'ok' : 'ng'),
+    const res = [li(`売上 <b>${man(r.sales)}</b>／予算比 <b>${pct(r.rate)}</b>（${sman(r.diff)}）${r.newN && r.exYoy != null ? `／既存前年比 <b>${pct(r.exYoy)}</b>（新店込み ${pct(r.yoy)}）` : r.yoy ? `／売上前年比 <b>${pct(r.yoy)}</b>` : ''}`, r.diff >= 0 ? 'ok' : 'ng'),
       li(`予算達成 <b>${r.okN}店／${r.stores.length}店</b>${ng.length ? `　未達：${ng.slice(0, 3).map(x => `${nm(x)} ${pct(x.rate)}`).join('、')}${ng.length > 3 ? ` ほか${ng.length - 3}店` : ''}` : ''}`, ng.length ? 'ng' : 'ok')];
     const big = Math.abs(r.custEff) >= Math.abs(r.upEff) ? ['客数', r.custEff, `客数予算比 ${pct(r.custRate)}`] : ['客単価', r.upEff, `客単価 ${yen(r.up)}`];
     res.push(li(`予算差の主な要因は<b>${big[0]}</b>（${sman(big[1])}・${big[2]}）`, big[1] >= 0 ? 'ok' : 'ng'));
@@ -2522,7 +2525,7 @@ window.__mergeOk = true;
     if (c1) series.push({ name: L1, color: v => v >= 1 ? RPC.pos : RPC.neg, vals: codes.map(c => st1[c] ? st1[c].rate : null) });
     const chart = rpBars(cats, series, v => Math.round(v * 100) + '%', { ref: 1, label: '店舗別の予算比' });
     const kp = (l, v, sub, c) => `<div class="kpi"><div class="label">${l}</div><div class="v ${c || ''}">${v}</div>${sub ? `<div class="small muted">${sub}</div>` : ''}</div>`;
-    const kpis = (c0 ? kp(`${L0} 売上`, man(c0.sales), `予算 ${man(c0.budget)}`) + kp(`${L0} 予算比`, pct(c0.rate), sman(c0.diff), cls(c0.diff)) + (c0.yoy ? kp(`${L0} 売上前年比`, pct(c0.yoy), '', c0.yoy >= 1 ? 'pos' : 'neg') : '') + kp(`${L0} 達成店`, `${c0.okN}／${c0.stores.length}店`) : '')
+    const kpis = (c0 ? kp(`${L0} 売上`, man(c0.sales), `予算 ${man(c0.budget)}`) + kp(`${L0} 予算比`, pct(c0.rate), sman(c0.diff), cls(c0.diff)) + (c0.newN && c0.exYoy != null ? kp(`${L0} 既存前年比`, pct(c0.exYoy), `新店込み ${pct(c0.yoy)}`, c0.exYoy >= 1 ? 'pos' : 'neg') : c0.yoy ? kp(`${L0} 売上前年比`, pct(c0.yoy), '', c0.yoy >= 1 ? 'pos' : 'neg') : '') + kp(`${L0} 達成店`, `${c0.okN}／${c0.stores.length}店`) : '')
       + (c1 ? kp(`${L1} 予算比`, pct(c1.rate), sman(c1.diff), cls(c1.diff)) + (c1.fc ? kp(`${L1} 着地見込み`, man(c1.fc.landing), `予算比 ${pct(c1.fc.landRate)}`, cls(c1.fc.landDiff)) : '') : '');
     const per = [c0 ? `${L0}の結果` : '', c1 ? `${L1}（〜${c1.stores[0] ? R1.lastDate.getMonth() + 1 + '/' + R1.lastDate.getDate() : ''}）の進捗` : ''].filter(Boolean).join('・');
     const ams = [...new Set(r.stores.map(x => x.am).filter(Boolean))].join('・');
@@ -3095,10 +3098,10 @@ window.__mergeOk = true;
     const a = X.area, nS = sum(cs, c => c.stores.length), okC = cs.filter(c => c.diff >= 0).length;
     $('areaTitle').textContent = `FC企業別（${cs.length}社・${nS}店）`;
     $('kpis').innerHTML = kpi('FC売上', man(a.sales), `予算 ${man(a.budget)}`) + kpi('予算比', pct(a.rate), `差額 ${sman(a.diff)}`, cls(a.diff))
-      + kpi('達成企業', `${okC}／${cs.length}社`, `達成店舗 ${sum(cs, c => c.okN)}／${nS}店`) + kpi('前年比', pct(a.yoy), a.custYoy ? `客数前年比 ${pct(a.custYoy)}` : '')
+      + kpi('達成企業', `${okC}／${cs.length}社`, `達成店舗 ${sum(cs, c => c.okN)}／${nS}店`) + (a.newN && a.exYoy != null ? kpi('既存前年比', pct(a.exYoy), `新店${a.newN}店を除く・新店込み ${pct(a.yoy)}`) : kpi('前年比', pct(a.yoy), a.custYoy ? `客数前年比 ${pct(a.custYoy)}` : ''))
       + fcKpis(a.fc, `達成見込み ${cs.filter(c => c.fc && c.fc.landDiff >= 0).length}／${cs.filter(c => c.fc).length}社`);
-    setCmt('areaComment', [`【FC企業別】${cs.length}社・${nS}店：予算達成${okC}社／未達${cs.length - okC}社。FC計の予算比${pct(a.rate)}（${sman(a.diff)}）${a.yoy ? `・前年比${pct(a.yoy)}` : ''}。`]
-      .concat(cs.map(c => `・${c.name}：${c.stores.length}店で予算比${pct(c.rate)}（${sman(c.diff)}）${c.yoy ? `・前年比${pct(c.yoy)}` : ''}${c.fc ? `・着地見込み${pct(c.fc.landRate)}` : ''}。予算達成${c.okN}／${c.stores.length}店。`)).join('\n'));
+    setCmt('areaComment', [`【FC企業別】${cs.length}社・${nS}店：予算達成${okC}社／未達${cs.length - okC}社。FC計の予算比${pct(a.rate)}（${sman(a.diff)}）${yoyTxt(a) ? `・${yoyTxt(a)}` : ''}。`]
+      .concat(cs.map(c => `・${c.name}：${c.stores.length}店で予算比${pct(c.rate)}（${sman(c.diff)}）${yoyTxt(c) ? `・${yoyTxt(c)}` : ''}${c.fc ? `・着地見込み${pct(c.fc.landRate)}` : ''}。予算達成${c.okN}／${c.stores.length}店。`)).join('\n'));
     const hasFcst = cs.some(c => c.fc), maxAbs = Math.max(1, ...cs.map(c => Math.abs(c.diff)));
     const costTxt = c => c.inv ? pt(c.inv.gap) : c.gapRate != null ? pt(c.gapRate) : '－';
     $('storeTbl').innerHTML = `<thead><tr><th>経営企業</th><th>担当AM</th><th class="n">店舗</th><th>判定</th><th class="n">売上</th><th class="n">予算比</th><th class="n">予算差</th><th style="min-width:120px"></th>${hasFcst ? '<th class="n">着地見込み</th><th class="n">着地予算比</th>' : ''}<th class="n">達成店舗</th><th class="n">客数要因</th><th class="n">単価要因</th><th class="n">前年比</th><th class="n">客数前年比</th><th class="n">原価率理論差</th></tr></thead><tbody>`
@@ -4044,7 +4047,7 @@ window.__mergeOk = true;
     const m2 = t.replace(/,/g, '').match(/(\d+(?:\.\d+)?)/); // 「入社1か月」など、途中の数字
     return m2 && !/^[^\d]{3,}/.test(t) ? parseFloat(m2[1]) : t;
   };
-  const isPinned = tr => tr.classList.contains('tot') || tr.cells.length === 1 || /^(合計|月間|累計|対象店平均|全体|誘客計|直営既存店|直営全店|FC全店|エリア全体)/.test((tr.cells[0] || {}).textContent || '') || /全体（表示中/.test(tr.textContent);
+  const isPinned = tr => tr.classList.contains('tot') || tr.cells.length === 1 || /^(合計|月間|累計|対象店平均|全体|誘客計|直営既存店|直営全店|FC全店|エリア既存店|エリア全体)/.test((tr.cells[0] || {}).textContent || '') || /全体（表示中/.test(tr.textContent);
   /** 見出しのセル → 表の何列目か（2段の見出し・横に結合したセルも数える） */
   function headCol(th) {
     const rows = [...th.closest('thead').rows], grid = [];

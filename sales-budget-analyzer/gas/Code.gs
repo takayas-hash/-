@@ -19,7 +19,7 @@ const BLOCK_COMMON_RE = /共通$/;                  // ブロックのフォル�
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = 'dd42acf';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '65dac6c';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -768,6 +768,12 @@ function masterValuesRead_(id) {
  * amKey＝担当AMの名字（最初の空白の前）、amFull＝空白を除いたフルネーム。どちらも MGR_NZ で比べやすくしたもの
  */
 function masterStores_() {
+  if (MASTER_MEMO_.stores) return MASTER_MEMO_.stores;
+  // 共通フォルダの店舗マスタ（「20261211_マスタ.xlsx」など）がいちばん新しいので先に使う。なければ・読めなければ出来事表のマスタ
+  try { const r = storeMaster_(); if (r && r.length) return (MASTER_MEMO_.stores = r); } catch (e) { MASTER_MEMO_.smErr = e && e.message || String(e); }
+  return (MASTER_MEMO_.stores = eventsMasterStores_());
+}
+function eventsMasterStores_() {
   const id = PropertiesService.getScriptProperties().getProperty('EVENTS_SHEET_ID') || EVENTS_SHEET_DEFAULT;
   const v = masterValues_(id), h = v[0].map(x => String(x).replace(/^\[\d+\]\s*/, '').replace(/（表示）$/, '').trim());
   const col = n => h.indexOf(n), cCode = col('店舗コード'), cName = col('店舗名'), cKind = col('直営・FC'), cOpen = col('開店状態'), cAm = col('担当AM'), cMgr = col('店長'), cCo = col('経営企業名');
@@ -775,6 +781,96 @@ function masterStores_() {
   return v.slice(1).filter(r => r[cCode]).map(r => { const am = String(r[cAm] || '').normalize('NFKC').trim();
     return { code: String(r[cCode]).trim(), store: cName >= 0 ? String(r[cName]).replace(/^焼肉きんぐ/, '').replace(/店$/, '') : '', kind: cKind >= 0 ? r[cKind] : '', am: r[cAm],
       amKey: MGR_NZ(am.split(/\s+/)[0]), amFull: MGR_NZ(am), manager: String(r[cMgr]).trim(), co: cCo >= 0 ? String(r[cCo] || '').trim() : '', open: cOpen < 0 ? '営業中' : String(r[cOpen]) }; });
+}
+/* ===== 店舗マスタ（共通フォルダの「YYYYMMDD_マスタ.xlsx」。事業部が配る最新の店舗一覧）=====
+   1行目＝列番号、2行目＝見出し（CODE・略称・直FC・開店日（見出しは基準日）・M（開店からの月数）・（見出しなし：既／新）・AM・ブロック・店長名・経営企業名…）
+   変えるときはスクリプト プロパティ STORE_MASTER_ID（ファイルのID）。空なら共通フォルダのいちばん新しい「…マスタ.xlsx」 */
+const STORE_MASTER_RE = /^(\d{6,8}[_＿\s-]*)?(店舗)?マスタ[^/]*\.xls[xm]$/i;
+const NEW_MONTHS = 18; // 既／新の列が空のとき：開店から18か月以内を新店とみなす
+function storeMasterFile_() {
+  const id = PropertiesService.getScriptProperties().getProperty('STORE_MASTER_ID');
+  if (id) return DriveApp.getFileById(id);
+  const t = folderTree_(); if (!t.common) return null;
+  const it = DriveApp.getFolderById(t.common).getFiles(); let best = null, bk = '';
+  while (it.hasNext()) { const f = it.next(), n = f.getName(); if (!STORE_MASTER_RE.test(n)) continue;
+    const k = (n.match(/^\d{6,8}/) || ['0'])[0].padEnd(8, '0') + '_' + ('000000000000000' + f.getLastUpdated().getTime()).slice(-15);
+    if (k > bk) { bk = k; best = f; } }
+  return best;
+}
+/** xlsx の1枚目（「マスタ」があればそのシート）を2次元配列（文字列）で。Excel を開かずに中の XML を読む */
+function xlsxValues_(blob, sheetName) {
+  const files = Utilities.unzip(blob.setContentType('application/zip')), by = {};
+  files.forEach(b => { by[b.getName()] = b; });
+  const txt = n => by[n] ? by[n].getDataAsString('UTF-8') : '';
+  const dec = t => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, d) => String.fromCharCode(+d)).replace(/&amp;/g, '&');
+  const ss = []; txt('xl/sharedStrings.xml').replace(/<si>([\s\S]*?)<\/si>/g, (_, si) => { let v = ''; si.replace(/<t(?: [^>]*)?>([^<]*)<\/t>/g, (__, t) => { v += t; return ''; }); ss.push(dec(v)); return ''; });
+  let path = 'xl/worksheets/sheet1.xml';
+  const wbx = txt('xl/workbook.xml'), m = sheetName && wbx.match(new RegExp('<sheet [^>]*name="' + sheetName + '"[^>]*r:id="([^"]+)"'));
+  if (m) { const r = txt('xl/_rels/workbook.xml.rels').match(new RegExp('Id="' + m[1] + '"[^>]*Target="([^"]+)"')) || txt('xl/_rels/workbook.xml.rels').match(new RegExp('Target="([^"]+)"[^>]*Id="' + m[1] + '"'));
+    if (r) path = 'xl/' + r[1].replace(/^\/?xl\//, '').replace(/^\//, ''); }
+  const col = a => { let n = 0; for (let i = 0; i < a.length; i++) n = n * 26 + a.charCodeAt(i) - 64; return n - 1; };
+  const out = [];
+  txt(path).replace(/<row [^>]*?r="(\d+)"[^>]*>([\s\S]*?)<\/row>/g, (_, rn, body) => {
+    const row = [];
+    body.replace(/<c r="([A-Z]+)\d+"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g, (__, c, attr, inner) => {
+      if (!inner) return ''; const t = (attr.match(/t="(\w+)"/) || [])[1], v = (inner.match(/<v>([^<]*)<\/v>/) || [])[1];
+      row[col(c)] = t === 's' ? ss[+v] : t === 'inlineStr' ? dec((inner.match(/<t[^>]*>([^<]*)<\/t>/) || ['', ''])[1]) : v == null ? '' : dec(v);
+      return ''; });
+    out[+rn - 1] = row; return ''; });
+  for (let i = 0; i < out.length; i++) if (!out[i]) out[i] = [];
+  return out;
+}
+/** 店舗マスタの全行：[{ code, store, kind, am, amKey, amFull, manager, co, open, block, isNew }]。キャッシュ（6時間・ファイルが変われば読み直す） */
+function storeMaster_() {
+  const f = storeMasterFile_(); if (!f) return null;
+  const cache = CacheService.getScriptCache(), ck = 'smaster_v1_' + f.getId() + '_' + f.getLastUpdated().getTime();
+  const hit = cacheGetBig_(cache, ck);
+  const pack = hit ? JSON.parse(hit) : storeMasterRead_(f);
+  if (!hit) cachePutBig_(cache, ck, JSON.stringify(pack), 21600);
+  return pack.map(x => { const am = String(x[3] || '').normalize('NFKC').trim();
+    return { code: x[0], store: x[1], kind: x[2], am: x[3], amKey: MGR_NZ(am.split(/\s+/)[0]), amFull: MGR_NZ(am), manager: x[4], co: x[5], open: x[6] ? '営業中' : '開店前', block: x[7], isNew: !!x[8], src: f.getName() }; });
+}
+function storeMasterRead_(f) {
+  const v = xlsxValues_(f.getBlob(), 'マスタ');
+  let hr = -1; for (let i = 0; i < Math.min(v.length, 10); i++) if ((v[i] || []).some(x => String(x).trim() === 'CODE')) { hr = i; break; }
+  if (hr < 0) throw new Error('店舗マスタ（' + f.getName() + '）に「CODE」の見出しがありません');
+  const H = v[hr].map(x => String(x == null ? '' : x).trim()), col = n => H.indexOf(n);
+  const cCode = col('CODE'), cShort = col('店舗名(業態名なし)'), cAbbr = col('略称'), cKind = col('直FC'), cM = col('M'), cAm = col('AM'), cBlk = col('ブロック'), cMgr = col('店長名'), cCo = col('経営企業名');
+  if (cAm < 0 || cMgr < 0) throw new Error('店舗マスタ（' + f.getName() + '）に「AM・店長名」の列が見つかりません');
+  // 開店日の列＝見出しが基準日（数字）で、Mの左。既／新の列＝見出しが空で、Mの右
+  const cOpen = cM > 0 && /^\d{5}(\.\d+)?$/.test(H[cM - 1]) ? cM - 1 : -1, ref = cOpen >= 0 ? +H[cOpen] : null;
+  let cNew = -1; for (let j = Math.max(0, cM); j < Math.min(H.length, cM + 4); j++) { const vs = v.slice(hr + 1, hr + 200).map(r => String((r || [])[j] || '').trim()); if (vs.some(x => x === '既') && vs.every(x => x === '' || x === '既' || x === '新')) { cNew = j; break; } }
+  const g = (r, c) => c >= 0 && r[c] != null ? String(r[c]).trim() : '';
+  const out = [];
+  v.slice(hr + 1).forEach(r => {
+    const code = g(r, cCode).replace(/\.0+$/, ''); if (!code || !/^\d+$/.test(code) || +code === 0) return;
+    const od = cOpen >= 0 ? parseFloat(g(r, cOpen)) : NaN, flag = g(r, cNew), open = !isNaN(od) ? !(ref && od > ref) : flag !== '', mo = parseFloat(g(r, cM));
+    const isNew = flag === '新' || (flag !== '既' && (isNaN(mo) || mo <= NEW_MONTHS));
+    const co = g(r, cCo);
+    out.push([String(+code), g(r, cShort) || g(r, cAbbr).replace(/^(焼肉)?きんぐ\s*/, ''), g(r, cKind) === '直' ? '直営' : g(r, cKind), g(r, cAm), g(r, cMgr), co === '0' ? '' : co, open ? 1 : 0, g(r, cBlk), isNew ? 1 : 0]);
+  });
+  return out;
+}
+/** CacheService は1件100KBまでなので、大きい値は分けて入れる */
+function cachePutBig_(cache, key, s, sec) {
+  const n = Math.ceil(s.length / 90000), o = {}; o[key] = String(n);
+  for (let i = 0; i < n; i++) o[key + '_' + i] = s.slice(i * 90000, (i + 1) * 90000);
+  try { cache.putAll(o, sec); } catch (e) { /* 入らなくても続ける */ }
+}
+function cacheGetBig_(cache, key) {
+  const n = +cache.get(key); if (!n) return null;
+  const ks = []; for (let i = 0; i < n; i++) ks.push(key + '_' + i);
+  const got = cache.getAll(ks); let s = ''; for (const k of ks) { if (got[k] == null) return null; s += got[k]; }
+  return s;
+}
+/** 新店の店舗コード（店舗マスタの「新」）。読めなければ空 */
+function newStoreCodes_() { try { return masterStores_().filter(r => r.isNew).map(r => r.code); } catch (e) { return []; } }
+/** 店舗マスタの読み取りを確かめる（手で実行） */
+function checkStoreMaster() {
+  const f = storeMasterFile_(); Logger.log('店舗マスタ：' + (f ? f.getName() : 'なし（出来事表のマスタを使います）'));
+  const r = masterStores_(); Logger.log((r[0] && r[0].src ? '読んだ：' + r[0].src : '出来事表のマスタ' + (MASTER_MEMO_.smErr ? '（店舗マスタのエラー：' + MASTER_MEMO_.smErr + '）' : '')) + '　' + r.length + '店・営業中' + r.filter(x => x.open === '営業中').length + '店・新店' + r.filter(x => x.isNew).length + '店');
+  folderTree_().areas.forEach(a => { const am = String(a.name).replace(/エリア$/, ''), l = r.filter(x => amIs_(x, am) && x.open === '営業中');
+    Logger.log(a.name + '：' + l.length + '店' + (l.some(x => x.isNew) ? '（新店：' + l.filter(x => x.isNew).map(x => x.code + x.store).join('・') + '）' : '')); });
 }
 /** 担当AMが am（エリアのフォルダ名から「エリア」を除いたもの）と同じ店か。名字かフルネームが完全に同じときだけ（「菅」と「菅原」は別） */
 const amIs_ = (r, am) => { const k = MGR_NZ(am); return !!k && (r.amKey === k || r.amFull === k); };
