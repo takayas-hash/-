@@ -480,7 +480,7 @@ function writeGuidance_(sh, month, prevItems, todayItems) {
   const labels = [month + '月の指導内容', (month % 12 + 1) + '月の指導内容'];
   const lists = [prevItems, todayItems];
   const out = [];
-  let carried = 0;
+  let carried = 0, rephrased = 0;
 
   // 前回指摘の実施策が空欄のとき：前月AMR（このファイルのコピー元）の同じタイトルの文を引き継ぎ、（要確認）を付ける
   //   1回目の実行 … 下段（前月の「M月の指導内容」）に前月の指導文が残っている
@@ -515,11 +515,37 @@ function writeGuidance_(sh, month, prevItems, todayItems) {
     sh.getRange('K' + (h + 1)).setValue(labels[slot]);
     cells.forEach((r, i) => {
       const it = lists[slot][i];
-      sh.getRange('K' + (r + 1)).setValue(it ? '◆' + it.title + (it.body ? '\n' + it.body : '') : '');
+      let body = it ? it.body : '';
+      if (body) { const b2 = businessize_(body); if (b2 !== body) { body = b2; rephrased++; } }
+      sh.getRange('K' + (r + 1)).setValue(it ? '◆' + it.title + (body ? '\n' + body : '') : '');
     });
     out.push(labels[slot] + ' ' + lists[slot].length + '件');
   });
-  return out.join('、') + (carried ? '（実施策が空欄の' + carried + '件は前月の文を引き継ぎ' + NEEDS_REVIEW + '）' : '');
+  return out.join('、') + (carried ? '（実施策が空欄の' + carried + '件は前月の文を引き継ぎ' + NEEDS_REVIEW + '）' : '') +
+    (rephrased ? '（' + rephrased + '件をオーナー様向けの言い回しに自動変換）' : '');
+}
+
+// ---------- 指導内容の自動言い換え（店長様向けの臨店報告書 → オーナー様向けのAMR） ----------
+// 機械的に直せる表現だけを置き換える。判断が必要なもの（「頑張って」など）は残し、⑥語調チェックで知らせる。
+const ASK = 'いただきますようお願いいたします';
+const REPHRASE_RULES = [
+  [/お願いたします/g, 'お願いいたします'],                                  // 誤字
+  [/[！!]+/g, '。'],                                                       // 感嘆符
+  [/。(?=[。）\)])/g, ''],                                                  // 「。。」「。）」の重複を整理
+  [/ないでください/g, 'ないようお願いいたします'],                            // 否定の依頼
+  [/てあげてください/g, 'て' + ASK],                                        // 教えてあげてください → 教えていただきますよう…
+  [/([てで])ください/g, '$1' + ASK],                                       // 進めてください → 進めていただきますよう…
+  [/([ごお][^\s、。「」（）]{1,8}?)ください/g, '$1' + ASK],                  // ご確認ください → ご確認いただきますよう…
+  [/てまいりましょう/g, 'て' + ASK],                                        // つなげてまいりましょう
+  [/ていきましょう/g, 'て' + ASK],                                          // 進めていきましょう
+  [/([しえけせてねめれげべ])ましょう/g, '$1て' + ASK],                        // 目指しましょう・揃えましょう（て形が確実な活用のみ）
+  [/お願いします/g, 'お願いいたします'],
+];
+
+function businessize_(text) {
+  let t = String(text || '');
+  REPHRASE_RULES.forEach(([re, to]) => { t = t.replace(re, to); });
+  return t;
 }
 
 // ============================================================
