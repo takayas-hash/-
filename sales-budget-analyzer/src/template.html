@@ -639,6 +639,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     </div>
     <div class="stack" data-tab="promo" hidden>
     <div id="peBox" hidden><h3>販促の効果（販促前の14日と比べて）</h3><p class="small muted" style="margin:2px 0 8px">客数前年比で比べます（季節・曜日の影響を除くため）。+2pt以上＝来店増の可能性、▲2pt以上＝来店増は見られない。CM・メディアは放送後1か月までを検証期間にします。同じ時期に複数の販促があると効果は混ざります。</p><div class="tbl"><table id="peTbl"></table></div></div>
+    <div id="flyerBox" hidden><h3>チラシの回収率</h3><div class="tbl"><table id="flyerTbl"></table></div><p class="small muted">配布部数＝出来事表「【販促内容】店舗」の当店の欄に書かれた部数（全体チラシの開始月）。回収＝営業内訳詳細表の値引で名前に「チラシ」があるものの件数（開始日〜クーポン期限）。営業内訳詳細表がないときは、出来事表に書かれた回収数を使います。</p></div>
     <div id="payBox" hidden><h3>PayPay（事業部の販促）</h3><div class="tbl"><table id="payTbl"></table></div><p class="small muted">会計数＝営業内訳詳細表のPayPayの件数。比率＝PayPayの会計数÷組数（会計数の目安）。PayPayの販促を実施している月だけ出します。</p></div>
     <div id="promoNone" class="muted" hidden>この月は販促のデータがありません。出来事表の全体販促と、前の月の売上集計表（販促前の比較用）・営業内訳詳細表（PayPay）を入れると表示します。</div>
     </div>
@@ -1516,6 +1517,16 @@ window.__mergeOk = true;
     // 販促（PayPay・販促の効果・出来事表の販促）は「販促」タブへ。売上分析のコメント・詳細版からは外す
     { const isP = l => !l.m && PROMO_LINE_RE.test(l.t || '');
       [...R.stores, R.area].forEach(x => { if (!x || !Array.isArray(x.lines)) return; x.promoLines = x.lines.filter(isP).map(l => ({ ...l, d: false })); x.lines = x.lines.filter(l => !isP(l)); }); }
+    // チラシの回収率：出来事表の店舗販促に書かれた配布部数 ÷ 営業内訳詳細表の値引「チラシ」の件数（クーポン期限まで）
+    R.area.flyer = null; R.stores.forEach(st => { st.flyer = null; });
+    if (!PLAN && EV && S && S.k != null && R.lastDate) try {
+      const ym = `${Math.floor(S.k / 12)}-${String(S.k % 12 + 1).padStart(2, '0')}`, pm = STORE && STORE.months && STORE.months[S.k - 1] ? visM(STORE.months[S.k - 1]) : null;
+      const pays = [...(pm && pm.pays ? pm.pays.rows : []), ...(S.pays ? S.pays.rows : [])];
+      R.stores.forEach(st => { const f = flyerStat(EV, st.code, ym, pays, R.lastDate); if (!f) return; st.flyer = f; (st.promoLines = st.promoLines || []).push(...flyerLines(f)); });
+      const fa = flyerArea(R.stores);
+      if (fa) { R.area.flyer = fa; R.area.promoLines = (R.area.promoLines || []).concat(flyerLines(fa, R.stores)); }
+      else if (R.stores.some(st => st.flyer)) R.area.promoLines = (R.area.promoLines || []).concat([{ t: `・チラシの回収率：出来事表に配布部数がある店が${R.stores.filter(st => st.flyer).length}店あります。営業内訳詳細表（値引の「チラシ」）を入れると回収率が出ます。`, d: false }]);
+    } catch (e) { console.warn('チラシの回収率に失敗', e); }
     if (!PLAN) try { R.area.lines = summaryRows(areaSummary(R.area, R.stores)).concat(R.area.lines); } catch (e) { console.warn('エリアの要約に失敗', e); }
     // 曜日差込みの前年比（曜日差のスプレッドシート。月間の値なので、月が終わって全日そろったときだけ）
     R.stores.forEach(st => { st.wd = null; }); R.area.wd = null;
@@ -3562,17 +3573,20 @@ window.__mergeOk = true;
   }
   function renderPromo() {
     const A = R.area, pp = A.paypay, E = R.promoEffects || [];
-    $('storeTblTitle').textContent = '店舗別 販促（PayPay・販促の効果）';
+    $('storeTblTitle').textContent = '店舗別 販促（PayPay・チラシ回収率・販促の効果）';
     const n0 = v => v == null ? '－' : Math.round(v).toLocaleString('ja-JP'), dy = e => e.before.custYoy != null && e.during.custYoy != null ? e.during.custYoy - e.before.custYoy : null;
     $('kpis').innerHTML = (pp ? kpi('PayPay会計数', `${n0(pp.count)}件`, `${pp.n}店・1会計 ${pp.avg ? yen(pp.avg) : '－'}`) + kpi('PayPay比率', pct(pp.share), pp.pShare != null ? `前年 ${pct(pp.pShare)}（${pt(pp.share - pp.pShare)}）` : '会計数÷組数', pp.pShare != null ? (pp.share >= pp.pShare ? 'pos' : 'neg') : '') : '')
+      + (fl => fl ? kpi('チラシ回収率', `${(fl.uses / fl.count * 100).toFixed(2)}%`, `回収${n0(fl.uses)}件÷配布${n0(fl.count)}部（${fl.n}店）`) : '')(A.flyer)
       + E.map(e => { const d = dy(e); return kpi(`${esc(e.name)}`, d == null ? '－' : pt(d), `客数前年比 ${pct(e.before.custYoy)}→${pct(e.during.custYoy)}`, d == null ? '' : d >= 0.02 ? 'pos' : d <= -0.02 ? 'neg' : ''); }).join('');
     setCmt('areaComment', commentText(A.promoLines || [], detail) || '出来事表の全体販促と、前の月の売上集計表・営業内訳詳細表を入れると、販促の効果とPayPayを表示します。');
     const names = E.map(e => e.name), effOf = (s, nm) => (s.promoEffects || []).find(e => e.name === nm);
-    const rows = [...R.stores].sort((x, y) => ((y.paypay || {}).share ?? -1) - ((x.paypay || {}).share ?? -1));
-    $('storeTbl').innerHTML = `<thead><tr><th>店舗</th>${R.multiArea ? '<th>営業部</th>' : ''}${pp ? '<th class="n">PayPay会計数</th><th class="n">PayPay比率</th><th class="n">前年</th>' : ''}${names.map(n => `<th class="n">${esc(n)}<div class="small muted">客数前年比の変化</div></th>`).join('')}</tr></thead><tbody>`
+    const hasF = R.stores.some(x => x.flyer), fr = x => x.flyer && x.flyer.uses != null ? x.flyer.uses / x.flyer.count : -1;
+    const rows = [...R.stores].sort((x, y) => pp ? ((y.paypay || {}).share ?? -1) - ((x.paypay || {}).share ?? -1) : fr(y) - fr(x));
+    $('storeTbl').innerHTML = `<thead><tr><th>店舗</th>${R.multiArea ? '<th>営業部</th>' : ''}${pp ? '<th class="n">PayPay会計数</th><th class="n">PayPay比率</th><th class="n">前年</th>' : ''}${hasF ? '<th class="n">チラシ配布</th><th class="n">回収</th><th class="n">回収率</th>' : ''}${names.map(n => `<th class="n">${esc(n)}<div class="small muted">客数前年比の変化</div></th>`).join('')}</tr></thead><tbody>`
       + rows.map(s => { const p = s.paypay;
         return `<tr class="pick" tabindex="0" data-code="${esc(s.code)}" aria-selected="${s.code === cur}"><td>${esc(s.name)}</td>${R.multiArea ? `<td class="muted">${esc(s.area)}</td>` : ''}`
           + (pp ? (p ? `<td class="n">${n0(p.count)}</td><td class="n"><b>${pct(p.share)}</b></td><td class="n muted">${pct(p.pShare)}</td>` : '<td class="n muted" colspan="3">なし</td>') : '')
+          + (hasF ? (f => f ? `<td class="n">${n0(f.count)}部${f.joint ? '<div class="small muted">連名</div>' : ''}</td><td class="n">${f.uses == null ? '－' : n0(f.uses) + '件'}${f.src === 'memo' ? '<div class="small muted">出来事表</div>' : ''}</td><td class="n"><b>${f.uses == null ? '－' : (f.uses / f.count * 100).toFixed(2) + '%'}</b></td>` : '<td class="n muted" colspan="3">記載なし</td>')(s.flyer) : '')
           + names.map(n => { const e = effOf(s, n), d = e ? dy(e) : null; return `<td class="n ${d == null ? '' : d >= 0.02 ? 'pos' : d <= -0.02 ? 'neg' : ''}">${d == null ? '－' : pt(d)}</td>`; }).join('') + '</tr>'; }).join('') + '</tbody>';
     $('storeTbl').querySelectorAll('tr.pick').forEach(tr => {
       const go = () => { cur = tr.dataset.code; render(); $('storeCard').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); };
@@ -3584,7 +3598,9 @@ window.__mergeOk = true;
   function renderStorePromo(s) {
     $('storeName').textContent = s.name;
     const pp0 = s.paypay, E = s.promoEffects || [], n1 = v => v == null ? '－' : Math.round(v).toLocaleString('ja-JP');
-    $('sKpis').innerHTML = pp0 ? kpi('PayPay会計数', `${n1(pp0.count)}件`, `1会計 ${pp0.avg ? yen(pp0.avg) : '－'}`) + kpi('PayPay比率', pct(pp0.share), pp0.pShare != null ? `前年 ${pct(pp0.pShare)}（${pt(pp0.share - pp0.pShare)}）` : '会計数÷組数') : '';
+    const fl = s.flyer, fa = R.area.flyer;
+    $('sKpis').innerHTML = (pp0 ? kpi('PayPay会計数', `${n1(pp0.count)}件`, `1会計 ${pp0.avg ? yen(pp0.avg) : '－'}`) + kpi('PayPay比率', pct(pp0.share), pp0.pShare != null ? `前年 ${pct(pp0.pShare)}（${pt(pp0.share - pp0.pShare)}）` : '会計数÷組数') : '')
+      + (fl ? kpi('チラシ回収率', fl.uses == null ? '－' : `${(fl.uses / fl.count * 100).toFixed(2)}%`, `回収${fl.uses == null ? '－' : n1(fl.uses) + '件'}÷配布${n1(fl.count)}部${fa && fa.n > 1 ? `・エリア ${(fa.uses / fa.count * 100).toFixed(2)}%` : ''}`, fl.uses != null && fa && fa.n > 1 ? (fl.uses / fl.count >= fa.uses / fa.count ? 'pos' : 'neg') : '') : '');
     setCmt('storeComment', commentText(s.promoLines || [], detail) || 'この店舗の販促のデータがありません。');
     $('peBox').hidden = !E.length;
     const md3 = d => `${d.getMonth() + 1}/${d.getDate()}`, ar = (a, b, f) => `${f(a)}→${f(b)}`;
@@ -3599,7 +3615,11 @@ window.__mergeOk = true;
         + `<tr><td><b>当月</b>（${pp.days}日）</td><td class="n"><b>${n0(pp.count)}</b></td><td class="n">${n0(pp.groups)}</td><td class="n"><b>${pct(pp.share)}</b></td><td class="n">${yen(pp.amount)}</td><td class="n">${pp.avg ? yen(pp.avg) : '－'}</td></tr>`
         + (pp.pCount != null ? `<tr><td>前年同期</td><td class="n muted">${n0(pp.pCount)}</td><td class="n muted">${pp.pGroups ? n0(pp.pGroups) : '－'}</td><td class="n muted">${pct(pp.pShare)}</td><td></td><td></td></tr><tr><td>前年比</td><td class="n ${pp.yoy >= 1 ? 'pos' : 'neg'}">${pct(pp.yoy)}</td><td></td><td class="n">${pp.pShare != null ? pt(pp.share - pp.pShare) : '－'}</td><td></td><td></td></tr>` : '')
         + pp.weeks.map(w => `<tr><td class="muted">${w.from.getMonth() + 1}/${w.from.getDate()}〜${w.to.getMonth() + 1}/${w.to.getDate()}</td><td class="n">${n0(w.count)}</td><td class="n">${n0(w.groups)}</td><td class="n">${pct(w.share)}</td><td></td><td></td></tr>`).join('') + '</tbody>'; }
-    $('promoNone').hidden = !!(pp0 || E.length);
+    $('flyerBox').hidden = !fl;
+    if (fl) { const md4 = d => `${d.getMonth() + 1}/${d.getDate()}`;
+      $('flyerTbl').innerHTML = `<thead><tr><th>チラシ</th><th>回収を数えた期間</th><th class="n">配布部数</th><th class="n">回収</th><th class="n">回収率</th>${fa && fa.n > 1 ? '<th class="n">エリア</th>' : ''}</tr></thead><tbody>`
+        + `<tr><td>${esc(fl.name || '店のチラシ')}${fl.name ? `<div class="small muted">クーポン期限 ${md4(fl.end)}</div>` : ''}</td><td class="small">${md4(fl.from)}〜${md4(fl.to)}${fl.to < fl.end ? '（途中）' : ''}</td><td class="n">${n1(fl.count)}部${fl.joint ? '<div class="small muted">連名</div>' : ''}</td><td class="n">${fl.uses == null ? '－' : n1(fl.uses) + '件'}<div class="small muted">${fl.src === 'memo' ? '出来事表の記載' : fl.src ? '営業内訳詳細表' : ''}</div></td><td class="n"><b>${fl.uses == null ? '－' : (fl.uses / fl.count * 100).toFixed(2) + '%'}</b></td>${fa && fa.n > 1 ? `<td class="n muted">${(fa.uses / fa.count * 100).toFixed(2)}%</td>` : ''}</tr></tbody>`; }
+    $('promoNone').hidden = !!(pp0 || E.length || fl);
   }
   function renderStoreGuest(s) {
     $('storeName').textContent = s.name;
