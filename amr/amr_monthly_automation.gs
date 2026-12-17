@@ -3,13 +3,14 @@
  *
  * できること
  *  ① 月間マネジメントシート（Driveフォルダの最新xls）を各店AMRシートの貼付エリアへ自動貼り付け
- *  ② 曜日差スプレッドシートから「曜日差」「近隣店舗の前年比」を取り込み、数式で自動反映
- *  ③ 数式の入っていないコメント欄（売上高分析 / 原価 / 人件費・利益 / 総評）を自動作成
+ *  ② 曜日差スプレッドシートから「曜日差」「近隣店舗の前年比」「きんぐ全体趨勢（新店除く）」を取り込み、数式で自動反映
+ *  ③ 各店の臨店報告書から指導内容（前回指摘事項・本日指摘事項の上2つ）と標準比を転記
+ *  ④ 数式の入っていないコメント欄（売上高分析 / 原価 / 人件費・利益 / 総評）を自動作成
  *     - ルール方式（APIキー不要・無料）
  *     - Claude方式（Script Properties に ANTHROPIC_API_KEY を登録した場合。失敗時はルール方式に自動切替）
  *
  * 初回のみ: メニュー「AMR自動化 → 0. 初期設定（設定シート作成・数式付け替え）」
- * 毎月:     メニュー「AMR自動化 → 月次一括更新（①→②→③）」
+ * 毎月:     メニュー「AMR自動化 → 月次一括更新（①→④）」
  *
  * 必要なサービス: Apps Scriptエディタ左の「サービス」から「Drive API」を追加（xls→スプレッドシート変換に使用）
  */
@@ -20,18 +21,20 @@
 const CFG_SHEET = 'AMR設定';
 const DAYDIFF_SHEET = '_曜日差';   // 曜日差シートの当月分を値で保存する作業シート
 const MGMT_TITLE = '月間マネジメントシート';
+const REPORT_TITLE = '臨店報告書';
+const GUIDANCE_PER_MONTH = 2;      // 臨店報告書の指摘事項は上から2つまで転記
 
 // 初期設定で書き込む既定値（今のAMR2610の内容から転記）
 const DEFAULTS = {
   daydiffSpreadsheetId: '1sMU47rPKyaOK4HpFczWZXboncwTWq1SYzlIyYKp0ya8',
   folderId: '1-4Qb9bLUTo3tMmKrAp_v5cqGvi5-nBHg',
   stores: [
-    // [AMRシート名, 店舗コード, 近隣店舗コード, 標準比平日, 標準比休日]
-    ['2002 鴨田AMR',   '2002', '2118,2161,2071,2097,2236,2280', 98.9, 100.5],
-    ['2036 春日井AMR', '2036', '2082,2180,2225,2339,2357',      107.8, 96.3],
-    ['2293 羽根AMR',   '2293', '2118,2161,2071,2097,2236,2280', 95.5, 94.4],
-    ['2329 犬山AMR',   '2329', '2082,2180,2083,2126',           105.1, 104.3],
-    ['2365 江南AMR',   '2365', '2082,2337,2083,2126',           97.1, 95.1],
+    // [AMRシート名, 店舗コード, 近隣店舗コード, 標準比平日, 標準比休日, 臨店報告書ID(空欄=フォルダから自動検索)]
+    ['2002 鴨田AMR',   '2002', '2118,2161,2071,2097,2236,2280', 98.9, 100.5, ''],
+    ['2036 春日井AMR', '2036', '2082,2180,2225,2339,2357',      107.8, 96.3, ''],
+    ['2293 羽根AMR',   '2293', '2118,2161,2071,2097,2236,2280', 95.5, 94.4, ''],
+    ['2329 犬山AMR',   '2329', '2082,2180,2083,2126',           105.1, 104.3, ''],
+    ['2365 江南AMR',   '2365', '2082,2337,2083,2126',           97.1, 95.1, ''],
   ],
 };
 
@@ -42,8 +45,7 @@ const C = {
   folderId: 'B5',
   mode: 'B6',
   lastImport: 'B7',
-  trendBudget: 'B11', // B11:D11 既存店予算比 全体/直営/FC
-  trendYoY: 'B12',    // B12:D12 既存店前年比 全体/直営/FC
+  // B11:D11 既存店前年比（新店除く）全体/直営/FC、B12:D12 曜日差抜き前年比 … いずれも曜日差シートから自動
   storeHeaderRow: 16,
   storeFirstRow: 17,
 };
@@ -53,12 +55,13 @@ const C = {
 // ============================================================
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('AMR自動化')
-    .addItem('月次一括更新（①→②→③）', 'runMonthlyAll')
+    .addItem('月次一括更新（①→④）', 'runMonthlyAll')
     .addSeparator()
     .addItem('① マネジメントシート取込（最新xls）', 'importManagementSheet')
-    .addItem('② 曜日差・近隣趨勢を更新', 'refreshDayDiff')
-    .addItem('③ コメント作成（空欄のみ）', 'generateCommentsBlankOnly')
-    .addItem('③ コメント作成（上書き）', 'generateCommentsOverwrite')
+    .addItem('② 曜日差・近隣趨勢・全体趨勢を更新', 'refreshDayDiff')
+    .addItem('③ 指導内容・標準比を臨店報告書から取込', 'importGuidance')
+    .addItem('④ コメント作成（空欄のみ）', 'generateCommentsBlankOnly')
+    .addItem('④ コメント作成（上書き）', 'generateCommentsOverwrite')
     .addSeparator()
     .addItem('0. 初期設定（設定シート作成・数式付け替え）', 'setupAMR')
     .addItem('Claude APIキーを設定', 'setApiKey')
@@ -68,13 +71,14 @@ function onOpen() {
 function runMonthlyAll() {
   const ui = SpreadsheetApp.getUi();
   const r = ui.alert('月次一括更新',
-    '最新の月間マネジメントシートを貼り付け、曜日差を更新し、コメント欄（売上・原価・人件費・総評）を上書きで作成します。\n' +
+    '最新の月間マネジメントシートを貼り付け、曜日差を更新し、臨店報告書から指導内容を転記して、コメント欄（売上・原価・人件費・総評）を上書きで作成します。\n' +
     '※前月ファイルの場合は先にファイルをコピーしてから実行してください。続けますか？',
     ui.ButtonSet.OK_CANCEL);
   if (r !== ui.Button.OK) return;
   const log = [];
   log.push(importManagementSheet_(true));
   log.push(refreshDayDiff_());
+  log.push(importGuidance_());
   SpreadsheetApp.flush();
   log.push(generateComments_(true));
   ui.alert('完了', log.join('\n\n'), ui.ButtonSet.OK);
@@ -82,6 +86,7 @@ function runMonthlyAll() {
 
 function importManagementSheet() { SpreadsheetApp.getUi().alert(importManagementSheet_(false)); }
 function refreshDayDiff() { SpreadsheetApp.getUi().alert(refreshDayDiff_()); }
+function importGuidance() { SpreadsheetApp.getUi().alert(importGuidance_()); }
 function generateCommentsBlankOnly() { SpreadsheetApp.getUi().alert(generateComments_(false)); }
 function generateCommentsOverwrite() {
   const ui = SpreadsheetApp.getUi();
@@ -119,26 +124,24 @@ function setupAMR() {
     cfg.getRange(C.yymm).setNumberFormat('@');
     cfg.getRange(C.mode).setDataValidation(
       SpreadsheetApp.newDataValidation().requireValueInList(['ルール', 'Claude'], true).build());
-    cfg.getRange('A9').setValue('【きんぐ全体趨勢】（全店共通・毎月入力）').setFontWeight('bold');
-    cfg.getRange('A10:D13').setValues([
-      ['', '全体', '直営', 'FC'],
-      ['既存店予算比(%)', 102.5, 102.1, 103.2],
-      ['既存店前年比(%)', 102.3, 101.9, 103.1],
-      ['(参考)曜日差シートの前年比(%)', '', '', ''],
-    ]);
-    cfg.getRange('B13:D13').setFormulas([[
-      '=IFERROR(ROUND(VLOOKUP("業態",\'' + DAYDIFF_SHEET + '\'!$D:$H,5,0)*100,1),"")',
-      '=IFERROR(ROUND(VLOOKUP("直営",\'' + DAYDIFF_SHEET + '\'!$D:$H,5,0)*100,1),"")',
-      '=IFERROR(ROUND(VLOOKUP("FC",\'' + DAYDIFF_SHEET + '\'!$D:$H,5,0)*100,1),"")',
-    ]]);
-    cfg.getRange('A13:D13').setFontColor('#888888');
-    cfg.getRange(C.storeHeaderRow, 1, 1, 5).setValues([[
-      'AMRシート名', '店舗コード', '近隣店舗コード（カンマ区切り）', '標準比 平日(%)', '標準比 休日(%)']]).setFontWeight('bold').setBackground('#eeeeee');
-    cfg.getRange(C.storeFirstRow, 1, DEFAULTS.stores.length, 5).setValues(DEFAULTS.stores);
+    cfg.getRange(C.storeHeaderRow, 1, 1, 6).setValues([[
+      'AMRシート名', '店舗コード', '近隣店舗コード（カンマ区切り）', '標準比 平日(%)', '標準比 休日(%)', '臨店報告書ID（空欄=フォルダから自動検索）']]).setFontWeight('bold').setBackground('#eeeeee');
+    cfg.getRange(C.storeFirstRow, 1, DEFAULTS.stores.length, 6).setValues(DEFAULTS.stores);
     cfg.getRange(C.storeFirstRow, 2, DEFAULTS.stores.length, 2).setNumberFormat('@');
-    cfg.getRange('G3').setValue('毎月の手入力は「全体趨勢」と「標準比」だけです。それ以外はメニューから自動更新されます。').setFontColor('#c00000');
+    cfg.getRange('G3').setValue('すべてメニューから自動更新されます（標準比は臨店報告書から転記。手で直した場合は③の再実行で上書きされます）。').setFontColor('#c00000');
     cfg.setColumnWidth(1, 230); cfg.setColumnWidth(3, 260);
   }
+  // きんぐ全体趨勢（新店除く）… 曜日差シートの「業態／直営／FC」行から自動取得
+  const dd = "'" + DAYDIFF_SHEET + "'!$D:$H";
+  cfg.getRange('A9').setValue('【きんぐ全体趨勢（新店除く）】（曜日差シートから自動）').setFontWeight('bold');
+  cfg.getRange('A10:D12').setValues([
+    ['', '全体', '直営', 'FC'],
+    ['既存店前年比(%)', '', '', ''],
+    ['曜日差抜き前年比(%)', '', '', ''],
+  ]);
+  cfg.getRange('B11:D12').setFormulas(['H', 'G'].map(colLetter => ['業態', '直営', 'FC'].map(k =>
+    '=IFERROR(ROUND(VLOOKUP("' + k + '",' + dd + ',' + (colLetter === 'H' ? 5 : 4) + ',0)*100,1),"")')));
+  cfg.getRange('A13:D13').clearContent();
   if (!ss.getSheetByName(DAYDIFF_SHEET)) {
     const s = ss.insertSheet(DAYDIFF_SHEET);
     s.getRange('A1').setValue('（②曜日差更新で自動作成されます）');
@@ -147,10 +150,10 @@ function setupAMR() {
 
   // 各AMRシートの数式を付け替え
   const done = [];
-  getStores_().forEach((st, i) => {
+  getStores_().forEach(st => {
     const sh = ss.getSheetByName(st.sheet);
     if (!sh) return;
-    const row = C.storeFirstRow + i;
+    const row = st.row;
     const cfgRef = "'" + CFG_SHEET + "'!";
     // 曜日差（%）… 曜日差シートE列
     sh.getRange('AA7').setFormula(
@@ -158,8 +161,8 @@ function setupAMR() {
     // 曜日差抜き趨勢（旧数式は AH5-AA7 のまま利用）
     // 全体趨勢
     sh.getRange('K6').setFormula(
-      '="【きんぐ全体趨勢】　既存店予算比 "&TEXT(' + cfgRef + '$B$11,"0.0")&"％  直営 "&TEXT(' + cfgRef + '$C$11,"0.0")&"％　FC "&TEXT(' + cfgRef + '$D$11,"0.0")' +
-      '&"％　既存店前年比 "&TEXT(' + cfgRef + '$B$12,"0.0")&"％  直営 "&TEXT(' + cfgRef + '$C$12,"0.0")&"％　FC "&TEXT(' + cfgRef + '$D$12,"0.0")&"％"');
+      '="【きんぐ全体趨勢（新店除く）】　既存店前年比 "&TEXT(' + cfgRef + '$B$11,"0.0")&"％  直営 "&TEXT(' + cfgRef + '$C$11,"0.0")&"％　FC "&TEXT(' + cfgRef + '$D$11,"0.0")' +
+      '&"％　曜日差抜き "&TEXT(' + cfgRef + '$B$12,"0.0")&"％  直営 "&TEXT(' + cfgRef + '$C$12,"0.0")&"％　FC "&TEXT(' + cfgRef + '$D$12,"0.0")&"％"');
     // 近隣趨勢 … 近隣店舗コードごとに曜日差シートG列（売上前年比）を引く。休業・閉店（0%）は「休業」表示
     sh.getRange('K7').setFormula(
       '="【近隣趨勢】前年比　"&TEXTJOIN(" 　",TRUE,MAP(SPLIT(' + cfgRef + '$C$' + row + ',","),LAMBDA(c,' +
@@ -171,7 +174,7 @@ function setupAMR() {
     done.push(st.sheet);
   });
   SpreadsheetApp.getUi().alert('初期設定が完了しました。\n数式を付け替えたシート: ' + done.join('、') +
-    '\n\n次に「② 曜日差・近隣趨勢を更新」を実行してください。');
+    '\n\n次に「② 曜日差・近隣趨勢・全体趨勢を更新」を実行してください。');
 }
 
 // ============================================================
@@ -185,18 +188,19 @@ function cfgSheet_() {
 
 function getStores_() {
   const s = SpreadsheetApp.getActive().getSheetByName(CFG_SHEET);
-  if (!s) return DEFAULTS.stores.map(r => ({ sheet: r[0], code: String(r[1]), neighbors: r[2], stdWeekday: r[3], stdHoliday: r[4] }));
+  if (!s) return DEFAULTS.stores.map((r, i) => ({ sheet: r[0], code: String(r[1]), neighbors: r[2], stdWeekday: r[3], stdHoliday: r[4], reportId: r[5], row: C.storeFirstRow + i }));
   const last = s.getLastRow();
   if (last < C.storeFirstRow) return [];
-  return s.getRange(C.storeFirstRow, 1, last - C.storeFirstRow + 1, 5).getValues()
-    .filter(r => r[0] && r[1])
-    .map(r => ({ sheet: String(r[0]), code: String(r[1]).replace(/^0+/, ''), neighbors: String(r[2]), stdWeekday: r[3], stdHoliday: r[4] }));
+  return s.getRange(C.storeFirstRow, 1, last - C.storeFirstRow + 1, 6).getValues()
+    .map((r, i) => ({ sheet: String(r[0]), code: String(r[1]).replace(/^0+/, ''), neighbors: String(r[2]), stdWeekday: r[3], stdHoliday: r[4], reportId: String(r[5] || '').trim(), row: C.storeFirstRow + i }))
+    .filter(st => st.sheet && st.code);
 }
 
+// きんぐ全体趨勢（新店除く）: 11行目=既存店前年比、12行目=曜日差抜き前年比
 function getTrend_() {
   const s = cfgSheet_();
   const b = s.getRange('B11:D12').getValues();
-  return { budgetAll: b[0][0], budgetDirect: b[0][1], budgetFC: b[0][2], yoyAll: b[1][0], yoyDirect: b[1][1], yoyFC: b[1][2] };
+  return { yoyAll: b[0][0], yoyDirect: b[0][1], yoyFC: b[0][2], noDayAll: b[1][0], noDayDirect: b[1][1], noDayFC: b[1][2] };
 }
 
 // ============================================================
@@ -308,7 +312,157 @@ function refreshDayDiff_() {
 }
 
 // ============================================================
-// ③ コメント作成
+// ③ 臨店報告書から指導内容・標準比を取込
+// ============================================================
+//  臨店報告書（各店1ファイル、毎月上書き）の
+//   「2．前回指摘事項」… 前月の臨店で出した指導内容とその実施状況 → AMRの「M月の指導内容」
+//   「3.本日指摘事項」… 今回の臨店で出した指導内容             → AMRの「M+1月の指導内容」
+//  （M = AMRの対象月。臨店はM+1月に行う前提。報告書の日付がM+1月でなければ転記しない）
+//   「4．前月営業結果」の平日／土日標準比 → 設定シートの標準比
+const REPORT_CACHE_ = {};
+
+function importGuidance_() {
+  const cfg = cfgSheet_();
+  const ss = SpreadsheetApp.getActive();
+  const yymm = String(cfg.getRange(C.yymm).getDisplayValue()).trim();
+  if (!/^\d{4}$/.test(yymm)) return '③ 設定シートの対象年月(YYMM)が未設定です。';
+  const month = Number(yymm.slice(2)), nextMonth = month % 12 + 1;
+  const logs = [];
+
+  getStores_().forEach(st => {
+    const sh = ss.getSheetByName(st.sheet);
+    if (!sh) return;
+    let rep;
+    try { rep = loadReport_(st); } catch (e) { logs.push('・' + st.sheet + ' 臨店報告書を読めませんでした: ' + e.message); return; }
+    if (!rep) { logs.push('・' + st.sheet + ' 臨店報告書が見つかりません（フォルダ内に「【店名】…臨店報告書」を置くか、設定シートF列にIDを入力）'); return; }
+    if (rep.month !== nextMonth) {
+      logs.push('・' + st.sheet + ' 臨店報告書の日付が' + rep.year + '/' + rep.month + '/' + rep.day + 'のため転記しませんでした（' + nextMonth + '月の臨店分に更新後、再実行してください）');
+      return;
+    }
+    const written = writeGuidance_(sh, month, rep.prev, rep.today);
+    if (!isNaN(rep.stdWeekday)) cfg.getRange(st.row, 4).setValue(rep.stdWeekday);
+    if (!isNaN(rep.stdHoliday)) cfg.getRange(st.row, 5).setValue(rep.stdHoliday);
+    logs.push('・' + st.sheet + ' ← ' + rep.fileName + '（' + rep.month + '/' + rep.day + '臨店）: ' + written +
+      (!isNaN(rep.stdWeekday) ? '／標準比 平日' + rep.stdWeekday + '％・土日' + rep.stdHoliday + '％' : ''));
+  });
+  return '③ 指導内容の取込（' + month + '月・' + nextMonth + '月）\n' + logs.join('\n');
+}
+
+function loadReport_(st) {
+  if (REPORT_CACHE_[st.sheet] !== undefined) return REPORT_CACHE_[st.sheet];
+  let file = null;
+  if (st.reportId) file = DriveApp.getFileById(st.reportId);
+  else {
+    const short = st.sheet.replace(/^\d+\s*/, '').replace(/AMR$/, '').trim();
+    const folderId = String(cfgSheet_().getRange(C.folderId).getValue()).trim();
+    const it = DriveApp.getFolderById(folderId).getFiles();
+    while (it.hasNext()) {
+      const f = it.next();
+      const n = f.getName();
+      if (n.indexOf(REPORT_TITLE) < 0 || f.getMimeType() !== MimeType.GOOGLE_SHEETS) continue;
+      const m = n.match(/【([^】]+)】/);
+      if (!m || (m[1].indexOf(short) < 0 && short.indexOf(m[1]) < 0)) continue;
+      if (!file || f.getLastUpdated() > file.getLastUpdated()) file = f;
+    }
+  }
+  if (!file) return (REPORT_CACHE_[st.sheet] = null);
+
+  const book = SpreadsheetApp.openById(file.getId());
+  const sheet = book.getSheets().find(x => x.getName().trim() === REPORT_TITLE);
+  if (!sheet) throw new Error('「' + REPORT_TITLE + '」シートがありません');
+  const v = sheet.getRange(1, 1, Math.min(sheet.getLastRow(), 60), Math.min(sheet.getLastColumn(), 81)).getValues();
+  const rep = parseReport_(v);
+  rep.fileName = file.getName().trim();
+  if (rep.code && rep.code !== st.code) throw new Error('店舗コードが一致しません（報告書: ' + rep.code + '）');
+  return (REPORT_CACHE_[st.sheet] = rep);
+}
+
+// 臨店報告書シートの値（2次元配列）から必要な項目を取り出す（テストしやすいよう独立させている）
+function parseReport_(v) {
+  const s = x => String(x == null ? '' : x).trim();
+  const rep = { prev: [], today: [], amComment: '', stdWeekday: NaN, stdHoliday: NaN };
+  // 1行目: 2026 年 12 月 5 日
+  const r0 = v[0] || [];
+  const before = label => { const i = r0.findIndex(x => s(x) === label); for (let j = i - 1; j >= 0; j--) if (s(r0[j]) !== '') return Number(r0[j]); return NaN; };
+  rep.year = before('年'); rep.month = before('月'); rep.day = before('日');
+  // 2行目: <02293>焼肉きんぐ羽根
+  const codeCell = (v[1] || []).map(s).find(x => /^<\d+>/.test(x));
+  rep.code = codeCell ? codeCell.match(/^<0*(\d+)>/)[1] : '';
+
+  const items = headerRe => {
+    const out = [];
+    const h = v.findIndex(row => headerRe.test(s(row[0])));
+    if (h < 0) return out;
+    for (let r = h + 1; r <= h + 3 && r < v.length; r++) {
+      const row = v[r].map(s);
+      const marks = [];
+      row.forEach((x, i) => { if (/^[①②③④⑤]$/.test(x)) marks.push(i); });
+      if (!marks.length) continue;
+      const title = row[marks[0] + 2] || '';
+      const body = marks.length > 1 ? (row[marks[1] + 2] || '') : '';
+      if (title) out.push({ title: title, body: body });
+    }
+    return out.slice(0, GUIDANCE_PER_MONTH);
+  };
+  rep.prev = items(/前回指摘事項/);
+  rep.today = items(/本日指摘事項/);
+
+  // 4．前月営業結果の標準比（"83.8%" または 0.838）
+  const pctAfter = label => {
+    for (let r = 0; r < v.length; r++) {
+      const row = v[r].map(s);
+      const i = row.findIndex(x => x === label);
+      if (i < 0) continue;
+      for (let j = i + 1; j < row.length; j++) if (row[j] !== '') {
+        const raw = v[r][j];
+        const n = typeof raw === 'number' ? (raw <= 3 ? raw * 100 : raw) : Number(String(raw).replace(/[%％\s]/g, ''));
+        return Math.round(n * 10) / 10;
+      }
+    }
+    return NaN;
+  };
+  rep.stdWeekday = pctAfter('平日標準比');
+  rep.stdHoliday = pctAfter('土日標準比');
+
+  // AMコメント（Claude方式の総評の参考）
+  const a = v.findIndex(row => /AMコメント/.test(s(row[0])));
+  if (a >= 0 && v[a + 1]) rep.amComment = s(v[a + 1][0]);
+  return rep;
+}
+
+// AMRの「M月の指導内容」「M+1月の指導内容」欄へ書き込む
+function writeGuidance_(sh, month, prevItems, todayItems) {
+  const k = sh.getRange('K1:K60').getValues().map(r => String(r[0]));
+  const heads = [];
+  let summaryHead = k.length;
+  for (let r = 0; r < k.length; r++) {
+    if (/^\d+月の指導内容/.test(k[r].trim())) heads.push(r);
+    if (k[r].indexOf('フランチャイジー様への報告') >= 0) { summaryHead = r; break; }
+  }
+  if (heads.length < 2) return '「◯月の指導内容」見出しが2つ見つからないため書き込めませんでした';
+
+  const labels = [month + '月の指導内容', (month % 12 + 1) + '月の指導内容'];
+  const lists = [prevItems, todayItems];
+  const out = [];
+  [0, 1].forEach(slot => {
+    const h = heads[slot], end = slot === 0 ? heads[1] : summaryHead;
+    // 既存の◆セルの位置を使う（なければ見出しの1行下・4行下）
+    let cells = [];
+    for (let r = h + 1; r < end; r++) if (k[r].trim().indexOf('◆') === 0) cells.push(r);
+    [h + 1, h + 4].forEach(r => { if (cells.length < GUIDANCE_PER_MONTH && r < end && cells.indexOf(r) < 0) cells.push(r); });
+    cells = cells.sort((a, b) => a - b).slice(0, GUIDANCE_PER_MONTH);
+    sh.getRange('K' + (h + 1)).setValue(labels[slot]);
+    cells.forEach((r, i) => {
+      const it = lists[slot][i];
+      sh.getRange('K' + (r + 1)).setValue(it ? '◆' + it.title + (it.body ? '\n' + it.body : '') : '');
+    });
+    out.push(labels[slot] + ' ' + lists[slot].length + '件');
+  });
+  return out.join('、');
+}
+
+// ============================================================
+// ④ コメント作成
 // ============================================================
 function generateComments_(overwrite) {
   const ss = SpreadsheetApp.getActive();
@@ -328,6 +482,7 @@ function generateComments_(overwrite) {
 
     let c = null, how = 'ルール';
     if (mode === 'Claude' && apiKey) {
+      try { const rep = loadReport_(st); d.amComment = rep ? rep.amComment : ''; } catch (e) { d.amComment = ''; }
       try { c = claudeComments_(d, apiKey, collectStyleExamples_(ss, st.sheet)); how = 'Claude'; }
       catch (e) { logs.push('  （' + st.sheet + ' Claude呼び出し失敗のためルール方式: ' + e.message + '）'); }
     }
@@ -343,7 +498,7 @@ function generateComments_(overwrite) {
     });
     logs.push('・' + st.sheet + '（' + how + '）: ' + (wrote.length ? wrote.join(', ') + ' に書き込み' : '書き込みなし（記入済み）'));
   });
-  return '③ コメント作成\n' + logs.join('\n');
+  return '④ コメント作成\n' + logs.join('\n');
 }
 
 // ---------- 数値の読み取り（ラベル検索で行ずれに対応） ----------
@@ -448,7 +603,7 @@ function readMetrics_(sh, st, trend, month) {
   return {
     store: st.sheet.replace(/^\d+\s*/, '').replace(/AMR$/, ''), month: month,
     sales: sales, storeSales: storeSales, custYoy: custYoy, unit: unit, unitDiff: unit - unitLy,
-    dayDiff: dayDiff, trendNoDay: trendNoDay, fcYoy: trend.yoyFC, trend: trend,
+    dayDiff: dayDiff, trendNoDay: trendNoDay, fcYoy: trend.yoyFC, fcNoDay: trend.noDayFC, trend: trend,
     cost: cost, costDiff: costDiff, preDiff: preDiff, discountEffect: discountEffect,
     preDiscountRate: preDiscountRate, theoryRate: theoryRate, lossAmt: lossAmt, lossRate: lossRate,
     labor: labor, laborDiff: labor.ratio - labor.budgetRatio, stdWeekday: num(st.stdWeekday), stdHoliday: num(st.stdHoliday),
@@ -466,9 +621,10 @@ function ruleComments_(d) {
   let s = '売上は前年比' + p(d.sales.yoy) + '％' + yoyWord;
   s += (yoyWord.slice(-2) === 'した' ? '。客数は' : '、客数は') + p(d.custYoy) + '％';
   s += vsB >= 100 ? '、予算比' + p(d.sales.vsBudget) + '％と予算を達成しました。' : '、予算比は' + p(d.sales.vsBudget) + '％でした。';
-  if (!isNaN(d.dayDiff) && d.fcYoy) {
-    s += '曜日差を除いた趨勢は' + fmt_(d.trendNoDay, 2) + '％で、FC平均' + fmt_(d.fcYoy, 1) + '％を' +
-      (d.trendNoDay >= d.fcYoy + 3 ? '大きく上回っています。' : d.trendNoDay >= d.fcYoy ? '上回っています。' : '下回っています。');
+  // 比較は同じ条件どうし（自店の曜日差抜き趨勢 vs FC既存店〔新店除く〕の曜日差抜き前年比）
+  if (!isNaN(d.dayDiff) && typeof d.fcNoDay === 'number') {
+    s += '曜日差を除いた趨勢は' + fmt_(d.trendNoDay, 2) + '％で、FC平均' + fmt_(d.fcNoDay, 1) + '％を' +
+      (d.trendNoDay >= d.fcNoDay + 3 ? '大きく上回っています。' : d.trendNoDay >= d.fcNoDay ? '上回っています。' : '下回っています。');
   }
   if (!isNaN(d.unit)) s += '客単価は' + yen_(d.unit) + '円で、前年より' + yen_(Math.abs(d.unitDiff)) + '円' + (d.unitDiff >= 0 ? '上がりました。' : '下がりました。');
   if (d.bands.length >= 2) {
@@ -550,7 +706,7 @@ function claudeComments_(d, apiKey, examples) {
   const facts = JSON.stringify({
     店舗: d.store, 月: d.month,
     売上前年比: pct_(d.sales.yoy), 売上予算比: pct_(d.sales.vsBudget), 客数前年比: pct_(d.custYoy),
-    曜日差: d.dayDiff, 曜日差抜き趨勢: round_(d.trendNoDay, 2), FC既存店前年比: d.fcYoy,
+    曜日差: d.dayDiff, 曜日差抜き趨勢: round_(d.trendNoDay, 2), FC既存店前年比_新店除く: d.fcYoy, FC既存店曜日差抜き前年比_新店除く: d.fcNoDay,
     値引後客単価: Math.round(d.unit), 客単価前年差: Math.round(d.unitDiff),
     時間帯別客数売上前年比: d.bands.map(b => ({ 区分: b.label, 客数: pct_(b.cust), 売上: pct_(b.sales) })),
     値引後原価率: pct_(d.cost.ratio), 原価率予算差: pct_(d.costDiff), うち値引前原価率の差: pct_(d.preDiff), うち値引影響: pct_(d.discountEffect),
@@ -558,7 +714,7 @@ function claudeComments_(d, apiKey, examples) {
     人件費売上比予算差: pct_(d.laborDiff), 標準比平日: d.stdWeekday, 標準比休日: d.stdHoliday,
     営業利益予算比: pct_(d.op.vsBudget), 粗利予算差額: Math.round(d.gross.actual - d.gross.budget),
     予算超過の販管費科目: d.overs.slice(0, 3).map(o => ({ 科目: o.name, 超過額: Math.round(o.diff) })),
-    経常損益: Math.round(d.ord.actual), 今月の指導内容: d.guidance,
+    経常損益: Math.round(d.ord.actual), 今月の指導内容: d.guidance, 臨店報告書のAMコメント: d.amComment || '',
   });
   const prompt =
     'あなたは焼肉きんぐのエリアマネージャーです。フランチャイジー様（オーナー）向け月次AMR資料のコメントを作成してください。\n' +
@@ -567,7 +723,7 @@ function claudeComments_(d, apiKey, examples) {
     '- 原価率の予算差は「値引前原価率の差」と「値引の影響」の大きい方を主因として書く。ロスは10万円が基準（超えたら高額、以下は良好）。\n' +
     '- 人件費は売上比の予算差（+は超過）と標準比（平日/休日、100%超は過剰）で評価。売上未達による比率超過は区別する。\n' +
     '- 営業利益の予算差は、粗利差（売上未達）と販管費の超過科目に分解する。\n' +
-    '- 時間帯別は前年割れ・前年超えの帯を具体的な％で書き、課題の曜日・時間帯を特定する。比較はFC既存店前年比。\n' +
+    '- 時間帯別は前年割れ・前年超えの帯を具体的な％で書き、課題の曜日・時間帯を特定する。趨勢の比較は「自店の曜日差抜き趨勢」と「FC既存店曜日差抜き前年比」で行う。\n' +
     '- 文字数: sales 190字以内、cost 60字前後、labor 70字前後、summary 250字前後で2段落（結果→課題→お願い事項）。\n' +
     '- summary は「いつもお世話になっております。」で始め、今月の指導内容と矛盾させない。NPSの数値は使わない。\n' +
     '# 数値データ\n' + facts + '\n' +
