@@ -656,14 +656,17 @@ function ruleComments_(d) {
   else if (stdOver) l = '人件費は予算を' + fmt_(lab, 2) + '％下回りましたが、標準比は' + stdTxt + 'と超過しています。';
   else l = '人件費は予算内に収まり、標準比も' + stdTxt + 'と適正です。';
   const opPct = d.op.vsBudget * 100;
+  const opLoss = d.op.actual < 0;   // 営業赤字のときは「予算の-30％」ではなく金額で表現
+  const opHead = opLoss ? '営業損益は' + yen_(Math.abs(d.op.actual)) + '円の赤字（予算は' + yen_(d.op.budget) + '円の利益）'
+                        : '営業利益は予算の' + fmt_(opPct, 1) + '％';
   if (d.op.budget > 0) {
-    if (opPct >= 100) l += '営業利益は予算の' + fmt_(opPct, 1) + '％と予算を達成しました。';
+    if (opPct >= 100) l += opHead + 'と予算を達成しました。';
     else {
       const causes = [];
       if (d.gross.actual < d.gross.budget && vsB < 100) causes.push('売上未達による粗利減');
       else if (d.gross.actual < d.gross.budget) causes.push('粗利減');
       if (d.overs.length) causes.push(d.overs.slice(0, 2).map(o => o.name).join('・') + 'の超過');
-      l += '営業利益は予算の' + fmt_(opPct, 1) + '％で、' + (causes.length ? causes.join('と') + 'が響きました。' : '予算に届きませんでした。');
+      l += opHead + 'で、' + (causes.length ? causes.join('と') + 'が響きました。' : '予算に届きませんでした。');
     }
   }
 
@@ -671,14 +674,14 @@ function ruleComments_(d) {
   const m = d.month ? d.month + '月は' : '当月は';
   let sum = '';
   sum += m + '売上が前年比' + p(d.sales.yoy) + '％、客数は' + p(d.custYoy) + '％で、予算比は' + p(d.sales.vsBudget) + '％でした。';
-  if (d.op.budget > 0) sum += '営業利益は予算の' + fmt_(opPct, 1) + '％' + (opPct >= 100 ? 'と予算を上回る結果です。' : 'でした。');
+  if (d.op.budget > 0) sum += opHead + (opPct >= 100 ? 'と予算を上回る結果です。' : opLoss ? 'となりました。' : 'でした。');
   const good = [], bad = [];
   if (d.costDiff <= 0) good.push('原価は予算内'); else bad.push('値引後原価率が予算を' + p(d.costDiff) + '％上回った');
   if (!isNaN(d.lossAmt)) (d.lossAmt < 100000 ? good : bad).push(d.lossAmt < 100000 ? (good.length ? 'ロスも10万円以内' : 'ロスは10万円以内') : 'ロスが10万円を超えた');
   if (good.length) sum += good.join('、') + 'と、守りは固められています。';
   if (bad.length) sum += bad.join('ことや、') + '点は改善が必要です。';
   if (d.guidance.length) {
-    sum += '\n課題は、' + d.guidance.map(g => g.title).join('と') + 'です。指導内容のとおり、' +
+    sum += '\n課題は' + d.guidance.map(g => '「' + g.title + '」').join('') + 'です。指導内容のとおり、' +
       (d.month ? (d.month % 12 + 1) + '月も' : '') + '店舗全体で継続して取り組んでいただくようお願いいたします。';
   } else {
     sum += '\n引き続き、課題の改善に向けた取り組みをお願いいたします。';
