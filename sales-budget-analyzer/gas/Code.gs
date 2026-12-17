@@ -19,7 +19,7 @@ const BLOCK_COMMON_RE = /共通$/;                  // ブロックのフォル�
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = '2a222a6';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = 'c2e856c';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -1273,4 +1273,44 @@ function putParsed(where, key, b64) {
   return true;
 }
 /** 出来事表の更新日時（変わっていなければ、置いてある読み取り結果を使う） */
+/**
+ * チラシの発注資料の部数を、出来事表「【販促内容】店舗」の店の欄（折込日の月）に書き足す。items＝[{ code, ym:'2026-12', text }]
+ * 開いている人の権限で書く（出来事表の編集権限がない人は書けない）。すでに部数が書いてある欄・同じ文がある欄には書かない。もとの文は消さない
+ */
+function writeEventsFlyer(items) {
+  if (!Array.isArray(items) || !items.length) return { written: [], skipped: [] };
+  if (items.length > 300) throw new Error('一度に書ける件数を超えています');
+  const id = PropertiesService.getScriptProperties().getProperty('EVENTS_SHEET_ID') || EVENTS_SHEET_DEFAULT;
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    let sh;
+    try { sh = SpreadsheetApp.openById(id).getSheetByName('【販促内容】店舗'); } catch (e) { throw new Error('出来事表を開けませんでした（' + e.message + '）'); }
+    if (!sh) throw new Error('出来事表に「【販促内容】店舗」のシートがありません');
+    const v = sh.getDataRange().getDisplayValues(), nz = c => String(c == null ? '' : c).normalize('NFKC').trim().replace(/^0+(?=\d)/, '');
+    let hr = -1, cols = {}, codeCol = 0;
+    for (let i = 0; i < Math.min(v.length, 30) && hr < 0; i++) { const c = {};
+      v[i].forEach((t, j) => { const m = String(t).normalize('NFKC').replace(/\s/g, '').match(/^(\d{4})年(\d{1,2})月$/); if (m) c[m[1] + '-' + ('0' + m[2]).slice(-2)] = j; });
+      if (Object.keys(c).length >= 3) { hr = i; cols = c; } }
+    if (hr < 0) throw new Error('出来事表「【販促内容】店舗」の月の見出し（「2026年 12月」）が見つかりません');
+    for (let i = hr; i < Math.min(v.length, hr + 5); i++) { const j = v[i].findIndex(t => String(t).replace(/\s/g, '') === '店舗コード'); if (j >= 0) { codeCol = j; break; } }
+    const rowOf = {}; for (let i = hr + 1; i < v.length; i++) { const c = nz(v[i][codeCol]); if (/^\d{3,}$/.test(c) && rowOf[c] == null) rowOf[c] = i; }
+    const written = [], skipped = [];
+    items.forEach(it => {
+      const code = nz(it.code), text = String(it.text || '').slice(0, 500), r = rowOf[code], c = cols[it.ym];
+      if (!text) return;
+      if (r == null) { skipped.push({ code: it.code, ym: it.ym, why: '出来事表に店がない' }); return; }
+      if (c == null) { skipped.push({ code: it.code, ym: it.ym, why: '出来事表にその月の列がない' }); return; }
+      const cell = sh.getRange(r + 1, c + 1), cur = String(cell.getDisplayValue() || '');
+      if (cur.indexOf(text) >= 0) { skipped.push({ code: it.code, ym: it.ym, why: 'すでに書いてある' }); return; }
+      if (/\d[\d,]{2,}\s*部|\d\s*万\s*部/.test(cur.normalize('NFKC'))) { skipped.push({ code: it.code, ym: it.ym, why: 'すでに部数が書いてある' }); return; }
+      const value = cur ? cur + '\n' + text : text;
+      cell.setValue(value); written.push({ code: it.code, ym: it.ym, value: value });
+    });
+    SpreadsheetApp.flush();
+    return { written: written, skipped: skipped };
+  } catch (e) {
+    if (/permission|権限|access/i.test(String(e.message))) throw new Error('出来事表の編集権限がありません（事業部の担当者に編集権限をもらうと書けます）');
+    throw e;
+  } finally { lock.releaseLock(); }
+}
 function getEventsInfo() { const f = DriveApp.getFileById(PropertiesService.getScriptProperties().getProperty('EVENTS_SHEET_ID') || EVENTS_SHEET_DEFAULT); return { id: f.getId(), name: f.getName(), updated: f.getLastUpdated().getTime() }; }

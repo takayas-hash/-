@@ -767,13 +767,20 @@ const ymAdd = (ym, d) => { const [y, m] = ym.split('-').map(Number), x = new Dat
  * 配布部数＝出来事表「【販促内容】店舗」の、全体チラシの開始月（なければ前の月）の欄。全体チラシがない月は、その月の欄に部数があれば店のチラシとして扱う
  * 回収数＝営業内訳詳細表の値引で名前に「チラシ」があるものの件数（開始日〜クーポン期限、ただし分析日まで）
  */
-function flyerStat(EV, code, ym, pays, lastDate) {
-  if (!EV || !lastDate) return null;
+function flyerStat(EV, code, ym, pays, lastDate, orders) {
+  if ((!EV && !(orders && orders.length)) || !lastDate) return null;
+  EV = EV || {};
   const sp = (EV.storePromo || {})[code] || {}, [y, m] = ym.split('-').map(Number), m0 = new Date(y, m - 1, 1), m1 = new Date(y, m, 0);
   const isF = p => (p[3] || promoKind(p[0])) === 'チラシ';
   const ps = (EV.promos || []).filter(p => isF(p)).map(p => ({ name: p[0], start: promoDate(p[1]), end: promoDate(p[2]) || promoDate(p[1]) })).filter(p => p.start && p.start <= m1 && p.end >= m0 && p.start <= lastDate).sort((a, b) => b.start - a.start);
   let pr = ps[0] || null, f = null;
-  if (pr) { const sy = `${pr.start.getFullYear()}-${String(pr.start.getMonth() + 1).padStart(2, '0')}`; f = flyerCount(sp[sy]) || flyerCount(sp[ymAdd(sy, -1)]); }
+  let guess = false;
+  // 発注資料があれば優先：全体チラシの開始日の前後3週間に折込日がある分。全体チラシがなければ、その月に折込日がある分（クーポン期限は折込日から35日とみなす）
+  const od = (orders || []).filter(r => r.code === code && r.date), D = 864e5, ofF = xs => xs.length ? { count: xs.reduce((a, r) => a + r.count, 0), joint: xs.some(r => r.joint.length), parts: xs.map(r => r.count), order: xs } : null;
+  if (pr) f = ofF(od.filter(r => Math.abs(r.date - pr.start) <= 21 * D));
+  if (!f) { const xs = od.filter(r => r.date >= m0 && r.date <= m1 && r.date <= lastDate && !(pr && Math.abs(r.date - pr.start) <= 21 * D));
+    if (xs.length && !pr) { f = ofF(xs); const st = xs[0].date; pr = { name: '', start: st, end: new Date(st.getFullYear(), st.getMonth(), st.getDate() + 35) }; guess = true; } }
+  if (!f && pr) { const sy = `${pr.start.getFullYear()}-${String(pr.start.getMonth() + 1).padStart(2, '0')}`; f = flyerCount(sp[sy]) || flyerCount(sp[ymAdd(sy, -1)]); }
   if (!f) { f = flyerCount(sp[ym]); if (!f) return null; pr = { name: '', start: m0, end: m1 }; }
   const from = pr.start, mine = (pays || []).filter(r => r.code === code && r.date);
   let uses = 0, src = 'pos', missing = '', to = pr.end < lastDate ? pr.end : lastDate;
@@ -785,10 +792,10 @@ function flyerStat(EV, code, ym, pays, lastDate) {
   } else {
     const sy = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}`; let v = null;
     for (let k = sy; k <= ymAdd(ym, 2) && v == null; k = ymAdd(k, 1)) v = flyerBack(sp[k]);
-    if (v == null) return { name: pr.name, start: pr.start, end: pr.end, from, to, count: f.count, uses: null, src: '', joint: f.joint };
+    if (v == null) return { name: pr.name, start: pr.start, end: pr.end, from, to, count: f.count, uses: null, src: '', joint: f.joint, order: f.order || null, guess };
     uses = v; src = 'memo';
   }
-  return { name: pr.name, start: pr.start, end: pr.end, from, to, count: f.count, uses, src, joint: f.joint, missing };
+  return { name: pr.name, start: pr.start, end: pr.end, from, to, count: f.count, uses, src, joint: f.joint, missing, order: f.order || null, guess };
 }
 /** エリアのチラシ回収率（回収数がある店だけ合計） */
 function flyerArea(stores) {
@@ -802,9 +809,10 @@ function flyerLines(f, stores) {
   if (!f || !f.count) return [];
   const n = v => Math.round(v).toLocaleString('ja-JP'), md2 = d => `${d.getMonth() + 1}/${d.getDate()}`, rt = x => `${(x.uses / x.count * 100).toFixed(2)}%`;
   const head = `・チラシの回収率：${f.name ? `${f.name}（${md2(f.start)}〜クーポン期限${md2(f.end)}）` : `店のチラシ（${md2(f.from)}〜）`}　`;
-  if (f.uses == null) return [{ t: `${head}配布${n(f.count)}部。回収数は営業内訳詳細表（値引の「チラシ」）を入れると出ます。`, d: false }];
-  const L = [{ t: `${head}配布${n(f.count)}部${f.n > 1 ? `（${f.n}店）` : ''}、回収${n(f.uses)}件（${md2(f.from)}〜${md2(f.to)}${f.to < f.end ? '時点' : ''}）、回収率${rt(f)}。`, d: false }];
+  if (f.uses == null) return [{ t: `${head}配布${n(f.count)}部${f.order ? '（発注資料）' : ''}。回収数は営業内訳詳細表（値引の「チラシ」）を入れると出ます。`, d: false }];
+  const L = [{ t: `${head}配布${n(f.count)}部${f.order ? '（発注資料）' : ''}${f.n > 1 ? `（${f.n}店）` : ''}、回収${n(f.uses)}件（${md2(f.from)}〜${md2(f.to)}${f.to < f.end ? '時点' : ''}）、回収率${rt(f)}。`, d: false }];
   if (f.src === 'memo' || f.memo) L.push({ t: `　※回収数は${f.memo && f.memo < f.n ? `${f.memo}店が` : ''}出来事表に書かれた数です（営業内訳詳細表がないため）。`, d: true });
+  if (f.guess) L.push({ t: '　※全体チラシの期間が出来事表にないため、折込日から35日間をクーポンの期間として数えています。', d: true });
   if (f.joint) L.push({ t: '　※連名のチラシは部数を複数の店で分け合っているため、回収率が低めに出ることがあります。', d: true });
   if (f.missing) L.push({ t: `　※${f.missing}の営業内訳詳細表がないため、その期間の回収数は入っていません（前の月の営業内訳詳細表も入れると正確になります）。`, d: true });
   if (stores && stores.length > 1) { const xs = stores.filter(s => s.flyer && s.flyer.count && s.flyer.uses != null).sort((a, b) => b.flyer.uses / b.flyer.count - a.flyer.uses / a.flyer.count);
@@ -1005,10 +1013,35 @@ function sheetKind(XLSX, ws) {
   if (headerIndex(aoa, ['店舗コード', '営業日', '純売上高(合計)']) >= 0) return 'summary';
   if (headerIndex(aoa, ['店舗コード', '時刻', '売上当年']) >= 0) return 'hourly';
   if (headerIndex(aoa, ['店舗コード', '受取内訳', '金額']) >= 0) return 'payment';
+  if (headerIndex(aoa, ['店舗コード', '実施媒体', '配布部数']) >= 0) return 'flyerOrder';
   if (headerIndex(aoa, ['店舗コード', 'メニュー名', '予定原価', '販売数']) >= 0) return 'menu';
   if (headerIndex(aoa, ['店舗コード', 'メニュー名', '予定原価', '営業日別販売数']) >= 0) return 'menuDaily';
   if (headerIndex(aoa, ['店舗コード', '品目名', '実使用量(金額)', '理論使用量(金額)']) >= 0) return 'usage';
   return null;
+}
+/**
+ * チラシの発注資料（「11008_2329_焼肉きんぐ犬山店_ポスティング.csv」：店舗コード・連名店舗コード1〜・実施媒体・新聞社・企画名・折込日・住所名・配布部数・クーポン）
+ * 住所ごとの行を、店・媒体・折込日ごとにまとめる：{ code, name, media, paper, plan, date, count, areas, joint: [{code, name}], coupon }
+ */
+function extractFlyerOrder(XLSX, ws) {
+  const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
+  const hr = headerIndex(aoa, ['店舗コード', '実施媒体', '配布部数']); const H = aoa[hr].map(v => String(v == null ? '' : v).trim());
+  const c = n => H.indexOf(n), jc = H.map((h, i) => /^連名店舗コード\d*$/.test(h) ? i : -1).filter(i => i >= 0);
+  const C = { code: c('店舗コード'), name: c('店舗名'), media: c('実施媒体'), paper: c('新聞社'), plan: c('企画名'), date: c('折込日'), count: c('配布部数'), coupon: c('クーポン') };
+  const g = {}, sv = (r, i) => i >= 0 && r[i] != null ? String(r[i]).trim() : '';
+  for (let i = hr + 1; i < aoa.length; i++) {
+    const r = aoa[i]; if (!r || r[C.code] == null || String(r[C.code]).trim() === '') continue;
+    const code = String(r[C.code]).trim(), date = toDate(r[C.date]), n = num(r[C.count]); if (!date || !(n > 0)) continue;
+    const media = sv(r, C.media) || 'チラシ', paper = sv(r, C.paper).replace(/^-$/, ''), plan = sv(r, C.plan), k = [code, media, paper, plan, +date].join('|');
+    const x = g[k] || (g[k] = { code, name: sv(r, C.name), media, paper, plan, date, count: 0, areas: 0, joint: [], coupon: sv(r, C.coupon).replace(/^-$/, '') });
+    x.count += n; x.areas++;
+    jc.forEach(j => { const jcode = sv(r, j); if (jcode && !x.joint.some(y => y.code === jcode)) x.joint.push({ code: jcode, name: sv(r, j + 1) }); });
+  }
+  return Object.values(g).sort((a, b) => a.date - b.date || a.code.localeCompare(b.code));
+}
+/** 発注資料の行から、出来事表に書く文（「12/11 ポスティング 16,320部」） */
+function flyerOrderText(rows) {
+  return rows.map(r => `${r.date.getMonth() + 1}/${r.date.getDate()} ${r.media}${r.paper ? `（${r.paper}）` : ''} ${Math.round(r.count).toLocaleString('ja-JP')}部${r.joint.length ? `（連名：${r.joint.map(j => j.name || j.code).join('・')}）` : ''}`).join('、');
 }
 function extractHourly(XLSX, ws) {
   const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
@@ -3889,4 +3922,4 @@ function wdLines(lines, w) {
   });
   return out;
 }
-if (typeof module !== 'undefined') module.exports = { isJustpassBook, extractJustpass, jpSeries, justpassLines, laborHearingList, npsStaff, npsAnsTime, npsNameNz, mergeXlsxSheets, buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, extractStoreMaster, payAgg, payLines, parsePromoCell, promoEffect, promoEffectLines, flyerCount, flyerLines, flyerBack, flyerStat, flyerArea, promosInMonth, payMonth, promoMeasureEnd, parseHours, masterStd, setExYoy, yoyTxt, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { isJustpassBook, extractJustpass, jpSeries, justpassLines, laborHearingList, npsStaff, npsAnsTime, npsNameNz, mergeXlsxSheets, buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, extractStoreMaster, payAgg, payLines, parsePromoCell, promoEffect, promoEffectLines, flyerCount, flyerLines, flyerBack, flyerStat, flyerArea, extractFlyerOrder, flyerOrderText, promosInMonth, payMonth, promoMeasureEnd, parseHours, masterStd, setExYoy, yoyTxt, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
