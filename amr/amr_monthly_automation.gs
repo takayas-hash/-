@@ -5,12 +5,13 @@
  *  ① 月間マネジメントシート（Driveフォルダの最新xls）を各店AMRシートの貼付エリアへ自動貼り付け
  *  ② 曜日差スプレッドシートから「曜日差」「近隣店舗の前年比」「きんぐ全体趨勢（新店除く）」を取り込み、数式で自動反映
  *  ③ 各店の臨店報告書から指導内容（前回指摘事項・本日指摘事項の上2つ）と標準比を転記
- *  ④ 数式の入っていないコメント欄（売上高分析 / 原価 / 人件費・利益 / 総評）を自動作成
+ *  ④ 値引実績CSV（discounteffect_total_店名.csv）から値引表（L50:S57）を分類集計
+ *  ⑤ 数式の入っていないコメント欄（売上高分析 / 原価 / 人件費・利益 / 総評）を自動作成
  *     - ルール方式（APIキー不要・無料）
  *     - Claude方式（Script Properties に ANTHROPIC_API_KEY を登録した場合。失敗時はルール方式に自動切替）
  *
  * 初回のみ: メニュー「AMR自動化 → 0. 初期設定（設定シート作成・数式付け替え）」
- * 毎月:     メニュー「AMR自動化 → 月次一括更新（①→④）」
+ * 毎月:     メニュー「AMR自動化 → 月次一括更新（①→⑤）」
  *
  * 必要なサービス: Apps Scriptエディタ左の「サービス」から「Drive API」を追加（xls→スプレッドシート変換に使用）
  */
@@ -23,11 +24,14 @@ const DAYDIFF_SHEET = '_曜日差';   // 曜日差シートの当月分を値で
 const MGMT_TITLE = '月間マネジメントシート';
 const REPORT_TITLE = '臨店報告書';
 const GUIDANCE_PER_MONTH = 2;      // 臨店報告書の指摘事項は上から2つまで転記
+const DISCOUNT_FILE = 'discounteffect';  // 値引実績CSVのファイル名（末尾に _店名）
+const NEEDS_REVIEW = '（要確認）';        // 自動で補った文の目印（チャットでの仕上げ時に書き直す）
 
 // 初期設定で書き込む既定値（今のAMR2610の内容から転記）
 const DEFAULTS = {
   daydiffSpreadsheetId: '1sMU47rPKyaOK4HpFczWZXboncwTWq1SYzlIyYKp0ya8',
   folderId: '1-4Qb9bLUTo3tMmKrAp_v5cqGvi5-nBHg',
+  discountRuleId: '1JyRohuDPQWo5mwBmXxqL47sUTcP7oCIz_C6oN7_gYJM',  // 値引き分類集計（コード分類表シート）
   stores: [
     // [AMRシート名, 店舗コード, 近隣店舗コード, 標準比平日, 標準比休日, 臨店報告書ID(空欄=フォルダから自動検索)]
     ['2002 鴨田AMR',   '2002', '2118,2161,2071,2097,2236,2280', 98.9, 100.5, ''],
@@ -45,6 +49,7 @@ const C = {
   folderId: 'B5',
   mode: 'B6',
   lastImport: 'B7',
+  discountRuleId: 'B8',
   // B11:D11 既存店前年比（新店除く）全体/直営/FC、B12:D12 曜日差抜き前年比 … いずれも曜日差シートから自動
   storeHeaderRow: 16,
   storeFirstRow: 17,
@@ -55,13 +60,14 @@ const C = {
 // ============================================================
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('AMR自動化')
-    .addItem('月次一括更新（①→④）', 'runMonthlyAll')
+    .addItem('月次一括更新（①→⑤）', 'runMonthlyAll')
     .addSeparator()
     .addItem('① マネジメントシート取込（最新xls）', 'importManagementSheet')
     .addItem('② 曜日差・近隣趨勢・全体趨勢を更新', 'refreshDayDiff')
     .addItem('③ 指導内容・標準比を臨店報告書から取込', 'importGuidance')
-    .addItem('④ コメント作成（空欄のみ）', 'generateCommentsBlankOnly')
-    .addItem('④ コメント作成（上書き）', 'generateCommentsOverwrite')
+    .addItem('④ 値引表を値引実績CSVから集計', 'importDiscount')
+    .addItem('⑤ コメント作成（空欄のみ）', 'generateCommentsBlankOnly')
+    .addItem('⑤ コメント作成（上書き）', 'generateCommentsOverwrite')
     .addSeparator()
     .addItem('0. 初期設定（設定シート作成・数式付け替え）', 'setupAMR')
     .addItem('Claude APIキーを設定', 'setApiKey')
@@ -71,7 +77,7 @@ function onOpen() {
 function runMonthlyAll() {
   const ui = SpreadsheetApp.getUi();
   const r = ui.alert('月次一括更新',
-    '最新の月間マネジメントシートを貼り付け、曜日差を更新し、臨店報告書から指導内容を転記して、コメント欄（売上・原価・人件費・総評）を上書きで作成します。\n' +
+    '最新の月間マネジメントシートを貼り付け、曜日差を更新し、臨店報告書から指導内容を転記し、値引表を集計して、コメント欄（売上・原価・人件費・総評）を上書きで作成します。\n' +
     '※前月ファイルの場合は先にファイルをコピーしてから実行してください。続けますか？',
     ui.ButtonSet.OK_CANCEL);
   if (r !== ui.Button.OK) return;
@@ -79,6 +85,7 @@ function runMonthlyAll() {
   log.push(importManagementSheet_(true));
   log.push(refreshDayDiff_());
   log.push(importGuidance_());
+  log.push(importDiscount_());
   SpreadsheetApp.flush();
   log.push(generateComments_(true));
   ui.alert('完了', log.join('\n\n'), ui.ButtonSet.OK);
@@ -87,6 +94,7 @@ function runMonthlyAll() {
 function importManagementSheet() { SpreadsheetApp.getUi().alert(importManagementSheet_(false)); }
 function refreshDayDiff() { SpreadsheetApp.getUi().alert(refreshDayDiff_()); }
 function importGuidance() { SpreadsheetApp.getUi().alert(importGuidance_()); }
+function importDiscount() { SpreadsheetApp.getUi().alert(importDiscount_()); }
 function generateCommentsBlankOnly() { SpreadsheetApp.getUi().alert(generateComments_(false)); }
 function generateCommentsOverwrite() {
   const ui = SpreadsheetApp.getUi();
@@ -130,6 +138,9 @@ function setupAMR() {
     cfg.getRange(C.storeFirstRow, 2, DEFAULTS.stores.length, 2).setNumberFormat('@');
     cfg.getRange('G3').setValue('すべてメニューから自動更新されます（標準比は臨店報告書から転記。手で直した場合は③の再実行で上書きされます）。').setFontColor('#c00000');
     cfg.setColumnWidth(1, 230); cfg.setColumnWidth(3, 260);
+  }
+  if (String(cfg.getRange('A8').getValue()) === '') {
+    cfg.getRange('A8:B8').setValues([['値引き分類集計（コード分類表）ID', DEFAULTS.discountRuleId]]);
   }
   // きんぐ全体趨勢（新店除く）… 曜日差シートの「業態／直営／FC」行から自動取得
   const dd = "'" + DAYDIFF_SHEET + "'!$D:$H";
@@ -444,6 +455,31 @@ function writeGuidance_(sh, month, prevItems, todayItems) {
   const labels = [month + '月の指導内容', (month % 12 + 1) + '月の指導内容'];
   const lists = [prevItems, todayItems];
   const out = [];
+  let carried = 0;
+
+  // 前回指摘の実施策が空欄のとき：前月AMR（このファイルのコピー元）の同じタイトルの文を引き継ぎ、（要確認）を付ける
+  //   1回目の実行 … 下段（前月の「M月の指導内容」）に前月の指導文が残っている
+  //   再実行     … 上段に、前回の実行で引き継いだ（要確認）付きの文が入っている
+  const norm = t => String(t).normalize('NFKC').replace(/\s/g, '');
+  const findOld = (title, from, to, mustHaveMark) => {
+    for (let r = from; r < to; r++) {
+      const t = k[r].trim();
+      if (t.indexOf('◆') !== 0) continue;
+      const lines = t.split('\n');
+      if (norm(lines[0].replace('◆', '')) !== norm(title)) continue;
+      if (mustHaveMark && t.indexOf(NEEDS_REVIEW) < 0) continue;
+      const body = lines.slice(1).join('\n').replace(NEEDS_REVIEW, '').trim();
+      if (body) return body;
+    }
+    return '';
+  };
+  prevItems = prevItems.map(it => {
+    if (it.body) return it;
+    const body = findOld(it.title, heads[0] + 1, heads[1], true) || findOld(it.title, heads[1] + 1, summaryHead, false);
+    carried++;
+    return { title: it.title, body: (body || '臨店報告書に実施策の記載がありません。') + NEEDS_REVIEW };
+  });
+  lists[0] = prevItems;
   [0, 1].forEach(slot => {
     const h = heads[slot], end = slot === 0 ? heads[1] : summaryHead;
     // 既存の◆セルの位置を使う（なければ見出しの1行下・4行下）
@@ -458,11 +494,129 @@ function writeGuidance_(sh, month, prevItems, todayItems) {
     });
     out.push(labels[slot] + ' ' + lists[slot].length + '件');
   });
-  return out.join('、');
+  return out.join('、') + (carried ? '（実施策が空欄の' + carried + '件は前月の文を引き継ぎ' + NEEDS_REVIEW + '）' : '');
 }
 
 // ============================================================
-// ④ コメント作成
+// ④ 値引表（値引実績CSV → 券種コード分類で集計）
+// ============================================================
+//  フォルダ内の「discounteffect_total_店名.csv」（Shift_JIS/UTF-8どちらも可）を店ごとに読み、
+//  「値引き分類集計」スプレッドシートのコード分類表で分類して、AMRの値引表 M〜S列
+//  （件数=値引組数 / 客数=値引客数 / 売上=売上貢献額 / 値引き額 / 値引率 / 客単価 / 組単価）へ書き込む。
+//  値引不使用売上・店舗合計の行（数式）はそのまま。
+function importDiscount_() {
+  const cfg = cfgSheet_();
+  const ss = SpreadsheetApp.getActive();
+  const yymm = String(cfg.getRange(C.yymm).getDisplayValue()).trim();
+  const folderId = String(cfg.getRange(C.folderId).getValue()).trim();
+  let rules;
+  try { rules = loadDiscountRules_(String(cfg.getRange(C.discountRuleId).getValue()).trim() || DEFAULTS.discountRuleId); }
+  catch (e) { return '④ 値引き分類集計（コード分類表）を読めませんでした: ' + e.message; }
+
+  // フォルダ内のCSVを店名ごとに（同じ店は新しいものを優先）
+  const files = [];
+  const it = DriveApp.getFolderById(folderId).getFiles();
+  while (it.hasNext()) {
+    const f = it.next(), n = f.getName();
+    if (n.indexOf(DISCOUNT_FILE) !== 0 || !/\.csv$/i.test(n)) continue;
+    files.push({ file: f, store: n.replace(/\.csv$/i, '').split('_').pop().trim(), t: f.getLastUpdated() });
+  }
+  files.sort((a, b) => b.t - a.t);
+
+  const logs = [];
+  getStores_().forEach(st => {
+    const sh = ss.getSheetByName(st.sheet);
+    if (!sh) return;
+    const short = st.sheet.replace(/^\d+\s*/, '').replace(/AMR$/, '').trim();
+    const cands = files.filter(x => x.store && (x.store.indexOf(short) >= 0 || short.indexOf(x.store) >= 0));
+    if (!cands.length) { logs.push('・' + st.sheet + ' 値引実績CSVが見つかりません（ファイル名を ' + DISCOUNT_FILE + '_total_' + short + '.csv に）'); return; }
+    // 対象月のデータを選ぶ（開始営業日の年月で判定）
+    let rows = null, used = null;
+    for (const c of cands) {
+      const r = readCsv_(c.file);
+      if (!yymm || csvYymm_(r) === yymm) { rows = r; used = c; break; }
+    }
+    if (!rows) { logs.push('・' + st.sheet + ' ' + yymm + '月分の値引実績CSVがありません（見つかったファイルは別の月です）'); return; }
+    const sums = summarizeDiscount_(rows, rules);
+    const written = writeDiscount_(sh, sums);
+    logs.push('・' + st.sheet + ' ← ' + used.file.getName() + '：' + written);
+  });
+  return '④ 値引表の集計（' + yymm + '）\n' + logs.join('\n');
+}
+
+// コード分類表：2行目=分類名、3〜30行目=券種コード（列ごと）
+function loadDiscountRules_(id) {
+  const sh = SpreadsheetApp.openById(id).getSheetByName('コード分類表');
+  if (!sh) throw new Error('「コード分類表」シートがありません');
+  const v = sh.getRange(2, 1, 29, sh.getLastColumn()).getValues();
+  const rules = [];
+  v[0].forEach((name, j) => {
+    name = String(name).trim();
+    if (!name) return;
+    const codes = v.slice(1).map(r => String(r[j]).trim()).filter(x => /^\d+$/.test(x));
+    rules.push({ name: name, codes: codes });
+  });
+  return rules;
+}
+
+function readCsv_(file) {
+  const blob = file.getBlob();
+  let text = blob.getDataAsString('UTF-8');
+  if (text.indexOf('券種コード') < 0) text = blob.getDataAsString('Shift_JIS');
+  const rows = Utilities.parseCsv(text.replace(/^\uFEFF/, ''));
+  const head = rows.shift().map(h => String(h).trim());
+  return rows.filter(r => r.length >= head.length && String(r[0]).trim() !== '')
+    .map(r => { const o = {}; head.forEach((h, i) => o[h] = r[i]); return o; });
+}
+
+function csvYymm_(rows) {
+  const d = rows.length ? String(rows[0]['開始営業日'] || '') : '';
+  const m = d.match(/(\d{4})[\/\-](\d{1,2})/);
+  return m ? m[1].slice(2) + ('0' + m[2]).slice(-2) : '';
+}
+
+// 分類ごとに 件数(値引組数)・客数(値引客数)・売上(売上貢献額)・値引額 を合計（どの分類にもない券種は「その他」）
+function summarizeDiscount_(rows, rules) {
+  const n = x => Number(String(x).replace(/,/g, '')) || 0;
+  const sums = {};
+  rules.concat([{ name: 'その他', codes: [] }]).forEach(r => sums[r.name] = { count: 0, cust: 0, sales: 0, disc: 0 });
+  rows.forEach(r => {
+    const code = String(r['券種コード']).trim();
+    const rule = rules.find(x => x.codes.indexOf(code) >= 0);
+    const s = sums[rule ? rule.name : 'その他'];
+    s.count += n(r['値引組数']); s.cust += n(r['値引客数']); s.sales += n(r['売上貢献額']); s.disc += n(r['値引額']);
+  });
+  return sums;
+}
+
+// AMRの【値引】表：L列の分類名で行を探し、M〜S列に書く（「SNS」↔「SNS販促」、「従食50％」↔「従食」も対応）
+function writeDiscount_(sh, sums) {
+  const L = sh.getRange('L40:L80').getValues().map(r => String(r[0]).trim());
+  const top = L.indexOf('【値引】');
+  if (top < 0) return '【値引】表が見つかりません';
+  const names = Object.keys(sums);
+  const done = [], unused = names.slice();
+  for (let i = top + 1; i < L.length; i++) {
+    const label = L[i];
+    if (!label || /件数/.test(label)) continue;
+    if (/値引不使用|店舗合計/.test(label)) break;
+    const key = names.find(nm => label === nm) || names.find(nm => label.indexOf(nm) === 0 || nm.indexOf(label) === 0);
+    if (!key) continue;
+    const s = sums[key];
+    sh.getRange(40 + i, 13, 1, 7).setValues([[
+      s.count, s.cust, s.sales, s.disc,
+      s.sales ? Math.round(s.disc / s.sales * 10000) / 10000 : 0,
+      s.cust ? Math.round(s.sales / s.cust) : 0,
+      s.count ? Math.round(s.sales / s.count) : 0]]);
+    done.push(label);
+    unused.splice(unused.indexOf(key), 1);
+  }
+  const lost = unused.filter(nm => sums[nm].count > 0);
+  return done.length + '分類を書き込み' + (lost.length ? '（AMRの表に行がない分類: ' + lost.map(nm => nm + ' ' + sums[nm].count + '件').join('、') + '）' : '');
+}
+
+// ============================================================
+// ⑤ コメント作成
 // ============================================================
 function generateComments_(overwrite) {
   const ss = SpreadsheetApp.getActive();
@@ -498,7 +652,7 @@ function generateComments_(overwrite) {
     });
     logs.push('・' + st.sheet + '（' + how + '）: ' + (wrote.length ? wrote.join(', ') + ' に書き込み' : '書き込みなし（記入済み）'));
   });
-  return '④ コメント作成\n' + logs.join('\n');
+  return '⑤ コメント作成\n' + logs.join('\n');
 }
 
 // ---------- 数値の読み取り（ラベル検索で行ずれに対応） ----------
