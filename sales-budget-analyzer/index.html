@@ -642,7 +642,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     </div>
     <div class="stack" data-tab="promo" hidden>
     <div id="peBox" hidden><h3>販促の効果（販促前の14日と比べて）</h3><p class="small muted" style="margin:2px 0 8px">客数前年比で比べます（季節・曜日の影響を除くため）。+2pt以上＝来店増の可能性、▲2pt以上＝来店増は見られない。CM・メディアは放送後1か月までを検証期間にします。同じ時期に複数の販促があると効果は混ざります。</p><div class="tbl"><table id="peTbl"></table></div></div>
-    <div id="evWriteBox" class="small" hidden style="margin:0 0 10px"><span id="evWriteTxt"></span><div id="evWriteList" style="margin:4px 0"></div><button id="evWriteBtn" type="button">チェックした店を出来事表に記入</button> <span id="evWriteMsg" class="muted"></span></div>
+    <div id="evWriteBox" class="small" hidden style="margin:0 0 10px"><span id="evWriteTxt"></span> <button id="evWriteBtn" type="button">出来事表に記入</button> <span id="evWriteMsg" class="muted"></span></div>
     <div id="flyerBox" hidden><h3>チラシの回収率</h3><div class="tbl"><table id="flyerTbl"></table></div><p class="small muted">配布部数＝チラシの発注資料（エリアのフォルダに入れたCSV）があればその部数、なければ出来事表「【販促内容】店舗」の当店の欄に書かれた部数（全体チラシの開始月）。回収＝営業内訳詳細表の値引で名前に「チラシ」があるものの件数（開始日〜クーポン期限）。営業内訳詳細表がないときは、出来事表に書かれた回収数を使います。</p></div>
     <div id="payBox" hidden><h3>PayPay（事業部の販促）</h3><div class="tbl"><table id="payTbl"></table></div><p class="small muted">会計数＝営業内訳詳細表のPayPayの件数。比率＝PayPayの会計数÷組数（会計数の目安）。PayPayの販促を実施している月だけ出します。</p></div>
     <div id="promoNone" class="muted" hidden>この月は販促のデータがありません。出来事表の全体販促と、前の月の売上集計表（販促前の比較用）・営業内訳詳細表（PayPay）を入れると表示します。</div>
@@ -7544,12 +7544,10 @@ window.__mergeOk = true;
   function evWriteShow() {
     const xs = GAS ? evWriteItems() : [];
     $('evWriteBox').hidden = !xs.length; if (!xs.length) return;
-    $('evWriteTxt').textContent = `チラシの発注資料に、出来事表へまだ部数が書かれていない店が${xs.length}件あります。書き込む店にチェックを入れてください。`;
-    $('evWriteList').innerHTML = xs.map((x, i) => `<label style="display:block"><input type="checkbox" class="evw" data-i="${i}"> ${esc(x.name)}（${+x.ym.slice(5)}月）：${esc(x.text)}</label>`).join('');
+    $('evWriteTxt').textContent = `チラシの発注資料に、出来事表へまだ部数が書かれていない店が${xs.length}件あります（${xs.slice(0, 3).map(x => x.name).join('、')}${xs.length > 3 ? ' ほか' : ''}）。`;
   }
   $('evWriteBtn').addEventListener('click', async () => {
-    const all = evWriteItems(), xs = [...document.querySelectorAll('#evWriteList .evw')].filter(c => c.checked).map(c => all[+c.dataset.i]).filter(Boolean);
-    if (!xs.length) { $('evWriteMsg').textContent = '書き込む店にチェックを入れてください。'; return; }
+    const xs = evWriteItems(); if (!xs.length) return;
     if (!confirm(`出来事表「【販促内容】店舗」の店の欄に、次の内容を書き足します（すでに書いてある文は消しません）。\n\n${xs.map(x => `・${x.name}（${+x.ym.slice(5)}月）：${x.text}`).join('\n')}\n\nよろしいですか？`)) return;
     $('evWriteBtn').disabled = true; $('evWriteMsg').textContent = '書き込み中…';
     try { const r = await call('writeEventsFlyer', xs.map(({ code, ym, text }) => ({ code, ym, text })));
@@ -8397,7 +8395,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = 'cb888fb'; // 版（build.py が書き込む）
+  const APP_VERSION = 'c2e856c'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
