@@ -950,6 +950,8 @@ const TONE_RULES = [
   { re: /[！!]/, hint: '「！」はビジネス文書では使わない' },
   { re: /(よね|ですね|ますね|ね。|よ。)/, hint: '話し言葉の語尾 → 「です」「ます」で言い切る' },
   { re: /され(ており|ておりま)/, hint: '尊敬語と謙譲語の混在 → 「されています」' },
+  { re: /お願いたします|お願い致しす|いたしまます/, hint: '誤字 → 「お願いいたします」' },
+  { re: /お願いします/, hint: '「お願いします」→ よりていねいな「お願いいたします」' },
   { re: /(すごく|とても良かった|やばい|めっちゃ|ちゃんと|しっかりめ)/, hint: 'くだけた表現 → 「大変」「確実に」など' },
 ];
 
@@ -967,7 +969,7 @@ function toneIssues_(text) {
 }
 
 // 各AMRシートのK列のコメント欄（売上・原価・人件費・総評。手直しやチャットで仕上げた文も対象）を点検する。
-// 「◆」で始まる指導内容は臨店報告書の転記なので対象外。
+// 「◆」で始まる指導内容（臨店報告書からの転記）も、オーナー様向け資料に載るので点検する。
 function checkTone_() {
   const ss = SpreadsheetApp.getActive();
   const logs = [];
@@ -977,11 +979,14 @@ function checkTone_() {
     const vals = sh.getRange('K1:K60').getValues();
     vals.forEach((r, i) => {
       const t = String(r[0]);
-      if (t.length < 20 || /^(◆|【|\s)/.test(t)) return;
-      toneIssues_(t).forEach(x => logs.push('・' + st.sheet + ' K' + (i + 1) + ': ' + x));
+      const isGuidance = /^◆/.test(t);   // 指導内容（臨店報告書からの転記）もオーナー様の目に触れるので対象
+      if (!isGuidance && (t.length < 20 || /^(【|\s)/.test(t))) return;
+      toneIssues_(t).forEach(x => logs.push('・' + st.sheet + ' K' + (i + 1) + (isGuidance ? '（指導内容）' : '') + ': ' + x));
     });
   });
-  return '⑥ 語調チェック\n' + (logs.length ? logs.join('\n') : '問題は見つかりませんでした（呼びかけ・命令形・口語・敬語の混在なし）。');
+  const note = logs.some(l => l.indexOf('（指導内容）') >= 0)
+    ? '\n\n※（指導内容）は臨店報告書からの転記です。報告書側を直すと、来月以降の転記にも反映されます。' : '';
+  return '⑥ 語調チェック\n' + (logs.length ? logs.join('\n') + note : '問題は見つかりませんでした（呼びかけ・命令形・口語・敬語の混在なし）。');
 }
 
 // ============================================================
