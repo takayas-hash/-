@@ -406,7 +406,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
         <tr><td>売上集計表（当年）</td><td>売上・予算の達成、着地見込み、業績速報</td><td>毎日</td></tr>
         <tr><td>売上集計表（前年同月）</td><td>前年比</td><td>月に1回</td></tr>
         <tr><td>タイムカード表・勤務スケジュール表</td><td>労働時間・雑給の実績と見込み</td><td>週1回以上</td></tr>
-        <tr><td>営業内訳詳細表</td><td>値引の種類別の分析</td><td>月初・必要なとき</td></tr>
+        <tr><td>営業内訳詳細表</td><td>値引の種類別の分析・PayPayの会計数</td><td>月初・必要なとき</td></tr>
         <tr><td>メニュー別販売実績表</td><td>原価率・コース構成・飲み放題比率</td><td>月初・必要なとき</td></tr>
         <tr><td>棚卸分析表</td><td>原価管理・在庫の動き</td><td>月初</td></tr>
         <tr><td>部門別推移表（損益）</td><td>損益タブ、原価・雑給の予算差</td><td>損益が確定したら</td></tr>
@@ -635,6 +635,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     <div><h3>曜日別</h3><div class="tbl"><table id="wdTbl"></table></div></div>
     <div id="discCatBox" hidden><h3>値引の前年比較（分類別）</h3><p class="small muted" style="margin:2px 0 8px">利用件数＝値引が使われた会計の数。客単価への影響＝1人あたり値引（税抜換算）の前年差で、値引が増えるとマイナス。</p><div class="tbl"><table id="discCatTbl"></table></div></div>
     <div id="discBox" hidden><h3>値引の内訳（上位10）</h3><div class="tbl"><table id="discTbl"></table></div></div>
+    <div id="payBox" hidden><h3>PayPay（事業部の販促）</h3><div class="tbl"><table id="payTbl"></table></div><p class="small muted">会計数＝営業内訳詳細表のPayPayの件数。比率＝PayPayの会計数÷組数（会計数の目安）。</p></div>
     </div>
     <div class="stack" data-tab="guest" hidden>
     <div id="npsBox" hidden>
@@ -1839,6 +1840,13 @@ window.__mergeOk = true;
     if (dd) $('discTbl').innerHTML = `<thead><tr><th>値引の種類</th><th>分類</th><th class="n">件数</th>${pd ? '<th class="n">前年件数</th>' : ''}<th class="n">金額（税込）</th><th class="n">構成比</th></tr></thead><tbody>`
       + dd.items.slice(0, 10).map(it => { const pi = pd && pd.items.find(x => x.name === it.name); return `<tr><td>${esc(it.name)}</td><td class="muted">${esc(it.cat)}</td><td class="n">${it.count.toLocaleString('ja-JP')}</td>${pd ? `<td class="n muted">${pi ? pi.count.toLocaleString('ja-JP') : '－'}</td>` : ''}<td class="n">${yen(it.amount)}</td><td class="n">${pct(it.amount / dd.total)}</td></tr>`; }).join('')
       + `<tr><td><b>合計</b></td><td></td><td class="n">${dd.count.toLocaleString('ja-JP')}</td>${pd ? `<td class="n muted">${pd.count.toLocaleString('ja-JP')}</td>` : ''}<td class="n"><b>${yen(dd.total)}</b></td><td class="n">1人あたり ${yen(dd.total / s.cust)}</td></tr></tbody>`;
+    // PayPay
+    const pp = s.paypay; $('payBox').hidden = !pp;
+    if (pp) { const n0 = v => v == null ? '－' : Math.round(v).toLocaleString('ja-JP');
+      $('payTbl').innerHTML = `<thead><tr><th></th><th class="n">会計数</th><th class="n">組数</th><th class="n">PayPay比率</th><th class="n">金額（税込）</th><th class="n">1会計</th></tr></thead><tbody>`
+        + `<tr><td><b>当月</b>（${pp.days}日）</td><td class="n"><b>${n0(pp.count)}</b></td><td class="n">${n0(pp.groups)}</td><td class="n"><b>${pct(pp.share)}</b></td><td class="n">${yen(pp.amount)}</td><td class="n">${pp.avg ? yen(pp.avg) : '－'}</td></tr>`
+        + (pp.pCount != null ? `<tr><td>前年同期</td><td class="n muted">${n0(pp.pCount)}</td><td class="n muted">${pp.pGroups ? n0(pp.pGroups) : '－'}</td><td class="n muted">${pct(pp.pShare)}</td><td></td><td></td></tr><tr><td>前年比</td><td class="n ${pp.yoy >= 1 ? 'pos' : 'neg'}">${pct(pp.yoy)}</td><td></td><td class="n">${pp.pShare != null ? pt(pp.share - pp.pShare) : '－'}</td><td></td><td></td></tr>` : '')
+        + pp.weeks.map(w => `<tr><td class="muted">${w.from.getMonth() + 1}/${w.from.getDate()}〜${w.to.getMonth() + 1}/${w.to.getDate()}</td><td class="n">${n0(w.count)}</td><td class="n">${n0(w.groups)}</td><td class="n">${pct(w.share)}</td><td></td><td></td></tr>`).join('') + '</tbody>'; }
     $('wdTbl').innerHTML = `<thead><tr><th></th>${s.byWd.map(w => `<th class="n">${w.key}</th>`).join('')}</tr></thead><tbody>`
       + `<tr><td>日数</td>${s.byWd.map(w => `<td class="n">${w.days}</td>`).join('')}</tr>`
       + `<tr><td>予算比</td>${s.byWd.map(w => `<td class="n ${cls(w.diff)}">${pct(w.rate)}</td>`).join('')}</tr>`
@@ -1856,7 +1864,7 @@ window.__mergeOk = true;
     tab = 'sales'; renderStore();
     // 訪問資料は文字を大きくするため、コメントは簡潔版
     const S1 = { heatTitle: $('heatTitle').textContent, kpis: $('sKpis').innerHTML, cmt: commentText(s.lines, false), cum: box('cum'), daily: box('daily'), heat: box('heat'), type: box('typeTbl'), band: box('bandTbl'), wd: box('wdTbl'),
-      discCat: shown('discCatBox') ? box('discCatTbl') : '', disc: shown('discBox') ? box('discTbl') : '' };
+      discCat: shown('discCatBox') ? box('discCatTbl') : '', disc: shown('discBox') ? box('discTbl') : '', pay: shown('payBox') ? box('payTbl') : '' };
     tab = 'cost'; renderStore();
     const S2 = { kpis: $('sKpis').innerHTML, cmt: commentText(s.costLines, false), loss: shown('lossBox') ? '<div class="kpis">' + $('lossKpis').innerHTML + '</div><div class="tbl"><table>' + $('lossWdTbl').innerHTML + '</table></div>' : '',
       inv: s.inv ? (() => { const t = document.createElement('div'); t.innerHTML = box('invBody'); t.querySelectorAll('.inv-cats').forEach(e => e.remove()); return t.innerHTML; })() : '', yoy: s.menu ? box('yoyBody') : '', course: s.menu && shown('courseBox') ? `<div class="lg">${$('courseLegend2').innerHTML}</div><div class="stk">${$('courseStore').innerHTML}</div><div class="tbl"><table>${$('courseTbl').innerHTML}</table></div>` : '',
@@ -1872,7 +1880,7 @@ window.__mergeOk = true;
     ['シフト（パターンシフト）', /^(シフト表|登録人時|週の登録人時|曜日別の登録人時|最も少ない曜日|提出状況|未提出|必要人数|不足)/],
     ['課題と対策（下書き）', /^一番の課題|^対策|^目標/],
     ['出来事・販促', /^(今月|前年同月)の(出来事|全体出来事|店舗販促)|^期間限定メニュー|^販促/],
-    ['NPS・QSCs', /^NPS|QSC/], ['JustPass（受付・キャンセル）', /^JustPass|^受付・キャンセル|^3か月の変化|^キャンセル最多/],
+    ['NPS・QSCs', /^NPS|QSC/], ['JustPass（受付・キャンセル）', /^JustPass|^受付・キャンセル|^3か月の変化|^キャンセル最多/], ['PayPay（販促）', /PayPay/],
     ['前月の課題', /課題のその後|課題の.*状況/], ['着地見込み', /^着地見込み/], ['原価（予算差）', /値引後原価率|原価予算/], ['客数（前年比）', /^客数前年比/], ['満卓率', /^満卓率/], ['客数・客単価・値引', /要因分解|値引|誘客|客単価/],
     ['曜日・時間帯', /曜日|時間帯/], ['特異日・データ確認', /不振日|未達が大きかった日|上振れが大きかった日|売上0の日/],
     ['労働時間・雑給', /労働時間|雑給|勤務予定/], ['残業', /残業/], ['標準比', /標準比/], ['採用・定着', /勤務期間|戦力化|新規採用|退社|減り方|入社月/],

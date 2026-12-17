@@ -1489,14 +1489,52 @@ function extractPayments(XLSX, ws) {
   const C = { code: c('店舗コード'), date: c('営業日'), kind: c('受取内訳'), detail: c('内訳詳細'), count: c('件数'), amount: c('金額') };
   const out = [];
   for (let i = hr + 1; i < aoa.length; i++) {
-    const r = aoa[i]; if (!r || r[C.code] == null || String(r[C.kind]) !== '値引') continue;
+    const r = aoa[i]; if (!r || r[C.code] == null) continue;
     const full = String(r[C.detail] || '不明');
+    // PayPay（事業部の販促）：受取内訳（GCAT など）の内訳詳細が PayPay の行。件数＝PayPay で払った会計の数
+    if (String(r[C.kind]) !== '値引') { if (PAYPAY_RE.test(full.normalize('NFKC'))) out.push({ code: String(r[C.code]).trim(), date: toDate(r[C.date]), pay: 'PayPay', name: 'PayPay', cat: 'PayPay', count: num(r[C.count]), amount: num(r[C.amount]) }); continue; }
     const name = full.split('_')[0].trim();
     out.push({ code: String(r[C.code]).trim(), date: toDate(r[C.date]), name, cat: discCategory(full), count: num(r[C.count]), amount: num(r[C.amount]) });
   }
   return out;
 }
 
+const PAYPAY_RE = /pay\s*pay|ペイペイ/i;
+/**
+ * PayPay の会計数：ps＝PayPay の行、rows＝同じ店・期間の売上集計表（組数＝会計数の目安）、pps・pRows＝前年
+ * share＝PayPay の会計数÷組数。週ごと（月曜始まり）の推移も
+ */
+function payAgg(ps, rows, pps, pRows, lastDate) {
+  const inM = r => r.date && r.date <= lastDate;
+  const g = rows.filter(r => inM(r) && r.sales > 0), dates = new Set(g.map(r => +r.date));
+  const use = ps.filter(p => !p.date || dates.has(+p.date) || inM(p));
+  const count = sum(use, p => p.count), amount = sum(use, p => p.amount), groups = sum(g, r => r.groups || 0);
+  const o = { count, amount, groups, avg: count ? amount / count : null, share: groups ? count / groups : null, days: dates.size };
+  // 週ごと
+  const wk = {}; const key = d => { const x = new Date(d); x.setDate(x.getDate() - (x.getDay() + 6) % 7); return +x; };
+  g.forEach(r => { const k = key(r.date), w = (wk[k] = wk[k] || { k, from: r.date, to: r.date, count: 0, groups: 0, days: new Set() }); w.groups += r.groups || 0; w.days.add(+r.date); if (r.date > w.to) w.to = r.date; if (r.date < w.from) w.from = r.date; });
+  use.forEach(p => { if (!p.date) return; const w = wk[key(p.date)]; if (w) w.count += p.count; });
+  o.weeks = Object.values(wk).sort((a, b) => a.k - b.k).map(w => ({ from: w.from, to: w.to, days: w.days.size, count: w.count, groups: w.groups, share: w.groups ? w.count / w.groups : null }));
+  if (pps && pps.length) {
+    const day = lastDate.getDate(), pg = (pRows || []).filter(r => r.date && r.date.getDate() <= day && r.sales > 0);
+    o.pCount = sum(pps.filter(p => !p.date || p.date.getDate() <= day), p => p.count); o.pGroups = sum(pg, r => r.groups || 0);
+    o.pShare = o.pGroups ? o.pCount / o.pGroups : null; o.yoy = o.pCount ? count / o.pCount : null;
+  }
+  return o;
+}
+/** PayPay のコメント（店・まとまり共通） */
+function payLines(x, stores) {
+  const p = x.paypay; if (!p) return [];
+  const n = v => Math.round(v).toLocaleString('ja-JP');
+  const L = [{ t: `・PayPay：会計数${n(p.count)}件（会計の${pct(p.share)}${p.pShare != null ? `・前年${pct(p.pShare)}` : ''}）、金額${man(p.amount)}${p.avg ? `・1会計${yen(p.avg)}` : ''}${p.yoy != null ? `。会計数の前年比${pct(p.yoy)}（${p.count - p.pCount >= 0 ? '+' : '▲'}${n(Math.abs(p.count - p.pCount))}件）` : ''}。`, d: false }];
+  const ws = (p.weeks || []).filter(w => w.days >= 3 && w.share != null);
+  if (ws.length >= 2) L.push({ t: `　週ごとのPayPay比率：${ws.map(w => `${md(w.from)}〜${pct(w.share)}`).join('→')}。`, d: true });
+  if (stores && stores.length > 1) {
+    const xs = stores.filter(s => s.paypay && s.paypay.share != null).sort((a, b) => b.paypay.share - a.paypay.share);
+    if (xs.length > 1) L.push({ t: `　PayPay比率の高い店：${xs.slice(0, 3).map(s => `${s.name}${pct(s.paypay.share)}`).join('、')}／低い店：${xs.slice(-2).reverse().map(s => `${s.name}${pct(s.paypay.share)}`).join('、')}。`, d: false });
+  }
+  return L;
+}
 /** 追加データを店舗分析に付け足す */
 function discAgg(ps) {
   if (!ps.length) return null;
@@ -1530,10 +1568,12 @@ function discCompare(s) {
 
 function enrichStore(s, curRows, hourly, pays, lastDate, pPays) {
   // 値引内訳（当年・前年）
-  const ps = pays.filter(p => p.code === s.code && (!p.date || p.date <= lastDate));
+  const ps0 = pays.filter(p => p.code === s.code && (!p.date || p.date <= lastDate)), ps = ps0.filter(p => !p.pay);
   if (ps.length) s.discDetail = discAgg(ps);
-  const pps = (pPays || []).filter(p => p.code === s.code && (!p.date || p.date.getDate() <= lastDate.getDate()));
+  const pps0 = (pPays || []).filter(p => p.code === s.code && (!p.date || p.date.getDate() <= lastDate.getDate())), pps = pps0.filter(p => !p.pay);
   if (pps.length) s.pDiscDetail = discAgg(pps);
+  // PayPay：営業内訳詳細表にこの店があるときだけ（PayPay の行がなければ0件）
+  if (ps0.length && curRows.length) s.paypay = payAgg(ps0.filter(p => p.pay), curRows.filter(r => r.code === s.code), pps0.filter(p => p.pay), (s.__prevRows || []), lastDate);
   s.discCmp = discCompare(s);
   // 時間帯別の労働時間（人時売上）
   const hs = hourly.filter(h => h.code === s.code && h.date <= lastDate);
@@ -2608,13 +2648,16 @@ function analyze(curRows, prevRows, extra) {
       && rs.filter(r => r.sales / r.budget < 0.85).length / rs.length >= 0.85
       && sum(rs, r => r.sales) / sum(rs, r => r.budget) <= typeRate[rs[0].dt] - 0.15)
     .map(([k, rs]) => ({ date: new Date(+k), wd: rs[0].wd, dt: rs[0].dt, rate: sum(rs, r => r.sales) / sum(rs, r => r.budget) }));
-  stores.forEach(s => enrichStore(s, cur, hourly, pays, lastDate, pPays));
+  stores.forEach(s => { s.__prevRows = prev.filter(r => r.code === s.code); enrichStore(s, cur, hourly, pays, lastDate, pPays); delete s.__prevRows; });
   // エリア直営平均の人時売上（区分×時間帯）
   const withLabor = stores.filter(s => s.laborGrid);
   const areaLabor = withLabor.length ? DAYTYPES.map((_, ti) => BANDS.map((_, bi) => ({ sales: sum(withLabor, s => s.laborGrid[ti][bi].sales), labor: sum(withLabor, s => s.laborGrid[ti][bi].labor) }))) : null;
   if (pays.length) {
     area.code = 'AREA';
     enrichStore(area, [], [], pays.map(p => ({ ...p, code: 'AREA' })), lastDate, pPays.map(p => ({ ...p, code: 'AREA' })));
+    // PayPay：営業内訳詳細表のある店だけで（組数もその店の分）
+    const pc = new Set(stores.filter(s => s.paypay).map(s => s.code));
+    if (pc.size) { area.paypay = payAgg(pays.filter(p => p.pay && pc.has(p.code)), cur.filter(r => pc.has(r.code)), pPays.filter(p => p.pay && pc.has(p.code)), prev.filter(r => pc.has(r.code)), lastDate); area.paypay.n = pc.size; }
   }
   area.laborStores = withLabor.length;
   // メニュー別：店舗ごとの1人あたり指標と、対象店平均（ベンチマーク）
@@ -2686,6 +2729,7 @@ function analyze(curRows, prevRows, extra) {
     c.fc = isFullMonth ? null : forecastSum(ss.map(s => s.fc), c);
     c.okN = ss.filter(s => s.diff >= 0).length;
     setExYoy(c, ss);
+    { const pc = new Set(ss.filter(s => s.paypay).map(s => s.code)); if (pc.size) { c.paypay = payAgg(pays.filter(p => p.pay && pc.has(p.code)), cur.filter(r => pc.has(r.code)), pPays.filter(p => p.pay && pc.has(p.code)), prev.filter(r => pc.has(r.code)), lastDate); c.paypay.n = pc.size; } }
     c.gapRate = c.buyRate != null && c.costRate != null ? c.buyRate - c.costRate : null;
     const wi = ss.filter(s => s.inv);
     if (wi.length) { const T = f => sum(wi, s => f(s.inv)); const pre = T(i => i.preSales), cost = T(i => i.cost), th = T(i => i.theory * i.preSales); c.inv = { preRate: cost / pre, theory: th / pre, gap: (cost - th) / pre, lossPre: T(i => i.loss) / pre, n: wi.length }; }
@@ -2838,6 +2882,7 @@ function storeComment(s, ctx) {
   // 値引：簡略版は値引率と利用件数の前年差・予算差だけの1行。誘客差・値引率の内訳（分類・種類）は詳細版
   for (const t of unitPriceLines(s)) typeof t === 'object' ? L.d(t.t) : upMatters ? L.push(t) : L.d(t);
   for (const x of discRateLines(s, false)) L.d(x.t);
+  for (const x of payLines(s)) L.push(x);
   { const ds = discSimple(s); if (ds) L.push({ t: ds, d: false, s: true }); }
 
   // 2) 曜日区分
@@ -3134,6 +3179,7 @@ function areaComment(a, stores, ctx) {
     L.push(`・値引：税込${man(dd.total)}（値引率${pct(a.discRate)}${a.pDiscRate != null ? `、前年${pct(a.pDiscRate)}` : ''}）。内訳は${dd.cats.slice(0, 4).map(c => `${c.cat}${Math.round(c.amount / dd.total * 100)}%`).join('、')}。`);
     for (const x of discYoyLines(a)) if (!x.d) L.push(x.t);
   }
+  for (const x of payLines(a, stores)) (x.d ? P(x) : L.push(x.t));
   if (ctx.commonWeak.length) L.push(`・共通の不振日：${ctx.commonWeak.map(c => `${md(c.date)}(${c.wd}${c.dt === '日祝日' && c.wd !== '日' ? '・祝' : ''})${pct(c.rate)}`).join('、')}。対象店の大半が低調のため外部要因の確認を。`);
   return L;
 }
@@ -3350,6 +3396,7 @@ function companyLines(c, isFullMonth) {
     if (yo.length > 1) { const lo = [...yo].sort((a, b) => a.yoy - b.yoy)[0]; if (lo.yoy < 1) L.push({ t: `・店舗別の前年比：いちばん低いのは${nm(lo)}（前年比${pct(lo.yoy)}）。`, d: true }); }
   }
   L.push({ t: `・要因分解：客数要因${sman(c.custEff)}（客数予算比${pct(c.custRate)}${c.custYoy ? `・${yoyTxt(c, 'cust').replace('客数', '')}` : ''}）、単価要因${sman(c.upEff)}（客単価${Math.round(c.up).toLocaleString('ja-JP')}円）。`, d: false });
+  payLines(c).forEach(x => L.push(x));
   if (c.inv) L.push({ t: `・原価（原価管理表${c.inv.n}店）：原価率${pct(c.inv.preRate)}、理論原価率${pct(c.inv.theory)}、理論差${pt(c.inv.gap)}。`, d: false });
   else if (c.gapRate != null) L.push({ t: `・原価（概算）：仕入率${pct(c.buyRate)}、理論原価率${pct(c.costRate)}、理論差${pt(c.gapRate)}。`, d: false });
   if (c.lossRate != null) L.push({ t: `・ロス：廃棄率${pct(c.lossRate)}。`, d: true });
@@ -3657,4 +3704,4 @@ function wdLines(lines, w) {
   });
   return out;
 }
-if (typeof module !== 'undefined') module.exports = { isJustpassBook, extractJustpass, jpSeries, justpassLines, laborHearingList, npsStaff, npsAnsTime, npsNameNz, mergeXlsxSheets, buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, extractStoreMaster, parseHours, masterStd, setExYoy, yoyTxt, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
+if (typeof module !== 'undefined') module.exports = { isJustpassBook, extractJustpass, jpSeries, justpassLines, laborHearingList, npsStaff, npsAnsTime, npsNameNz, mergeXlsxSheets, buildPLBook, copySheetToExcelJS, mergeLedgers, isLedgerSheet, extractLedger, plView, plDir, PL_MAIN, buildAreaPL, plGrid, plSheetName, fixRefs, staffShortDays, staffShortLines, STAFF_MIN_FULL, STAFF_MIN_HALF, extractWeekdayDiff, wdSheetYm, wdOf, wdArea, wdLines, extractMembers, memberSeries, memSheetYm, SH_DAYS, isShiftBook, extractShift, shiftDiff, shiftTrend, shiftDiffLines, shiftGrid, shiftShort, shiftLines, shiftAreaLines, shKey, shRange, extractEvents, storeEventLines, areaEventLines, eventDays, evOverlap, storeSummary, areaSummary, summaryRows, NPS_SHEETS, npsFromHist, npsPick, salesActions, laborActions, npsWeak, mtDateTxt, mtPick, extractStay, stayOf, MT_GOAL, mtPattern, isMantakuBook, extractMantaku, mantakuLines, mtYm, extractPL, isPLSheet, plNum, plCost, perfStoreDays, perfReport, extractMenuDaily, qscLines, npsYm, npsSnapshot, npsSeries, isNpsBook, extractNps, NPS_QSC, isMasterSheet, extractMaster, extractStoreMaster, payAgg, payLines, parseHours, masterStd, setExYoy, yoyTxt, companyLines, followUp, followUpLine, tcSummary, wageSnapshot, mergeHistory, analyzeTenure, tenureLines, combineStd, isStdBook, extractStd, stdHours, analyzeStd, STD_DEFAULT, extractTimecard, extractSchedule, extractWage, analyzeLabor, forecastStore, forecastSum, pt2, extractInventory, isInventorySheet, extractMenu, menuAgg, scopeCounts, listAreas, sheetKind, extractHourly, extractPayments, commentText, SHEET_CUR, SHEET_PREV, findSheet, extractRows, analyze, DAYTYPES, BANDS };
