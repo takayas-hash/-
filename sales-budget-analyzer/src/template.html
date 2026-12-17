@@ -476,6 +476,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     <button type="button" role="tab" id="tabLabor" aria-selected="false">人（労働時間・雑給）</button>
     <button type="button" role="tab" id="tabShift" aria-selected="false">シフト</button>
     <button type="button" role="tab" id="tabGuest" aria-selected="false">NPS・満卓率</button>
+    <button type="button" role="tab" id="tabPromo" aria-selected="false">販促</button>
     <button type="button" role="tab" id="tabTenure" aria-selected="false">採用・定着</button>
     <button type="button" role="tab" id="tabCompany" aria-selected="false">FC企業別</button>
     <button type="button" role="tab" id="tabPerf" aria-selected="false" hidden>業績速報</button>
@@ -635,7 +636,11 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     <div><h3>曜日別</h3><div class="tbl"><table id="wdTbl"></table></div></div>
     <div id="discCatBox" hidden><h3>値引の前年比較（分類別）</h3><p class="small muted" style="margin:2px 0 8px">利用件数＝値引が使われた会計の数。客単価への影響＝1人あたり値引（税抜換算）の前年差で、値引が増えるとマイナス。</p><div class="tbl"><table id="discCatTbl"></table></div></div>
     <div id="discBox" hidden><h3>値引の内訳（上位10）</h3><div class="tbl"><table id="discTbl"></table></div></div>
-    <div id="payBox" hidden><h3>PayPay（事業部の販促）</h3><div class="tbl"><table id="payTbl"></table></div><p class="small muted">会計数＝営業内訳詳細表のPayPayの件数。比率＝PayPayの会計数÷組数（会計数の目安）。</p></div>
+    </div>
+    <div class="stack" data-tab="promo" hidden>
+    <div id="peBox" hidden><h3>販促の効果（販促前の14日と比べて）</h3><p class="small muted" style="margin:2px 0 8px">客数前年比で比べます（季節・曜日の影響を除くため）。+2pt以上＝来店増の可能性、▲2pt以上＝来店増は見られない。CM・メディアは放送後1か月までを検証期間にします。同じ時期に複数の販促があると効果は混ざります。</p><div class="tbl"><table id="peTbl"></table></div></div>
+    <div id="payBox" hidden><h3>PayPay（事業部の販促）</h3><div class="tbl"><table id="payTbl"></table></div><p class="small muted">会計数＝営業内訳詳細表のPayPayの件数。比率＝PayPayの会計数÷組数（会計数の目安）。PayPayの販促がある月とその翌月だけ出します。</p></div>
+    <div id="promoNone" class="muted" hidden>この月は販促のデータがありません。出来事表の全体販促と、前の月の売上集計表（販促前の比較用）・営業内訳詳細表（PayPay）を入れると表示します。</div>
     </div>
     <div class="stack" data-tab="guest" hidden>
     <div id="npsBox" hidden>
@@ -1484,6 +1489,10 @@ window.__mergeOk = true;
     // 出来事表：今月と前年同月の出来事・期間限定メニュー・販促
     if (!PLAN && EV && S && S.k != null) { const ym = `${Math.floor(S.k / 12)}-${String(S.k % 12 + 1).padStart(2, '0')}`;
       try { R.stores.forEach(st => { st.lines = st.lines.concat(storeEventLines(EV, st.code, ym)); }); R.area.lines = R.area.lines.concat(areaEventLines(EV, ym)); } catch (e) { console.warn('出来事の表示に失敗', e); } }
+    // PayPay：出来事表の PayPay の販促の期間とその翌月だけ出す（ほかの月は表とコメントから外す）
+    if (!PLAN && EV && S && S.k != null && !payMonth(EV, `${Math.floor(S.k / 12)}-${String(S.k % 12 + 1).padStart(2, '0')}`)) {
+      const noPay = x => { if (!x) return; delete x.paypay; if (Array.isArray(x.lines)) x.lines = x.lines.filter(l => !/PayPay/.test(l.t || '')); };
+      R.stores.forEach(noPay); noPay(R.area); (R.companies || []).forEach(noPay); noPay(R.direct); }
     // 全体販促の効果：販促前（開始前の14日）と販促中を比べる。前の月の売上集計表・営業内訳詳細表も使う
     if (!PLAN && EV && S && S.k != null && R.lastDate) try {
       const ym = `${Math.floor(S.k / 12)}-${String(S.k % 12 + 1).padStart(2, '0')}`, ps = promosInMonth(EV, ym, R.lastDate, 4);
@@ -1495,15 +1504,18 @@ window.__mergeOk = true;
         const prevOf = m => m ? ((m.prev && m.prev.rows) || []) : [];
         const pRows = [...prevOf(pm), ...((S.prev && S.prev.rows) || [])].filter(r => codes.has(r.code));
         const nm = r => `${r[0]}（${r[1].slice(5).replace(/^0/, '').replace('/0', '/')}〜${r[2].slice(5).replace(/^0/, '').replace('/0', '/')}）`;
-        R.promoEffects = [];
+        R.promoEffects = []; R.stores.forEach(st => { st.promoEffects = []; });
         ps.forEach(pr => {
           const ef = promoEffect(pr, rows, pays, R.lastDate, pRows); if (!ef) return; R.promoEffects.push(ef);
           const others = ps.filter(o => o !== pr).map(nm);
           R.area.lines = R.area.lines.concat(promoEffectLines(ef, others));
-          R.stores.forEach(st => { const e2 = promoEffect(pr, rows.filter(r => r.code === st.code), pays.filter(r => r.code === st.code), R.lastDate, pRows.filter(r => r.code === st.code)); if (e2) st.lines = st.lines.concat(promoEffectLines(e2, []).map(x => ({ ...x, d: true }))); });
+          R.stores.forEach(st => { const e2 = promoEffect(pr, rows.filter(r => r.code === st.code), pays.filter(r => r.code === st.code), R.lastDate, pRows.filter(r => r.code === st.code)); if (e2) { (st.promoEffects = st.promoEffects || []).push(e2); st.lines = st.lines.concat(promoEffectLines(e2, [])); } });
         });
         if (ps.length && !R.promoEffects.length) R.area.lines.push({ t: `・販促の効果：${ps.map(nm).join('、')}は、販促前（開始前の14日）の売上集計表がないため比べられません（前の月の売上集計表も入れると出ます）。`, d: true });
       } } catch (e) { console.warn('販促の効果に失敗', e); }
+    // 販促（PayPay・販促の効果・出来事表の販促）は「販促」タブへ。売上分析のコメント・詳細版からは外す
+    { const isP = l => !l.m && PROMO_LINE_RE.test(l.t || '');
+      [...R.stores, R.area].forEach(x => { if (!x || !Array.isArray(x.lines)) return; x.promoLines = x.lines.filter(isP).map(l => ({ ...l, d: false })); x.lines = x.lines.filter(l => !isP(l)); }); }
     if (!PLAN) try { R.area.lines = summaryRows(areaSummary(R.area, R.stores)).concat(R.area.lines); } catch (e) { console.warn('エリアの要約に失敗', e); }
     // 曜日差込みの前年比（曜日差のスプレッドシート。月間の値なので、月が終わって全日そろったときだけ）
     R.stores.forEach(st => { st.wd = null; }); R.area.wd = null;
@@ -1666,9 +1678,10 @@ window.__mergeOk = true;
     $('cum').innerHTML = svg + '</svg>';
   }
 
+  const PROMO_LINE_RE = /^・販促の効果|^　※同じ時期のほかの販促|^・販促：|^・(今月|前年同月)の店舗販促|PayPay/;
   function render() {
     const a = R.area;
-    $('tabSales').setAttribute('aria-selected', tab === 'sales'); $('tabCost').setAttribute('aria-selected', tab === 'cost'); $('tabLabor').setAttribute('aria-selected', tab === 'labor'); $('tabShift').setAttribute('aria-selected', tab === 'shift'); $('tabTenure').setAttribute('aria-selected', tab === 'tenure'); $('tabGuest').setAttribute('aria-selected', tab === 'guest'); $('tabCompany').setAttribute('aria-selected', tab === 'company'); $('tabPerf').setAttribute('aria-selected', tab === 'perf');
+    $('tabSales').setAttribute('aria-selected', tab === 'sales'); $('tabCost').setAttribute('aria-selected', tab === 'cost'); $('tabLabor').setAttribute('aria-selected', tab === 'labor'); $('tabShift').setAttribute('aria-selected', tab === 'shift'); $('tabTenure').setAttribute('aria-selected', tab === 'tenure'); $('tabGuest').setAttribute('aria-selected', tab === 'guest'); $('tabPromo').setAttribute('aria-selected', tab === 'promo'); $('tabCompany').setAttribute('aria-selected', tab === 'company'); $('tabPerf').setAttribute('aria-selected', tab === 'perf');
     $('tabPerf').hidden = !perfOn();
     if (tab === 'perf' && !perfOn()) { tab = 'sales'; document.querySelectorAll('[data-tab]').forEach(el => { el.hidden = el.dataset.tab !== tab; }); $('tabSales').setAttribute('aria-selected', true); $('tabPerf').setAttribute('aria-selected', false); }
     $('tabPL').setAttribute('aria-selected', tab === 'pl'); $('tabLedger').setAttribute('aria-selected', tab === 'ledger');
@@ -1701,6 +1714,7 @@ window.__mergeOk = true;
     if (tab === 'shift') { renderShift(); return; }
     if (tab === 'tenure') { renderTenure(); return; }
     if (tab === 'guest') { renderGuest(); return; }
+    if (tab === 'promo') { renderPromo(); return; }
     if (tab === 'company') { renderCompany(); return; }
     if (tab === 'perf') { renderPerf(); return; }
     $('storeTblTitle').textContent = R.plan ? '店舗別 売上見込み（予測）' : '店舗別 予算差と要因';
@@ -1737,6 +1751,7 @@ window.__mergeOk = true;
     if (tab === 'shift') { renderStoreShift(s); return; }
     if (tab === 'tenure') { renderStoreTenure(s); return; }
     if (tab === 'guest') { renderStoreGuest(s); return; }
+    if (tab === 'promo') { renderStorePromo(s); return; }
     $('storeName').innerHTML = `${esc(s.name)} <span class="pill ${s.diff >= 0 ? 'ok' : 'ng'}">${s.diff >= 0 ? '予算達成' : '予算未達'}</span>`;
     $('sKpis').innerHTML = kpi('売上', man(s.sales), `予算 ${man(s.budget)}`) + kpi('予算比', pct(s.rate), `差額 ${sman(s.diff)}`, cls(s.diff))
       + kpi('客数要因', sman(s.custEff), `客数 ${s.cust.toLocaleString('ja-JP')}人（予算比${pct(s.custRate)}）`, cls(s.custEff))
@@ -1860,13 +1875,6 @@ window.__mergeOk = true;
     if (dd) $('discTbl').innerHTML = `<thead><tr><th>値引の種類</th><th>分類</th><th class="n">件数</th>${pd ? '<th class="n">前年件数</th>' : ''}<th class="n">金額（税込）</th><th class="n">構成比</th></tr></thead><tbody>`
       + dd.items.slice(0, 10).map(it => { const pi = pd && pd.items.find(x => x.name === it.name); return `<tr><td>${esc(it.name)}</td><td class="muted">${esc(it.cat)}</td><td class="n">${it.count.toLocaleString('ja-JP')}</td>${pd ? `<td class="n muted">${pi ? pi.count.toLocaleString('ja-JP') : '－'}</td>` : ''}<td class="n">${yen(it.amount)}</td><td class="n">${pct(it.amount / dd.total)}</td></tr>`; }).join('')
       + `<tr><td><b>合計</b></td><td></td><td class="n">${dd.count.toLocaleString('ja-JP')}</td>${pd ? `<td class="n muted">${pd.count.toLocaleString('ja-JP')}</td>` : ''}<td class="n"><b>${yen(dd.total)}</b></td><td class="n">1人あたり ${yen(dd.total / s.cust)}</td></tr></tbody>`;
-    // PayPay
-    const pp = s.paypay; $('payBox').hidden = !pp;
-    if (pp) { const n0 = v => v == null ? '－' : Math.round(v).toLocaleString('ja-JP');
-      $('payTbl').innerHTML = `<thead><tr><th></th><th class="n">会計数</th><th class="n">組数</th><th class="n">PayPay比率</th><th class="n">金額（税込）</th><th class="n">1会計</th></tr></thead><tbody>`
-        + `<tr><td><b>当月</b>（${pp.days}日）</td><td class="n"><b>${n0(pp.count)}</b></td><td class="n">${n0(pp.groups)}</td><td class="n"><b>${pct(pp.share)}</b></td><td class="n">${yen(pp.amount)}</td><td class="n">${pp.avg ? yen(pp.avg) : '－'}</td></tr>`
-        + (pp.pCount != null ? `<tr><td>前年同期</td><td class="n muted">${n0(pp.pCount)}</td><td class="n muted">${pp.pGroups ? n0(pp.pGroups) : '－'}</td><td class="n muted">${pct(pp.pShare)}</td><td></td><td></td></tr><tr><td>前年比</td><td class="n ${pp.yoy >= 1 ? 'pos' : 'neg'}">${pct(pp.yoy)}</td><td></td><td class="n">${pp.pShare != null ? pt(pp.share - pp.pShare) : '－'}</td><td></td><td></td></tr>` : '')
-        + pp.weeks.map(w => `<tr><td class="muted">${w.from.getMonth() + 1}/${w.from.getDate()}〜${w.to.getMonth() + 1}/${w.to.getDate()}</td><td class="n">${n0(w.count)}</td><td class="n">${n0(w.groups)}</td><td class="n">${pct(w.share)}</td><td></td><td></td></tr>`).join('') + '</tbody>'; }
     $('wdTbl').innerHTML = `<thead><tr><th></th>${s.byWd.map(w => `<th class="n">${w.key}</th>`).join('')}</tr></thead><tbody>`
       + `<tr><td>日数</td>${s.byWd.map(w => `<td class="n">${w.days}</td>`).join('')}</tr>`
       + `<tr><td>予算比</td>${s.byWd.map(w => `<td class="n ${cls(w.diff)}">${pct(w.rate)}</td>`).join('')}</tr>`
@@ -2469,7 +2477,8 @@ window.__mergeOk = true;
   function anaMonth(k, scope) {
     if (k == null) return null;
     const V = viewOf(STORE, k);
-    try { return analyze(V.cur.rows, V.prev ? V.prev.rows : [], { menu: V.menu ? V.menu.rows : [], pMenu: V.pMenu ? V.pMenu.rows : [], pays: V.pays ? V.pays.rows : [], pPays: V.pPays ? V.pPays.rows : [], inv: (V.invFiles || []).flatMap(x => x.rows), master: V.master ? V.master.rows : [], scope: scope || 'fc', area: lastEff ? lastEff.area : '' }); } catch (e) { console.warn(e); return null; }
+    const payOk = PLAN || !EV || payMonth(EV, `${Math.floor(k / 12)}-${String(k % 12 + 1).padStart(2, '0')}`), payF = rows => payOk ? rows : rows.filter(r => !r.pay); // PayPay を出さない月は PayPay の行を外す
+    try { return analyze(V.cur.rows, V.prev ? V.prev.rows : [], { menu: V.menu ? V.menu.rows : [], pMenu: V.pMenu ? V.pMenu.rows : [], pays: V.pays ? payF(V.pays.rows) : [], pPays: V.pPays ? payF(V.pPays.rows) : [], inv: (V.invFiles || []).flatMap(x => x.rows), master: V.master ? V.master.rows : [], scope: scope || 'fc', area: lastEff ? lastEff.area : '' }); } catch (e) { console.warn(e); return null; }
   }
   /** 課題（followUp の項目）から、次にやることの下書き */
   /** QSCの5つの評価ごとの、次にやることの言い方 */
@@ -3551,6 +3560,47 @@ window.__mergeOk = true;
     $('storeSel').innerHTML = R.stores.map(s => `<option value="${esc(s.code)}"${s.code === cur ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
     renderStore();
   }
+  function renderPromo() {
+    const A = R.area, pp = A.paypay, E = R.promoEffects || [];
+    $('storeTblTitle').textContent = '店舗別 販促（PayPay・販促の効果）';
+    const n0 = v => v == null ? '－' : Math.round(v).toLocaleString('ja-JP'), dy = e => e.before.custYoy != null && e.during.custYoy != null ? e.during.custYoy - e.before.custYoy : null;
+    $('kpis').innerHTML = (pp ? kpi('PayPay会計数', `${n0(pp.count)}件`, `${pp.n}店・1会計 ${pp.avg ? yen(pp.avg) : '－'}`) + kpi('PayPay比率', pct(pp.share), pp.pShare != null ? `前年 ${pct(pp.pShare)}（${pt(pp.share - pp.pShare)}）` : '会計数÷組数', pp.pShare != null ? (pp.share >= pp.pShare ? 'pos' : 'neg') : '') : '')
+      + E.map(e => { const d = dy(e); return kpi(`${esc(e.name)}`, d == null ? '－' : pt(d), `客数前年比 ${pct(e.before.custYoy)}→${pct(e.during.custYoy)}`, d == null ? '' : d >= 0.02 ? 'pos' : d <= -0.02 ? 'neg' : ''); }).join('');
+    setCmt('areaComment', commentText(A.promoLines || [], detail) || '出来事表の全体販促と、前の月の売上集計表・営業内訳詳細表を入れると、販促の効果とPayPayを表示します。');
+    const names = E.map(e => e.name), effOf = (s, nm) => (s.promoEffects || []).find(e => e.name === nm);
+    const rows = [...R.stores].sort((x, y) => ((y.paypay || {}).share ?? -1) - ((x.paypay || {}).share ?? -1));
+    $('storeTbl').innerHTML = `<thead><tr><th>店舗</th>${R.multiArea ? '<th>営業部</th>' : ''}${pp ? '<th class="n">PayPay会計数</th><th class="n">PayPay比率</th><th class="n">前年</th>' : ''}${names.map(n => `<th class="n">${esc(n)}<div class="small muted">客数前年比の変化</div></th>`).join('')}</tr></thead><tbody>`
+      + rows.map(s => { const p = s.paypay;
+        return `<tr class="pick" tabindex="0" data-code="${esc(s.code)}" aria-selected="${s.code === cur}"><td>${esc(s.name)}</td>${R.multiArea ? `<td class="muted">${esc(s.area)}</td>` : ''}`
+          + (pp ? (p ? `<td class="n">${n0(p.count)}</td><td class="n"><b>${pct(p.share)}</b></td><td class="n muted">${pct(p.pShare)}</td>` : '<td class="n muted" colspan="3">なし</td>') : '')
+          + names.map(n => { const e = effOf(s, n), d = e ? dy(e) : null; return `<td class="n ${d == null ? '' : d >= 0.02 ? 'pos' : d <= -0.02 ? 'neg' : ''}">${d == null ? '－' : pt(d)}</td>`; }).join('') + '</tr>'; }).join('') + '</tbody>';
+    $('storeTbl').querySelectorAll('tr.pick').forEach(tr => {
+      const go = () => { cur = tr.dataset.code; render(); $('storeCard').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); };
+      tr.addEventListener('click', go); tr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+    });
+    $('storeSel').innerHTML = R.stores.map(s => `<option value="${esc(s.code)}"${s.code === cur ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
+    renderStore();
+  }
+  function renderStorePromo(s) {
+    $('storeName').textContent = s.name;
+    const pp0 = s.paypay, E = s.promoEffects || [], n1 = v => v == null ? '－' : Math.round(v).toLocaleString('ja-JP');
+    $('sKpis').innerHTML = pp0 ? kpi('PayPay会計数', `${n1(pp0.count)}件`, `1会計 ${pp0.avg ? yen(pp0.avg) : '－'}`) + kpi('PayPay比率', pct(pp0.share), pp0.pShare != null ? `前年 ${pct(pp0.pShare)}（${pt(pp0.share - pp0.pShare)}）` : '会計数÷組数') : '';
+    setCmt('storeComment', commentText(s.promoLines || [], detail) || 'この店舗の販促のデータがありません。');
+    $('peBox').hidden = !E.length;
+    const md3 = d => `${d.getMonth() + 1}/${d.getDate()}`, ar = (a, b, f) => `${f(a)}→${f(b)}`;
+    if (E.length) $('peTbl').innerHTML = `<thead><tr><th>販促</th><th>比べた期間</th><th class="n">客数前年比</th><th class="n">変化</th><th class="n">1日あたり客数</th><th class="n">客単価</th><th class="n">PayPay比率</th></tr></thead><tbody>`
+      + E.map(e => { const B = e.before, D = e.during, d = B.custYoy != null && D.custYoy != null ? D.custYoy - B.custYoy : null;
+        return `<tr><td>${esc(e.name)}<div class="small muted">${md3(e.start)}〜${md3(e.end)}${e.cm ? '放送' : ''}</div></td><td class="small">前 ${md3(B.from)}〜${md3(B.to)}（${B.days}日）<br>${e.cm ? '放送中・後' : '中'} ${md3(D.from)}〜${md3(D.to)}（${D.days}日）</td>`
+          + `<td class="n">${ar(B.custYoy, D.custYoy, pct)}</td><td class="n ${d == null ? '' : d >= 0.02 ? 'pos' : d <= -0.02 ? 'neg' : ''}"><b>${d == null ? '－' : pt(d)}</b></td><td class="n">${ar(B.custDay, D.custDay, n1)}人</td><td class="n">${ar(B.up, D.up, v => v ? n1(v) : '－')}円</td><td class="n">${e.pay ? ar(B.payShare, D.payShare, pct) : '<span class="muted">対象外</span>'}</td></tr>`; }).join('') + '</tbody>';
+    // PayPay
+    const pp = s.paypay; $('payBox').hidden = !pp;
+    if (pp) { const n0 = v => v == null ? '－' : Math.round(v).toLocaleString('ja-JP');
+      $('payTbl').innerHTML = `<thead><tr><th></th><th class="n">会計数</th><th class="n">組数</th><th class="n">PayPay比率</th><th class="n">金額（税込）</th><th class="n">1会計</th></tr></thead><tbody>`
+        + `<tr><td><b>当月</b>（${pp.days}日）</td><td class="n"><b>${n0(pp.count)}</b></td><td class="n">${n0(pp.groups)}</td><td class="n"><b>${pct(pp.share)}</b></td><td class="n">${yen(pp.amount)}</td><td class="n">${pp.avg ? yen(pp.avg) : '－'}</td></tr>`
+        + (pp.pCount != null ? `<tr><td>前年同期</td><td class="n muted">${n0(pp.pCount)}</td><td class="n muted">${pp.pGroups ? n0(pp.pGroups) : '－'}</td><td class="n muted">${pct(pp.pShare)}</td><td></td><td></td></tr><tr><td>前年比</td><td class="n ${pp.yoy >= 1 ? 'pos' : 'neg'}">${pct(pp.yoy)}</td><td></td><td class="n">${pp.pShare != null ? pt(pp.share - pp.pShare) : '－'}</td><td></td><td></td></tr>` : '')
+        + pp.weeks.map(w => `<tr><td class="muted">${w.from.getMonth() + 1}/${w.from.getDate()}〜${w.to.getMonth() + 1}/${w.to.getDate()}</td><td class="n">${n0(w.count)}</td><td class="n">${n0(w.groups)}</td><td class="n">${pct(w.share)}</td><td></td><td></td></tr>`).join('') + '</tbody>'; }
+    $('promoNone').hidden = !!(pp0 || E.length);
+  }
   function renderStoreGuest(s) {
     $('storeName').textContent = s.name;
     const n = npsOf(s.code), m = mtOf(s.code, R.mtYm), NP = S && S.nps ? S.nps.data : null, b = n && NP.brands[n.brand], M = S && S.mantaku ? S.mantaku.data.months[R.mtYm] : null, mAvg = M && M.avg && M.avg.all ? M.avg.all[4] : null;
@@ -4246,6 +4296,7 @@ window.__mergeOk = true;
   [['shViewN', 'n'], ['shViewD', 'd']].forEach(([id, v]) => $(id).addEventListener('click', () => { shView = v; renderStore(); }));
   $('tabTenure').addEventListener('click', () => setTab('tenure'));
   $('tabGuest').addEventListener('click', () => setTab('guest'));
+  $('tabPromo').addEventListener('click', () => setTab('promo'));
   $('tabCompany').addEventListener('click', () => setTab('company'));
   $('tabPerf').addEventListener('click', () => setTab('perf'));
   // 要約を一括コピー：エリアと全店の要約（売上）。店ごとに空行で区切る。Googleチャットにそのまま貼れる形
@@ -4259,7 +4310,7 @@ window.__mergeOk = true;
   });
   $('copyAll').addEventListener('click', e => {
     const q = t => '"' + t.replace(/"/g, '""') + '"';
-    const key = tab === 'cost' ? 'costLines' : tab === 'labor' ? 'laborLines' : tab === 'shift' ? 'shiftLines' : tab === 'tenure' ? 'tenureLines' : tab === 'guest' ? 'guestLines' : 'lines';
+    const key = tab === 'cost' ? 'costLines' : tab === 'labor' ? 'laborLines' : tab === 'shift' ? 'shiftLines' : tab === 'tenure' ? 'tenureLines' : tab === 'guest' ? 'guestLines' : tab === 'promo' ? 'promoLines' : 'lines';
     const lines = [[R.scopeLabel, $('areaComment').value], ...R.stores.map(s => [s.name, s.code === cur ? $('storeComment').value : commentText(s[key] || [], detail)])];
     copy(lines.map(([n, c]) => `${n}\t${q(c)}`).join('\n'), e.currentTarget);
   });
