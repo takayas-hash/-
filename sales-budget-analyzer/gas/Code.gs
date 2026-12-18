@@ -21,7 +21,7 @@ const HISTORY_NAME = '履歴データ';                // エリアのフォル�
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
 const FLYER_DIR_RE = /^チラシ/;                   // チラシの発注資料を入れるサブフォルダ（「チラシ」「チラシ発注」など）。100件の枠とは別に読む
 const MAX_FLYER_FILES = 600, FLYER_DAYS = 430;   // チラシのフォルダで読む件数と期間（更新日時が新しい順・14か月）
-const APP_VERSION = 'efdbedc';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '78c2213';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -40,10 +40,11 @@ function rootFolder_() {
 }
 
 /**
- * ルートの下のフォルダの一覧。直下のフォルダのうち、中に（過去・履歴データ以外の）フォルダがあるものはブロック、ないものはエリア
+ * ルートの下のフォルダの一覧。直下のフォルダのうち、中に（過去・履歴データ・チラシ以外の）フォルダがあるものはブロック、ないものはエリア
  */
 function buildTree_(root) {
-  const skip = n => n === COMMON_NAME || n === HISTORY_NAME || SKIP_NAMES.indexOf(n) >= 0;
+  // 「チラシ発注書入れ」などのチラシのフォルダはエリアの中の置き場所なので、ブロック・エリアの判定に数えない
+  const skip = n => n === COMMON_NAME || n === HISTORY_NAME || SKIP_NAMES.indexOf(n) >= 0 || FLYER_DIR_RE.test(n);
   const tree = { common: null, areas: [], blocks: {}, at: new Date().toISOString() };
   const it = root.getFolders();
   while (it.hasNext()) {
