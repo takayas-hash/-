@@ -21,7 +21,7 @@ const HISTORY_NAME = '履歴データ';                // エリアのフォル�
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
 const FLYER_DIR_RE = /^チラシ/;                   // チラシの発注資料を入れるサブフォルダ（「チラシ」「チラシ発注」など）。100件の枠とは別に読む
 const MAX_FLYER_FILES = 600, FLYER_DAYS = 430;   // チラシのフォルダで読む件数と期間（更新日時が新しい順・14か月）
-const APP_VERSION = 'a069f59';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '5a8ced2';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -85,6 +85,12 @@ function driveOk_() { try { DriveApp.getRootFolder().getName(); return true; } c
 const canOpen_ = id => { try { return DriveApp.getFolderById(id).getName() != null; } catch (e) { return false; } };
 
 /** 画面の初期表示に使う：見られるエリアのフォルダ（ブロックつき）、共通フォルダ、店舗設定 */
+/** PayPay を出す月（「2026-11,2027-02,2027-03」）。スクリプト プロパティ PAYPAY_MONTHS で変えられる。空にすると出来事表の PayPay の販促の期間で決める */
+const PAYPAY_MONTHS_DEFAULT = '2026-11,2027-02,2027-03';
+function payMonths_() {
+  const v = PropertiesService.getScriptProperties().getProperty('PAYPAY_MONTHS');
+  return String(v == null ? PAYPAY_MONTHS_DEFAULT : v).split(/[,、\s]+/).map(x => x.trim().replace(/^(\d{4})[\/-]?(\d{1,2})$/, (m, y, mo) => y + '-' + ('0' + mo).slice(-2))).filter(x => /^\d{4}-\d{2}$/.test(x));
+}
 function getConfig() {
   let tree, user = '';
   try { user = Session.getActiveUser().getEmail(); } catch (e) { /* 取得できなくても続ける */ }
@@ -105,7 +111,7 @@ function getConfig() {
   areas.forEach(a => { if (sc.limited.indexOf(a.id) >= 0) a.only = sc.share; });
   const pc = plCodes_(areas);
   if (pc.codes && sc.hide.length) pc.codes = pc.codes.filter(c => sc.hide.indexOf(c) < 0);
-  return { areas: areas, common: common, user: user, plCodes: pc.codes, plAll: pc.all, plErr: pc.err, hide: sc.failed ? [] : sc.hide, fcShare: sc.fc, scopeErr: sc.err, diag: { user: user, total: tree.areas.length, names: areas.length ? [] : tree.areas.map(a => a.name), errs: areas.length ? [] : errs.slice(0, 3), drive: areas.length ? true : driveOk_() }, stdSettings: getStdSettings_(), actions: getActions_(), version: APP_VERSION, perfAreas: perfAreas_(), chatAreas: Object.keys(chatHooks_()) };
+  return { payMonths: payMonths_(), areas: areas, common: common, user: user, plCodes: pc.codes, plAll: pc.all, plErr: pc.err, hide: sc.failed ? [] : sc.hide, fcShare: sc.fc, scopeErr: sc.err, diag: { user: user, total: tree.areas.length, names: areas.length ? [] : tree.areas.map(a => a.name), errs: areas.length ? [] : errs.slice(0, 3), drive: areas.length ? true : driveOk_() }, stdSettings: getStdSettings_(), actions: getActions_(), version: APP_VERSION, perfAreas: perfAreas_(), chatAreas: Object.keys(chatHooks_()) };
 }
 
 /**
