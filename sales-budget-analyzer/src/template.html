@@ -1320,6 +1320,7 @@ window.__mergeOk = true;
    * 同じ種類・同じ月で店舗が重なるファイル（同じデータを何度も書き出したもの）は、いちばん新しいものだけ残す。
    * 店舗が重ならないもの（エリアごとのファイル）は残して、あとで mergeSame でつなげる
    */
+  const KEEP_MONTHS = 12; // 分析する月として持つ月数（新しい順）
   let superseded = []; // 新しいファイルがあって使わなかったもの（ウェブアプリはあとで「過去」へ移す）
   function dropDup(got, notes) {
     superseded = [];
@@ -1424,8 +1425,8 @@ window.__mergeOk = true;
       if (got.some(g => g.usage)) notes.push('食材別の理論差データは分析に使わないため読み込みませんでした');
       const unk = gotRaw.filter(g => g.unknown);
       if (unk.length) notes.push(`種類がわからないため使わなかったファイル：${unk.map(g => `「${g.name}」`).join('')}`);
-      // 新しい4か月分だけ残す
-      Object.keys(ST.months).map(Number).sort((a, b) => b - a).slice(4).forEach(k => { delete ST.months[k]; });
+      // 新しい12か月分だけ残す（それより前の月は消す。ドライブのフォルダにあっても読み込まない）
+      Object.keys(ST.months).map(Number).sort((a, b) => b - a).slice(KEEP_MONTHS).forEach(k => { delete ST.months[k]; });
       const withCur = Object.keys(ST.months).map(Number).filter(k => ST.months[k].cur).sort((a, b) => b - a);
       if (!withCur.length) throw new Error(GAS ? 'このエリアのフォルダに売上集計表（当年）がありません。フォルダの直下に置いてください' : '売上集計表（当年）がありません。最初は売上集計表を一緒に選んでください');
       // 表示する月：今回入れた売上集計表の月 → 今回入れたファイルの月 → 前回の月
