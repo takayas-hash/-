@@ -981,7 +981,7 @@ window.__mergeOk = true;
     // 種類のわからないファイルは使わずに先へ進む（フォルダに関係ないファイルがあっても止まらないように）
     return { name: f.name, unknown: true };
   }
-  const ym = rows => { const d = new Date(Math.max(...rows.map(r => +r.date))); return `${d.getFullYear()}年${d.getMonth() + 1}月`; };
+  const ym = rows => { const d = new Date(maxOf(rows.map(r => +r.date))); return `${d.getFullYear()}年${d.getMonth() + 1}月`; };
 
   /* ---------- 保存（このブラウザの IndexedDB。外部には送信しない） ---------- */
   const store = {
@@ -1187,7 +1187,7 @@ window.__mergeOk = true;
     N.v = DATA_VERSION;
     return N;
   }
-  const maxD = rows => { const ds = rows.filter(r => r.date).map(r => +r.date); return ds.length ? new Date(Math.max(...ds)) : null; };
+  const maxD = rows => { let m = -Infinity; for (const r of rows) if (r.date) { const t = +r.date; if (t > m) m = t; } return m > -Infinity ? new Date(m) : null; }; // 行が多い（全店の営業内訳など数十万行）ときに Math.max(...) は「Maximum call stack size exceeded」になるので1行ずつ
   const mKey = rows => { const d = maxD(rows); return d ? d.getFullYear() * 12 + d.getMonth() : null; };
   const fmtYM = rows => { const d = maxD(rows); return d ? `${d.getFullYear()}年${d.getMonth() + 1}月（〜${d.getMonth() + 1}/${d.getDate()}）` : ''; };
   const fmtTime = d => `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;

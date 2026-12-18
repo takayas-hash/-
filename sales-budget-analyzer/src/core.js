@@ -1023,6 +1023,9 @@ function sheetKind(XLSX, ws) {
  * チラシの発注資料（「11008_2329_焼肉きんぐ犬山店_ポスティング.csv」：店舗コード・連名店舗コード1〜・実施媒体・新聞社・企画名・折込日・住所名・配布部数・クーポン）
  * 住所ごとの行を、店・媒体・折込日ごとにまとめる：{ code, name, media, paper, plan, date, count, areas, joint: [{code, name}], coupon }
  */
+/** 配列の最大・最小（行が多いと Math.max(...) は「Maximum call stack size exceeded」になるので1つずつ見る）。空なら -Infinity／Infinity */
+function maxOf(a) { let m = -Infinity; for (const v of a) if (v > m) m = v; return m; }
+function minOf(a) { let m = Infinity; for (const v of a) if (v < m) m = v; return m; }
 function extractFlyerOrder(XLSX, ws) {
   const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
   const hr = headerIndex(aoa, ['店舗コード', '実施媒体', '配布部数']); const H = aoa[hr].map(v => String(v == null ? '' : v).trim());
@@ -1648,7 +1651,7 @@ function extractMenuDaily(XLSX, ws) {
     const q = num(r[C.qty]); x.qty += q; x.sales += q * num(r[C.price]);
     if (date > x.date) x.date = date; if (date < x.from) x.from = date;
   }
-  const rows = Object.values(by), last = rows.length ? new Date(Math.max(...rows.map(r => +r.date))) : null, first = rows.length ? new Date(Math.min(...rows.map(r => +r.from))) : null;
+  const rows = Object.values(by), last = rows.length ? new Date(maxOf(rows.map(r => +r.date))) : null, first = rows.length ? new Date(minOf(rows.map(r => +r.from))) : null;
   rows.forEach(r => { r.date = last; r.from = first; });
   return rows;
 }
@@ -2816,8 +2819,8 @@ function analyze(curRows, prevRows, extra) {
   const titleLabel = `${areaPart}${scopeName}`;
   if (!curRows.length) throw new Error('当月データがありません');
   // 実績のある最終日まで
-  const lastDate = new Date(Math.max(...curRows.filter(r => r.sales > 0).map(r => +r.date)));
-  const firstDate = new Date(Math.min(...curRows.map(r => +r.date)));
+  const lastDate = new Date(maxOf(curRows.filter(r => r.sales > 0).map(r => +r.date)));
+  const firstDate = new Date(minOf(curRows.map(r => +r.date)));
   const cur = curRows.filter(r => r.date <= lastDate);
   const monthEnd = new Date(lastDate.getFullYear(), lastDate.getMonth() + 1, 0);
   const isFullMonth = lastDate.getDate() === monthEnd.getDate();
@@ -2926,7 +2929,7 @@ function analyze(curRows, prevRows, extra) {
   area.benchLossRate = withLoss.length ? sum(withLoss, s => s.loss) / sum(withLoss, s => s.preSales) : null;
   // 日別販売実績表から作ったメニュー別には客数がないので、同じ店・同じ期間の売上集計表の客数を入れる
   [menu, pMenu].forEach((ms, j) => { if (!ms.some(r => r.daily)) return; const rows = j ? prev : cur;
-    const end = new Date(Math.max(...ms.map(r => +r.date))), from = new Date(Math.min(...ms.map(r => +r.from)));
+    const end = new Date(maxOf(ms.map(r => +r.date))), from = new Date(minOf(ms.map(r => +r.from)));
     const custOf = {}; rows.forEach(r => { if (r.date >= from && r.date <= end) custOf[r.code] = (custOf[r.code] || 0) + (r.cust || 0); });
     ms.forEach(r => { if (r.daily && !r.cust) r.cust = custOf[r.code] || 0; }); });
   if (menu.length) {
