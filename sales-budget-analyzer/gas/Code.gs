@@ -21,7 +21,7 @@ const HISTORY_NAME = '履歴データ';                // エリアのフォル�
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
 const FLYER_DIR_RE = /^チラシ/;                   // チラシの発注資料を入れるサブフォルダ（「チラシ」「チラシ発注」など）。100件の枠とは別に読む
 const MAX_FLYER_FILES = 600, FLYER_DAYS = 430;   // チラシのフォルダで読む件数と期間（更新日時が新しい順・14か月）
-const APP_VERSION = '63879a1';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = 'aac585b';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -179,7 +179,7 @@ function listFiles(areaIds) {
   const out = [];
   // 一番上の「共通」に置いた全店の売上集計表などは、ブロック共通と同じく、選んだエリアの担当AMの店ごとに画面側で振り分ける（店ごとのデータでないファイルはそのまま使う）
   let rootSplit = null;
-  const rootBase = () => { if (!rootSplit) { const sp = areaSplit_((areaIds || []).map(id => tree.areas.find(a => a.id === id)).filter(Boolean)); rootSplit = { block: COMMON_NAME, split: sp.split, splitErr: sp.err }; } return rootSplit; };
+  const rootBase = () => { if (!rootSplit) { const sp = areaSplit_(tree.areas); /* 全エリア分（画面は開いたエリアだけ分析に使い、ほかのエリアの分は読み取り結果として置く） */ rootSplit = { block: COMMON_NAME, split: sp.split, splitErr: sp.err }; } return rootSplit; };
   folders.forEach(folder => {
     const files = [];
     const it = folder.getFiles();
@@ -1279,7 +1279,9 @@ function getWeekdayFile() { return getFile(weekdayId_()); }
  * ファイル名：「<読み取り方の版>~<元ファイルID>~<元ファイルの更新日時>.json.gz」
  */
 const PARSED_NAME = '読み取り結果';
-const PARSED_RE = /^([0-9a-f]{4,12})~([\w-]+)~(\d+)\.json\.gz$/;
+// 読み取り結果の名前：版~元ファイルのID~更新日時（共通の全店ファイルをエリアごとに分けたものは ~エリアのID、目録は ~meta が付く）.json.gz
+const PARSED_RE = /^([0-9a-f]{4,12})~([\w-]+)~(\d+)(?:~([\w-]+))?\.json\.gz$/;
+const PKEY_RE = /^([0-9a-f]{4,12})~([\w-]+)~(\d+)(?:~([\w-]+))?$/;
 /** 共通フォルダのID（毎回ルートをたどると遅いので、覚えてある一覧を使う） */
 function commonId_() { const s = PropertiesService.getScriptProperties().getProperty(TREE_KEY); const t = s ? JSON.parse(s) : folderTree_(); return t.common; }
 /** 置き場所のフォルダ（where＝エリアのフォルダID か 'common'）。create のときはなければ作る */
@@ -1294,29 +1296,34 @@ function parsedFolders_(where, create) {
 }
 /** keys（「版~ID~更新日時」）のうち、置いてあるものの中身（base64）。where の一覧（エリアのフォルダID・'common'）から探す */
 function getParsed(wheres, keys) {
-  const want = {}; (keys || []).forEach(k => { want[k + '.json.gz'] = k; });
+  // 名前で直接探す（共通の読み取り結果はエリアごとに分けたものが多く、フォルダを全部見ると遅い）
   const out = {}; let total = 0;
   (wheres || []).forEach(w => {
     let fs = []; try { fs = parsedFolders_(w, false); } catch (e) { return; }
-    fs.forEach(fo => { const it = fo.getFiles(); while (it.hasNext()) { const f = it.next(), k = want[f.getName()];
-      if (!k || out[k] || total > 30e6) continue;
-      try { const b = Utilities.base64Encode(f.getBlob().getBytes()); out[k] = b; total += b.length; } catch (e) { /* 読めないものは飛ばす */ } } });
+    (keys || []).slice(0, 60).forEach(k => {
+      if (out[k] || total > 30e6 || !PKEY_RE.test(String(k))) return;
+      fs.some(fo => { const it = fo.getFilesByName(k + '.json.gz'); if (!it.hasNext()) return false;
+        try { const b = Utilities.base64Encode(it.next().getBlob().getBytes()); out[k] = b; total += b.length; } catch (e) { /* 読めないものは飛ばす */ } return true; });
+    });
   });
   return out;
 }
 /** 読み取り結果を置く（同じ元ファイルの古い結果は消す）。フォルダの編集権限がない人は置けない（読むことはできる） */
-function putParsed(where, key, b64) {
-  const m = String(key || '').match(/^([0-9a-f]{4,12})~([\w-]+)~(\d+)$/);
-  if (!m || (where !== 'common' && !/^[\w-]+$/.test(String(where)))) throw new Error('保存する内容が不正です');
-  if (String(b64 || '').length > 40e6) throw new Error('大きすぎます');
+function putParsed(where, key, b64) { return putParsedMany(where, [{ key: key, b64: b64 }]); }
+/** 読み取り結果をまとめて置く（items＝[{ key, b64 }]。共通の全店ファイルのエリアごとの結果を1回で置く）。同じ元ファイルで版・更新日時が違う古い結果は消す */
+function putParsedMany(where, items) {
+  if (where !== 'common' && !/^[\w-]+$/.test(String(where))) throw new Error('保存する内容が不正です');
+  items = (items || []).slice(0, 100); let size = 0;
+  const ms = items.map(x => { const m = String(x && x.key || '').match(PKEY_RE); if (!m) throw new Error('保存する内容が不正です'); size += String(x.b64 || '').length; return m; });
+  if (size > 40e6) throw new Error('大きすぎます');
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
-    const fs = parsedFolders_(where, true), name = key + '.json.gz';
-    let exists = false;
-    fs.forEach(fo => { const it = fo.getFiles(); while (it.hasNext()) { const f = it.next(), n = f.getName(), x = n.match(PARSED_RE);
-      if (n === name) { exists = true; continue; }
-      if (x && x[2] === m[2]) { try { f.setTrashed(true); } catch (e) { /* 消せなくても続ける */ } } } });
-    if (!exists) fs[0].createFile(Utilities.newBlob(Utilities.base64Decode(b64), 'application/gzip', name));
+    const fs = parsedFolders_(where, true), cur = {};
+    ms.forEach(m => { cur[m[2]] = m[1] + '~' + m[3]; });
+    fs.forEach(fo => { const it = fo.getFiles(); while (it.hasNext()) { const f = it.next(), x = f.getName().match(PARSED_RE);
+      if (x && cur[x[2]] && cur[x[2]] !== x[1] + '~' + x[3]) { try { f.setTrashed(true); } catch (e) { /* 消せなくても続ける */ } } } });
+    items.forEach(x => { const name = x.key + '.json.gz';
+      if (!fs.some(fo => fo.getFilesByName(name).hasNext())) fs[0].createFile(Utilities.newBlob(Utilities.base64Decode(x.b64), 'application/gzip', name)); });
     // 6時間に1回：60日使われていない（作り直されていない）結果を消す
     const cache = CacheService.getScriptCache(), ck = 'pclean_' + where;
     if (!cache.get(ck)) { cache.put(ck, '1', 21600); const limit = Date.now() - 60 * 864e5;

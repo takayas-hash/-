@@ -885,17 +885,27 @@ window.__mergeOk = true;
   const pcKey = m => `${PC_VER}~${m.id}~${m.updated || 0}`;
   // 置けなかった場所（編集権限がない）は、この画面を開いている間はもう試さない
   const pcNoWrite = new Set(), pcQueue = [];
-  function pcPut(where, key, json) { if (!GAS || !PC_OK || !where || pcNoWrite.has(where)) return; pcQueue.push({ where, key, json }); }
-  /** 分析が終わってから、たまった読み取り結果を1件ずつ置く（画面は待たせない） */
+  // done：置けた・置けなかった（編集権限がない）ときに呼ぶ（画面を閉じて途中で終わったときは呼ばれない）
+  function pcPut(where, key, json, done) { if (!GAS || !PC_OK || !where || pcNoWrite.has(where)) { if (done) done(false); return; } pcQueue.push({ where, key, json, done }); }
+  /** 分析が終わってから、たまった読み取り結果を置く（同じ場所のものは20件・8MBまでまとめて1回で。画面は待たせない） */
+  let pcBusy = false;
   async function pcFlush() {
-    while (pcQueue.length) { const x = pcQueue.shift(); if (pcNoWrite.has(x.where)) continue;
-      try { await call('putParsed', x.where, x.key, await pcEnc(x.json)); } catch (e) { pcNoWrite.add(x.where); console.warn('読み取り結果を置けませんでした（編集権限がない場合）', x.where, e); } }
+    if (pcBusy) return; pcBusy = true;
+    try {
+      while (pcQueue.length) {
+        const where = pcQueue[0].where, batch = []; let size = 0;
+        while (pcQueue.length && pcQueue[0].where === where && batch.length < 20 && size < 8e6) { const x = pcQueue.shift(); x.b64 = pcNoWrite.has(where) ? '' : await pcEnc(x.json); x.json = null; size += x.b64.length; batch.push(x); }
+        let ok = false;
+        if (!pcNoWrite.has(where)) { try { await call('putParsedMany', where, batch.map(x => ({ key: x.key, b64: x.b64 }))); ok = true; } catch (e) { pcNoWrite.add(where); console.warn('読み取り結果を置けませんでした（編集権限がない場合）', where, e); } }
+        batch.forEach(x => { if (x.done) try { x.done(ok); } catch (e) { console.warn(e); } });
+      }
+    } finally { pcBusy = false; }
   }
   /** 共有ドライブに置いてある読み取り結果を受け取る（keys の配列 → {key: 中身}）。8件ずつ */
   async function pcGet(wheres, keys) {
     const out = {}; if (!GAS || !PC_OK || !keys.length) return out;
-    for (let i = 0; i < keys.length; i += 8) {
-      try { const r = await call('getParsed', wheres, keys.slice(i, i + 8)); for (const [k, b] of Object.entries(r || {})) { try { out[k] = await pcDec(b); } catch (e) { console.warn('読み取り結果を開けませんでした', k, e); } } }
+    for (let i = 0; i < keys.length; i += 20) {
+      try { const r = await call('getParsed', wheres, keys.slice(i, i + 20)); for (const [k, b] of Object.entries(r || {})) { try { out[k] = await pcDec(b); } catch (e) { console.warn('読み取り結果を開けませんでした', k, e); } } }
       catch (e) { console.warn('読み取り結果を受け取れませんでした（古い Code.gs の場合）', e); break; }
     }
     return out;
@@ -1063,6 +1073,7 @@ window.__mergeOk = true;
     Object.keys(o).forEach(k => { const v = o[k]; if (k === 'split' || !Array.isArray(v) || !v.length || !v.some(r => r && typeof r === 'object' && 'code' in r)) return;
       had = true; o[k] = v.filter(r => !(r && typeof r === 'object' && 'code' in r) || keep(nzCode(r.code))); if (o[k].length) left = true; });
     return had && left ? o : null; };
+  let LOAD_IDS = null, TOP_META = []; // 開いたエリア（ウェブアプリ）、エリアごとの読み取り結果で読んだ共通の全店ファイルの目録
   const COMMON_FOLDER = '共通', SPLIT_KINDS = ['cur', 'prev', 'raw', 'menu', 'pays', 'inv', 'tc', 'ws', 'hourly'];
   /** ブロック共通（「西一ブロック共通」）・一番上の「共通」に入れた全店の売上集計表などを、担当AMの店ごとに各エリアのファイルとして分ける */
   function splitBlock(got, notes) {
@@ -1074,8 +1085,15 @@ window.__mergeOk = true;
       if (top && !SPLIT_KINDS.some(k => Array.isArray(g[k]) && g[k].length)) { out.push({ ...g, split: null, block: null }); return; }
       if (!g.split) { err.add(`「${g.name}」`); return; }
       let n = 0;
-      Object.entries(g.split).forEach(([area, codes]) => { const set = new Set(codes.map(nzCode)), x = codeG(g, c => set.has(c)); if (!x) return;
+      // 共通の全店ファイル：全エリアの分を「読み取り結果」として共通に置く（ほかのAMは自分のエリアの分だけ受け取る）。目録（月・店・エリアごとの行数）は最後に
+      const tk = top && g.id && GAS ? `${PC_VER}~${g.id}~${g.mtime || 0}` : '', kind = MERGE_KINDS.find(k => Array.isArray(g[k]) && g[k].length);
+      const meta = tk ? { kind: kind || null, mk: kind ? mKey(g[kind]) : null, codes: kind ? [...new Set(g[kind].map(r => nzCode(r.code)))] : [], areas: {} } : null, mine = {};
+      Object.entries(g.split).forEach(([area, codes]) => { const set = new Set(codes.map(nzCode)), x = codeG(g, c => set.has(c));
+        if (meta) { meta.areas[area] = x ? 1 : 0; if (x) { const y = { ...x, split: null, block: null }; pcPut('common', `${tk}~${area}`, pcJson(y)); if (!LOAD_IDS || LOAD_IDS.includes(area)) mine[area] = y; } }
+        if (!x || (top && LOAD_IDS && !LOAD_IDS.includes(area))) return;
         n++; out.push({ ...x, area, split: null, file: { name: g.name, raw: null }, name: `${g.name}（${top ? '' : g.block}共通→${(DRIVE_AREAS.find(a => a.id === area) || {}).name || 'エリア'}）` }); });
+      if (meta) pcPut('common', `${tk}~meta`, JSON.stringify(meta, pcRep), () => { // 置けた（または置く権限がない）ら、この端末にも開いたエリアの分を覚える
+        const lk = a => parseCache.key({ id: 'A' + a + ':' + g.id, updated: g.mtime || 0 }); parseCache.put(lk('meta'), g.name, meta); Object.entries(mine).forEach(([a, y]) => parseCache.put(lk(a), g.name, y)); });
       if (!n) none.push(`「${g.name}」`);
     });
     if (err.size) notes.push(`共通の${[...err].join('')}は、担当AMを決められず（出来事表のマスタを読めませんでした）使いませんでした`);
@@ -1329,14 +1347,15 @@ window.__mergeOk = true;
   let commonOld = []; // 一番上の「共通」で、共通にある新しいファイルに置き換わったファイル
   /** 共通のファイルどうしで比べる：同じ種類・同じ月で、店が全部もっと新しい共通のファイルにあるものは使わない（エリアのファイルとは比べない＝ほかのAMに必要なものは移さない） */
   function commonSuperseded(got) {
-    const cs = got.filter(g => g.block === COMMON_FOLDER && g.id), out = [];
-    const codesOf = (g, k) => new Set(g[k].map(r => nzCode(r.code)));
-    [...cs].sort((a, b) => (b.mtime || 0) - (a.mtime || 0)).forEach((g, i, all) => {
-      const k = MERGE_KINDS.find(x => Array.isArray(g[x]) && g[x].length); if (!k) return;
-      const newer = all.slice(0, i).filter(x => (x.mtime || 0) > (g.mtime || 0) && Array.isArray(x[k]) && x[k].length && mKey(x[k]) === mKey(g[k]));
-      if (!newer.length) return;
-      const have = new Set(newer.flatMap(x => [...codesOf(x, k)]));
-      if ([...codesOf(g, k)].every(c => have.has(c))) out.push(g);
+    // 全店分を読んだファイルと、エリアごとの読み取り結果で読んだファイル（目録）を、同じ形（種類・月・店）にそろえて比べる
+    const ds = new Map();
+    got.filter(g => g.block === COMMON_FOLDER && g.id).forEach(g => { const k = MERGE_KINDS.find(x => Array.isArray(g[x]) && g[x].length); if (k) ds.set(g.id, { id: g.id, mtime: g.mtime || 0, kind: k, mk: mKey(g[k]), codes: new Set(g[k].map(r => nzCode(r.code))) }); });
+    TOP_META.forEach(t => { if (!ds.has(t.id) && t.kind) ds.set(t.id, { ...t, codes: new Set(t.codes) }); });
+    const all = [...ds.values()].sort((a, b) => b.mtime - a.mtime), out = [];
+    all.forEach((g, i) => {
+      const newer = all.slice(0, i).filter(x => x.mtime > g.mtime && x.kind === g.kind && x.mk === g.mk); if (!newer.length) return;
+      const have = new Set(newer.flatMap(x => [...x.codes]));
+      if ([...g.codes].every(c => have.has(c))) out.push(g);
     });
     return out;
   }
@@ -4603,8 +4622,35 @@ window.__mergeOk = true;
       const files = []; let n = 0;
       const b64ToFile = (r, m) => { const bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const f = new File([u], r.name, { lastModified: m.updated || Date.now() }); f.__area = m.common ? null : m.folderId; f.__id = m.id; f.__split = m.split || null; f.__block = m.block || null; return f; };
       // 前に読んで変わっていないファイルは保存してある読み取り結果を使い、それ以外だけダウンロードする
-      const t0 = Date.now(), need = []; let hit = 0;
+      const t0 = Date.now(), need = []; let hit = 0, topN = 0;
+      LOAD_IDS = ids; TOP_META = [];
+      // 一番上の「共通」の全店ファイル：開いたエリアの分だけの読み取り結果（端末 → 共通の「読み取り結果」）がそろえば、全店分は受け取らない
+      const tops = list.filter(m => m.common && m.block === COMMON_FOLDER && m.split), topDone = new Set();
+      if (tops.length) {
+        const lk = (m, a) => parseCache.key({ id: 'A' + a + ':' + m.id, updated: m.updated || 0 }), rk = (m, a) => `${pcKey(m)}~${a}`;
+        const areaNm = a => (DRIVE_AREAS.find(x => x.id === a) || {}).name || 'エリア';
+        const use = (m, meta, parts) => { topDone.add(m.id); topN++; TOP_META.push({ id: m.id, mtime: m.updated || 0, kind: meta.kind, mk: meta.mk, codes: meta.codes || [] });
+          Object.entries(parts).forEach(([a, g]) => files.push({ name: `${m.name}（共通→${areaNm(a)}）`, lastModified: m.updated || 0, __area: a, __id: m.id, __parsed: g, __split: null, __block: null })); };
+        const ready = meta => meta && ids.every(a => (meta.areas || {})[a] != null);
+        const miss = [];
+        for (const m of tops) {
+          const meta = await parseCache.get(lk(m, 'meta')); let parts = ready(meta) ? {} : null;
+          if (parts) for (const a of ids) { if (!meta.areas[a]) continue; const g = await parseCache.get(lk(m, a)); if (!g) { parts = null; break; } parts[a] = g; }
+          if (parts) use(m, meta, parts); else miss.push(m);
+        }
+        if (miss.length && PC_OK) {
+          if (!stale()) setStatus(`「${label}」の読み取り結果（エリアごと）を受け取っています…`);
+          const metas = await pcGet(['common'], miss.map(m => rk(m, 'meta'))), want = [];
+          miss.forEach(m => { const meta = metas[rk(m, 'meta')]; if (ready(meta)) ids.forEach(a => { if (meta.areas[a]) want.push(rk(m, a)); }); });
+          const got = want.length ? await pcGet(['common'], want) : {};
+          if (stale()) return;
+          miss.forEach(m => { const meta = metas[rk(m, 'meta')]; if (!ready(meta)) return; const parts = {};
+            for (const a of ids) { if (!meta.areas[a]) continue; const g = got[rk(m, a)]; if (!g) return; parts[a] = g; }
+            parseCache.put(lk(m, 'meta'), m.name, meta); Object.entries(parts).forEach(([a, g]) => parseCache.put(lk(m, a), m.name, g)); use(m, meta, parts); });
+        }
+      }
       for (const m of list) {
+        if (topDone.has(m.id)) continue;
         const k = parseCache.key(m), g = await parseCache.get(k);
         if (g) { hit++; files.push({ name: m.name, lastModified: m.updated || 0, __area: m.common ? null : m.folderId, __id: m.id, __parsed: g, __split: m.split || null, __block: m.block || null }); }
         else need.push({ m, k });
@@ -4622,7 +4668,7 @@ window.__mergeOk = true;
       const skipped = [];
       const getFileRetry = async id => { for (let t = 0; ; t++) { try { return await call('getFile', id); } catch (e) { if (t >= 2) throw e; await new Promise(r => setTimeout(r, 1500 * (t + 1))); } } };
       for (let i = 0; i < need.length; i += 4) {
-        const part = await Promise.all(need.slice(i, i + 4).map(({ m, k }) => getFileRetry(m.id).then(r => { n++; if (!stale()) setStatus(`「${label}」を読み込み中… ${n}／${need.length}件をダウンロード（${m.name}）${hit ? `・${hit}件は保存済みを使用` : ''}`); const f = b64ToFile(r, m); f.__cacheKey = k; f.__pcKey = pcKey(m); f.__pcWhere = m.common ? 'common' : (DRIVE_AREAS.find(a => a.id === m.folderId) || {}).mine === false ? null : m.folderId; return f; }).catch(e => { console.warn('ダウンロードできませんでした', m.name, e); skipped.push(m.name); return null; })));
+        const part = await Promise.all(need.slice(i, i + 4).map(({ m, k }) => getFileRetry(m.id).then(r => { n++; if (!stale()) setStatus(`「${label}」を読み込み中… ${n}／${need.length}件をダウンロード（${m.name}）${hit ? `・${hit}件は保存済みを使用` : ''}`); const f = b64ToFile(r, m); f.__cacheKey = m.common && m.block === COMMON_FOLDER && m.split ? null : k; f.__pcKey = pcKey(m); f.__pcWhere = m.common ? 'common' : (DRIVE_AREAS.find(a => a.id === m.folderId) || {}).mine === false ? null : m.folderId; return f; }).catch(e => { console.warn('ダウンロードできませんでした', m.name, e); skipped.push(m.name); return null; })));
         if (stale()) return;
         files.push(...part.filter(Boolean));
       }
@@ -4630,7 +4676,7 @@ window.__mergeOk = true;
       if (stale()) return;
       HIST = hist;
       await evP; await shP; await wdP;
-      const ok = await handleFiles(files, { fresh: true, nosave: true, label: `${files.length}件のファイルを分析しています…`, done: `共有ドライブ「${label}」の最新ファイルで分析しています（${files.length}件中${hit}件はこの端末に保存済み・${shared}件は共有の読み取り結果・${need.length}件をダウンロード、${took}秒）。${skipped.length ? `ドライブのエラーで読めなかったファイル：${skipped.join('・')}（あとで「最新のデータを読み込む」を押し直すと読めることがあります）` : ''}`, fail: e => { throw e; } });
+      const ok = await handleFiles(files, { fresh: true, nosave: true, label: `${files.length}件のファイルを分析しています…`, done: `共有ドライブ「${label}」の最新ファイルで分析しています（${files.length}件中${hit}件はこの端末に保存済み・${shared}件は共有の読み取り結果・${need.length}件をダウンロード${topN ? `・共通の全店ファイル${topN}件はエリアの分だけ使用` : ''}、${took}秒）。${skipped.length ? `ドライブのエラーで読めなかったファイル：${skipped.join('・')}（あとで「最新のデータを読み込む」を押し直すと読めることがあります）` : ''}`, fail: e => { throw e; } });
       if (ok) {
         shownLabel = label; setTimeout(() => parseCache.prune().catch(() => {}), 5000);
         if (fc) setTab(R && R.hasMaster ? 'company' : 'sales');
