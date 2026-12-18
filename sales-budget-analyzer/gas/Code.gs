@@ -19,7 +19,9 @@ const BLOCK_COMMON_RE = /共通$/;                  // ブロックのフォル�
 const SKIP_NAMES = ['過去', '保管', 'old'];       // この名前のフォルダは読まない
 const HISTORY_NAME = '履歴データ';                // エリアのフォルダの中に作る、採用・定着の履歴（月ごとの小さなJSON）
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
-const APP_VERSION = 'c2e856c';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const FLYER_DIR_RE = /^チラシ/;                   // チラシの発注資料を入れるサブフォルダ（「チラシ」「チラシ発注」など）。100件の枠とは別に読む
+const MAX_FLYER_FILES = 600, FLYER_DAYS = 430;   // チラシのフォルダで読む件数と期間（更新日時が新しい順・14か月）
+const APP_VERSION = '08fb2ae';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -185,6 +187,7 @@ function listFiles(areaIds) {
     }
     files.sort((a, b) => b.updated - a.updated);
     files.slice(0, MAX_FILES_PER_FOLDER).forEach(x => out.push(x));
+    flyerFiles_(folder, { folderId: folder.getId(), common: folder.getId() === tree.common }).forEach(x => out.push(x));
   });
   // ブロック共通のフォルダ（「西一ブロック共通」）：選んだエリアのブロックのもの。中のファイルは画面側で、担当AM（出来事表のマスタ）ごとに各エリアへ振り分ける
   blockFiles_(tree, areaIds || []).forEach(x => out.push(x));
@@ -267,8 +270,25 @@ function blockFiles_(tree, areaIds) {
       files.push({ id: f.getId(), name: name, folder: folder.getName(), folderId: folder.getId(), common: false, block: b, split: split, splitErr: err, updated: f.getLastUpdated().getTime(), size: f.getSize() });
     }
     files.sort((x, y) => y.updated - x.updated).slice(0, MAX_FILES_PER_FOLDER).forEach(x => out.push(x));
+    flyerFiles_(folder, { folderId: folder.getId(), common: false, block: b, split: split, splitErr: err }).forEach(x => out.push(x));
   });
   return out;
+}
+/**
+ * エリア・ブロック共通のフォルダの中の「チラシ」サブフォルダ（その下のフォルダも1段まで）にある発注資料。
+ * 店ごと・媒体ごとに1ファイルで数が多いので、売上集計表などの100件の枠とは別に読む。base は各ファイルに付ける情報（folderId・block など）
+ */
+function flyerFiles_(folder, base) {
+  const out = [], lim = Date.now() - FLYER_DAYS * 864e5;
+  const walk = (fo, depth) => {
+    const it = fo.getFiles();
+    while (it.hasNext()) { const f = it.next(), name = f.getName(), t = f.getLastUpdated().getTime();
+      if (/^~\$/.test(name) || !/\.(csv|txt|xlsx)$/i.test(name) || t < lim) continue;
+      out.push(Object.assign({}, base, { id: f.getId(), name: name, folder: fo.getName(), updated: t, size: f.getSize(), flyer: true })); }
+    if (depth < 1) { const sub = fo.getFolders(); while (sub.hasNext()) walk(sub.next(), depth + 1); }
+  };
+  try { const it = folder.getFolders(); while (it.hasNext()) { const fo = it.next(); if (FLYER_DIR_RE.test(fo.getName())) walk(fo, 0); } } catch (e) { /* 見られないフォルダは飛ばす */ }
+  return out.sort((a, b) => b.updated - a.updated).slice(0, MAX_FLYER_FILES);
 }
 /** 満卓率の共有スプレッドシート。スクリプト プロパティ MANTAKU_ID（カンマ区切りで複数可）。未設定なら【焼肉事業部】満卓率共有 */
 const MANTAKU_DEFAULT = '1mJU5889emL7vJp1T3obwQupWZzN2tewgGaNL85henmk';

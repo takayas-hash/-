@@ -409,7 +409,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
         <tr><td>売上集計表（前年同月）</td><td>前年比</td><td>月に1回</td></tr>
         <tr><td>タイムカード表・勤務スケジュール表</td><td>労働時間・雑給の実績と見込み</td><td>週1回以上</td></tr>
         <tr><td>営業内訳詳細表</td><td>値引の種類別の分析・PayPayの会計数・チラシの回収数</td><td>月初・必要なとき</td></tr>
-        <tr><td>チラシの発注資料（CSV）</td><td>チラシの配布部数（回収率の分母）・出来事表への記入</td><td>チラシを発注したとき</td></tr>
+        <tr><td>チラシの発注資料（CSV）<br><span class="small muted">フォルダの中の「チラシ」フォルダへ</span></td><td>チラシの配布部数（回収率の分母）・出来事表への記入</td><td>チラシを発注したとき</td></tr>
         <tr><td>メニュー別販売実績表</td><td>原価率・コース構成・飲み放題比率</td><td>月初・必要なとき</td></tr>
         <tr><td>棚卸分析表</td><td>原価管理・在庫の動き</td><td>月初</td></tr>
         <tr><td>部門別推移表（損益）</td><td>損益タブ、原価・雑給の予算差</td><td>損益が確定したら</td></tr>
@@ -643,7 +643,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     <div class="stack" data-tab="promo" hidden>
     <div id="peBox" hidden><h3>販促の効果（販促前の14日と比べて）</h3><p class="small muted" style="margin:2px 0 8px">客数前年比で比べます（季節・曜日の影響を除くため）。+2pt以上＝来店増の可能性、▲2pt以上＝来店増は見られない。CM・メディアは放送後1か月までを検証期間にします。同じ時期に複数の販促があると効果は混ざります。</p><div class="tbl"><table id="peTbl"></table></div></div>
     <div id="evWriteBox" class="small" hidden style="margin:0 0 10px"><span id="evWriteTxt"></span> <button id="evWriteBtn" type="button">出来事表に記入</button> <span id="evWriteMsg" class="muted"></span></div>
-    <div id="flyerBox" hidden><h3>チラシの回収率</h3><div class="tbl"><table id="flyerTbl"></table></div><p class="small muted">配布部数＝チラシの発注資料（エリアのフォルダに入れたCSV）があればその部数、なければ出来事表「【販促内容】店舗」の当店の欄に書かれた部数（全体チラシの開始月）。回収＝営業内訳詳細表の値引で名前に「チラシ」があるものの件数（開始日〜クーポン期限）。営業内訳詳細表がないときは、出来事表に書かれた回収数を使います。</p></div>
+    <div id="flyerBox" hidden><h3>チラシの回収率</h3><div class="tbl"><table id="flyerTbl"></table></div><p class="small muted">配布部数＝チラシの発注資料（エリアかブロック共通のフォルダの中の「チラシ」フォルダに入れたCSV）があればその部数、なければ出来事表「【販促内容】店舗」の当店の欄に書かれた部数（全体チラシの開始月）。回収＝営業内訳詳細表の値引で名前に「チラシ」があるものの件数（開始日〜クーポン期限）。営業内訳詳細表がないときは、出来事表に書かれた回収数を使います。</p></div>
     <div id="payBox" hidden><h3>PayPay（事業部の販促）</h3><div class="tbl"><table id="payTbl"></table></div><p class="small muted">会計数＝営業内訳詳細表のPayPayの件数。比率＝PayPayの会計数÷組数（会計数の目安）。PayPayの販促を実施している月だけ出します。</p></div>
     <div id="promoNone" class="muted" hidden>この月は販促のデータがありません。出来事表の全体販促と、前の月の売上集計表（販促前の比較用）・営業内訳詳細表（PayPay）を入れると表示します。</div>
     </div>
@@ -8395,7 +8395,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = 'c2e856c'; // 版（build.py が書き込む）
+  const APP_VERSION = '08fb2ae'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
