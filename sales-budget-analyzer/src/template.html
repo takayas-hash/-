@@ -644,7 +644,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     <div id="discCatBox" hidden><h3>値引の前年比較（分類別）</h3><p class="small muted" style="margin:2px 0 8px">利用件数＝値引が使われた会計の数。客単価への影響＝1人あたり値引（税抜換算）の前年差で、値引が増えるとマイナス。</p><div class="tbl"><table id="discCatTbl"></table></div></div>
     <div id="discBox" hidden style="display:none"><h3>値引の内訳（上位10）</h3><div class="tbl"><table id="discTbl"></table></div></div>
     <div id="discLyBox" hidden><h3>値引の内訳（すべて）</h3>
-      <div class="small" style="margin:2px 0 8px">集計の単位：<select id="discLy" class="btn ghost" aria-label="値引の集計の単位"></select> <span class="muted">営業内訳詳細表の値引（PayPayは除く）。件数＝値引が使われた回数。</span></div>
+      <div class="small" style="margin:2px 0 8px">集計の単位：<select id="discLy" class="btn ghost" aria-label="値引の集計の単位"></select> <label style="margin-left:8px"><input type="checkbox" id="discNz"> 「〇」や「①②③」だけが違う名前をまとめる</label> <span class="muted">営業内訳詳細表の値引（PayPayは除く）。件数＝値引が使われた回数。</span></div>
       <div class="tbl"><table id="discLyCat"></table></div><div class="tbl" style="margin-top:10px"><table id="discLyItems"></table></div><div id="discLyUnitsW" class="tbl" style="margin-top:10px"><table id="discLyUnits"></table></div></div>
     <div id="promoNone" class="muted" hidden>この月は販促のデータがありません。出来事表の全体販促と、前の月の売上集計表（販促前の比較用）・営業内訳詳細表（PayPay）を入れると表示します。</div>
     </div>
@@ -3636,12 +3636,17 @@ window.__mergeOk = true;
     $('evWriteBtn').disabled = false;
   });
   /** 値引の明細を足し合わせる（店→エリア→ブロック） */
-  function discMerge(list) {
+  /** 名寄せ：「〇警部 10％」→「警部 10％」、「BD10％③」→「BD10％」（レジ設定の版の違いだけをまとめる） */
+  const discNz = n => String(n).replace(/[〇○◯]/g, '').replace(/[\u2460-\u2473\u3251-\u325f]/g, '').replace(/\s+/g, ' ').replace(/\s+(?=_)/g, '').trim() || String(n);
+  let discNzOn = false;
+  function discMerge(list, nz) {
     list = list.filter(Boolean); if (!list.length) return null;
     const byCat = {}, byName = {}; let total = 0, count = 0;
     list.forEach(d => { total += d.total; count += d.count;
       d.cats.forEach(c => { const x = byCat[c.cat] || (byCat[c.cat] = { cat: c.cat, amount: 0, count: 0 }); x.amount += c.amount; x.count += c.count; });
-      d.items.forEach(i => { const x = byName[i.name] || (byName[i.name] = { name: i.name, cat: i.cat, amount: 0, count: 0, stores: 0 }); x.amount += i.amount; x.count += i.count; x.stores++; }); });
+      const seen = new Set();
+      d.items.forEach(i => { const k = nz ? discNz(i.name) : i.name, x = byName[k] || (byName[k] = { name: k, cat: i.cat, amount: 0, count: 0, stores: 0, from: new Set() }); x.amount += i.amount; x.count += i.count; x.from.add(i.name); if (!seen.has(k)) { x.stores++; seen.add(k); } }); });
+    Object.values(byName).forEach(x => { x.from = [...x.from]; });
     return { total, count, cats: Object.values(byCat).sort((a, b) => b.amount - a.amount), items: Object.values(byName).sort((a, b) => b.amount - a.amount || b.count - a.count) };
   }
   const amArea = s => s.am ? String(s.am).trim().split(/[\s　]+/)[0] + 'エリア' : '担当AM不明';
@@ -3661,7 +3666,7 @@ window.__mergeOk = true;
     const Ls = discLayers(s).filter(l => l.stores.some(x => x.discDetail)); $('discLyBox').hidden = !Ls.length; if (!Ls.length) return;
     const L = Ls.find(l => l.k === discLyK) || Ls[0];
     $('discLy').innerHTML = Ls.map(l => `<option value="${l.k}"${l === L ? ' selected' : ''}>${esc(l.label)}</option>`).join('');
-    const has = L.stores.filter(x => x.discDetail), D = discMerge(has.map(x => x.discDetail)), P = discMerge(has.map(x => x.pDiscDetail));
+    const has = L.stores.filter(x => x.discDetail), D = discMerge(has.map(x => x.discDetail), discNzOn), P = discMerge(has.map(x => x.pDiscDetail), discNzOn);
     const cust = sum(has, x => x.cust || 0), pCust = sum(has, x => x.pCust || 0), n0 = v => Math.round(v || 0).toLocaleString('ja-JP');
     const dl = (v, u) => { v = Math.round(v); return `<span class="${v > 0 ? 'neg' : v < 0 ? 'pos' : ''}">${v > 0 ? '+' : v < 0 ? '▲' : '±'}${Math.abs(v).toLocaleString('ja-JP')}${u}</span>`; };
     const pOf = (arr, key, v) => P ? (P[arr].find(x => x[key] === v) || { count: 0, amount: 0 }) : null;
@@ -3671,7 +3676,7 @@ window.__mergeOk = true;
       + `<tr><td><b>合計</b>${note}</td><td class="n"><b>${n0(D.count)}</b></td>${P ? `<td class="n muted">${n0(P.count)}</td><td class="n">${dl(D.count - P.count, '件')}</td>` : ''}<td class="n"><b>${yen(D.total)}</b></td>${P ? `<td class="n muted">${yen(P.total)}</td><td class="n">${dl(D.total - P.total, '円')}</td>` : ''}<td class="n"></td><td class="n"><b>${cust ? yen(D.total / cust) : '－'}</b>${P && pCust ? `<div class="small muted">前年 ${yen(P.total / pCust)}</div>` : ''}</td></tr></tbody>`;
     const multi = L.stores.length > 1;
     $('discLyItems').innerHTML = `<thead><tr><th>値引の種類（${D.items.length}種類）</th><th>分類</th>${multi ? '<th class="n">使った店</th>' : ''}<th class="n">件数</th>${P ? '<th class="n">前年件数</th>' : ''}<th class="n">金額（税込）</th>${P ? '<th class="n">前年金額</th>' : ''}<th class="n">構成比</th></tr></thead><tbody>`
-      + D.items.map(it => { const q = pOf('items', 'name', it.name); return `<tr><td>${esc(it.name)}</td><td class="muted">${esc(it.cat)}</td>${multi ? `<td class="n muted">${it.stores}店</td>` : ''}<td class="n">${n0(it.count)}</td>${q ? `<td class="n muted">${q.count ? n0(q.count) : '－'}</td>` : ''}<td class="n">${yen(it.amount)}</td>${q ? `<td class="n muted">${q.amount ? yen(q.amount) : '－'}</td>` : ''}<td class="n">${pct(it.amount / D.total)}</td></tr>`; }).join('')
+      + D.items.map(it => { const q = pOf('items', 'name', it.name); return `<tr><td>${esc(it.name)}${it.from.length > 1 ? `<div class="small muted">まとめた名前：${it.from.map(esc).join('／')}</div>` : ''}</td><td class="muted">${esc(it.cat)}</td>${multi ? `<td class="n muted">${it.stores}店</td>` : ''}<td class="n">${n0(it.count)}</td>${q ? `<td class="n muted">${q.count ? n0(q.count) : '－'}</td>` : ''}<td class="n">${yen(it.amount)}</td>${q ? `<td class="n muted">${q.amount ? yen(q.amount) : '－'}</td>` : ''}<td class="n">${pct(it.amount / D.total)}</td></tr>`; }).join('')
       + (P ? (() => { const gone = P.items.filter(q => !D.items.some(x => x.name === q.name)); return gone.length ? `<tr><td colspan="${multi ? 8 : 7}" class="small muted">前年だけにある値引：${gone.map(q => `${esc(q.name)}（${n0(q.count)}件）`).join('、')}</td></tr>` : ''; })() : '') + '</tbody>';
     // 下の単位ごとの比較（エリア→店、ブロック→エリア）
     $('discLyUnitsW').hidden = !L.unit;
@@ -3682,6 +3687,8 @@ window.__mergeOk = true;
       $('discLyUnits').innerHTML = `<thead><tr><th>${L.unit === 'store' ? '店舗' : 'エリア'}</th><th class="n">件数</th><th class="n">金額（税込）</th><th class="n">1人あたり</th>${P ? '<th class="n">前年</th><th class="n">差</th>' : ''}${top.map(c => `<th class="n">${esc(c)}<div class="small muted">件数</div></th>`).join('')}</tr></thead><tbody>`
         + rows.map(r => r.d ? `<tr><td>${esc(r.name)}</td><td class="n">${n0(r.d.count)}</td><td class="n">${yen(r.d.total)}</td><td class="n"><b>${r.per != null ? yen(r.per) : '－'}</b></td>${P ? `<td class="n muted">${r.pPer != null ? yen(r.pPer) : '－'}</td><td class="n">${r.per != null && r.pPer != null ? dl(r.per - r.pPer, '円') : '－'}</td>` : ''}${top.map(c => `<td class="n">${n0((r.d.cats.find(x => x.cat === c) || {}).count)}</td>`).join('')}</tr>` : `<tr><td>${esc(r.name)}</td><td class="n muted" colspan="${3 + (P ? 2 : 0) + top.length}">データなし</td></tr>`).join('') + '</tbody>'; }
   }
+  discNzOn = !!pref.get('discNz', false); $('discNz').checked = discNzOn;
+  $('discNz').addEventListener('change', e => { discNzOn = e.target.checked; pref.set('discNz', discNzOn); const s = R && R.stores.find(x => x.code === cur); if (s) renderDiscLayer(s); });
   $('discLy').addEventListener('change', e => { discLyK = e.target.value; const s = R && R.stores.find(x => x.code === cur); if (s) renderDiscLayer(s); });
   function renderStorePromo(s) {
     $('storeName').textContent = s.name;
