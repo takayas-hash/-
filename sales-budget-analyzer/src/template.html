@@ -1326,6 +1326,20 @@ window.__mergeOk = true;
    */
   const KEEP_MONTHS = 12; // 分析する月として持つ月数（新しい順）
   let superseded = []; // 新しいファイルがあって使わなかったもの（ウェブアプリはあとで「過去」へ移す）
+  let commonOld = []; // 一番上の「共通」で、共通にある新しいファイルに置き換わったファイル
+  /** 共通のファイルどうしで比べる：同じ種類・同じ月で、店が全部もっと新しい共通のファイルにあるものは使わない（エリアのファイルとは比べない＝ほかのAMに必要なものは移さない） */
+  function commonSuperseded(got) {
+    const cs = got.filter(g => g.block === COMMON_FOLDER && g.id), out = [];
+    const codesOf = (g, k) => new Set(g[k].map(r => nzCode(r.code)));
+    [...cs].sort((a, b) => (b.mtime || 0) - (a.mtime || 0)).forEach((g, i, all) => {
+      const k = MERGE_KINDS.find(x => Array.isArray(g[x]) && g[x].length); if (!k) return;
+      const newer = all.slice(0, i).filter(x => (x.mtime || 0) > (g.mtime || 0) && Array.isArray(x[k]) && x[k].length && mKey(x[k]) === mKey(g[k]));
+      if (!newer.length) return;
+      const have = new Set(newer.flatMap(x => [...codesOf(x, k)]));
+      if ([...codesOf(g, k)].every(c => have.has(c))) out.push(g);
+    });
+    return out;
+  }
   function dropDup(got, notes) {
     superseded = [];
     const codesOf = (g, k) => new Set(g[k].map(r => nzCode(r.code)));
@@ -1365,6 +1379,7 @@ window.__mergeOk = true;
       let got = [];
       for (const f of files) got.push(await readOne(f));
       const notes0 = [];
+      commonOld = commonSuperseded(got); // 一番上の「共通」の古いファイル（共通にある新しいファイルで置き換わったもの。あとで「共通/過去」へ移す）
       got = splitBlock(got, notes0); // ブロック共通のファイルは、エリアごとに分ける
       got = got.map(visG).filter(Boolean); // 閲覧者として開いたエリアは、共有するFC企業の店だけ
       got = dropDup(got, notes0);
@@ -4627,6 +4642,8 @@ window.__mergeOk = true;
         let movedAll = 0;
         for (const [a, ids] of Object.entries(byArea)) { try { movedAll += (await call('archiveFiles', a, ids)) || 0; } catch (e) { console.warn('古いファイルを移せませんでした（編集権限がない場合）', e); } }
         if (movedAll && !stale()) setStatus($('status').textContent + `　使わなくなった古いファイル${movedAll}件を「過去/置き換え済み」へ移しました。`);
+        // 一番上の「共通」：出し直して使わなくなった古いファイルを「共通/過去/YYYY-MM/置き換え済み」へ（共通の編集者のときだけ）
+        if (commonOld.length) { const ids = [...new Set(commonOld.map(g => g.id))]; try { const n = (await call('archiveCommon', ids)) || 0; if (n && !stale()) setStatus($('status').textContent + `　共通の使わなくなった古いファイル${n}件を「共通/過去/置き換え済み」へ移しました。`); } catch (e) { console.warn('共通の古いファイルを移せませんでした（共通の編集権限がない場合）', e); } }
       }
     } catch (e) { console.error(e); if (!stale()) setStatus(`「${label}」を読み込めませんでした：${e.message || e}。` + (window.__coreOk ? '' : `（読み取り部分のエラー：${window.__coreErr || '原因不明'}${window.__coreSnip ? window.__coreSnip() : ''}。この画面を管理者に送ってください）`) + (shownLabel ? `画面は「${shownLabel}」の表示のままです。` : ''), true); }
     if (!stale()) $('driveLoad').disabled = false;

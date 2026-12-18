@@ -21,7 +21,7 @@ const HISTORY_NAME = '履歴データ';                // エリアのフォル�
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
 const FLYER_DIR_RE = /^チラシ/;                   // チラシの発注資料を入れるサブフォルダ（「チラシ」「チラシ発注」など）。100件の枠とは別に読む
 const MAX_FLYER_FILES = 600, FLYER_DAYS = 430;   // チラシのフォルダで読む件数と期間（更新日時が新しい順・14か月）
-const APP_VERSION = 'f083301';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '60369fd';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -554,6 +554,30 @@ function npsMonthFiles_(n) {
   return out;
 }
 function commonFolder_() { const t = folderTree_(); if (!t.common) throw new Error('「共通」フォルダがありません'); return DriveApp.getFolderById(t.common); }
+/**
+ * 一番上の「共通」に置いた全店の売上集計表などのうち、同じ月・同じ店の新しいファイルが「共通」にあって使わなくなったものを
+ * 「共通/過去/YYYY-MM/置き換え済み」へ移す（画面が読み込んだあとに呼ぶ）。共通の編集者のときだけ移せる（ほかの人はエラーになり、何もしない）。
+ * 安全のため、共通のフォルダの直下にあるファイルだけを移す。置き換え済みは REPLACED_KEEP_MONTHS か月たつとゴミ箱へ（6時間に1回まで）
+ */
+function archiveCommon(ids) {
+  const tree = folderTree_();
+  if (!tree.common) throw new Error('共通のフォルダがありません');
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const common = DriveApp.getFolderById(tree.common); let moved = 0;
+    const get = (parent, name) => { const it = parent.getFoldersByName(name); return it.hasNext() ? it.next() : parent.createFolder(name); };
+    (ids || []).slice(0, 100).forEach(id => {
+      let f; try { f = DriveApp.getFileById(id); } catch (e) { return; }
+      const ps = f.getParents(); let inCommon = false; while (ps.hasNext()) if (ps.next().getId() === tree.common) inCommon = true;
+      if (!inCommon) return; // すでに移した・別の場所のファイル
+      const ym = Utilities.formatDate(f.getLastUpdated(), 'Asia/Tokyo', 'yyyy-MM');
+      f.moveTo(get(get(get(common, ARCHIVE_NAME), ym), '置き換え済み')); moved++;
+    });
+    const cache = CacheService.getUserCache(), ck = 'clean_common';
+    if (!cache.get(ck)) { try { cleanupReplaced_(common, false); } catch (e) { /* 消せなくても続ける */ } cache.put(ck, '1', 21600); }
+    return moved;
+  } finally { lock.releaseLock(); }
+}
 /** 「共通」にある前のコピー（名前が prefix で始まるもの）を「共通/過去」へ移す */
 function moveOldNps_(common, keepIds) { return moveOldPrefix_(common, NPS_PREFIX, keepIds); }
 function moveOldPrefix_(common, prefix, keepIds) {
