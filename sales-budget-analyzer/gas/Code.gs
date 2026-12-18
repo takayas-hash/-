@@ -21,7 +21,7 @@ const HISTORY_NAME = '履歴データ';                // エリアのフォル�
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
 const FLYER_DIR_RE = /^チラシ/;                   // チラシの発注資料を入れるサブフォルダ（「チラシ」「チラシ発注」など）。100件の枠とは別に読む
 const MAX_FLYER_FILES = 600, FLYER_DAYS = 430;   // チラシのフォルダで読む件数と期間（更新日時が新しい順・14か月）
-const APP_VERSION = '413e96c';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '6ac8803';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -1330,8 +1330,23 @@ function writeEventsFlyer(items) {
     SpreadsheetApp.flush();
     return { written: written, skipped: skipped };
   } catch (e) {
-    if (/permission|権限|access/i.test(String(e.message))) throw new Error('出来事表の編集権限がありません（事業部の担当者に編集権限をもらうと書けます）');
+    console.warn('writeEventsFlyer', e && e.stack || e);
+    const m = String(e && e.message || e);
+    // 権限らしいエラーでも、本当の原因（アプリの承認・シートの保護など）が分かるように元の文も出す
+    if (/permission|権限|access|protect|保護/i.test(m)) throw new Error('出来事表に書き込めませんでした。元のエラー：' + m + '（管理者が Apps Script で checkEventsWrite を実行すると原因が分かります）');
     throw e;
   } finally { lock.releaseLock(); }
+}
+/** 出来事表に書けるかの確認（Apps Script のエディタで実行して、ログを見る）。シートの保護・自分が編集できるか・アプリの承認を確かめる。出来事表には書き込まない */
+function checkEventsWrite() {
+  const id = PropertiesService.getScriptProperties().getProperty('EVENTS_SHEET_ID') || EVENTS_SHEET_DEFAULT;
+  let me = ''; try { me = Session.getActiveUser().getEmail(); } catch (e) { /* 取れなくても続ける */ }
+  console.log('実行した人：' + (me || '（取得できません）') + '／出来事表：' + id);
+  try { const f = DriveApp.getFileById(id); console.log('ファイル：' + f.getName() + '／オーナー：' + (f.getOwner() ? f.getOwner().getEmail() : '共有ドライブ') + '／編集者に自分がいる：' + f.getEditors().some(u => u.getEmail() === me)); } catch (e) { console.log('ドライブで開けません：' + e.message); }
+  let ss; try { ss = SpreadsheetApp.openById(id); } catch (e) { console.log('スプレッドシートを開けません：' + e.message); return; }
+  const sh = ss.getSheetByName('【販促内容】店舗'); if (!sh) { console.log('「【販促内容】店舗」のシートがありません'); return; }
+  const ps = sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).concat(sh.getProtections(SpreadsheetApp.ProtectionType.RANGE));
+  console.log('保護：' + (ps.length ? ps.map(p => (p.getRange ? p.getRange().getA1Notation() : 'シート全体') + (p.isWarningOnly() ? '（警告だけ）' : '') + '・自分が編集できる＝' + p.canEdit()).join('／') : 'なし'));
+  try { console.log('ドライブ上の自分の権限：' + DriveApp.getFileById(id).getAccess(me)); } catch (e) { console.log('権限を確認できません：' + e.message); } // 出来事表には書き込まない（確認だけ）
 }
 function getEventsInfo() { const f = DriveApp.getFileById(PropertiesService.getScriptProperties().getProperty('EVENTS_SHEET_ID') || EVENTS_SHEET_DEFAULT); return { id: f.getId(), name: f.getName(), updated: f.getLastUpdated().getTime() }; }
