@@ -8507,7 +8507,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = 'aac585b'; // 版（build.py が書き込む）
+  const APP_VERSION = '933e7d9'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
@@ -8550,7 +8550,7 @@ window.__mergeOk = true;
       let hist = null; try { const h = await call('getHistory', ids), vr = x => { if (x && Array.isArray(x.recs) && visOn()) x.recs = x.recs.filter(r => visC(r.c)); return x; };
         hist = mergeHistory(null, { tc: h.tc.map(x => vr(JSON.parse(x))), wage: h.wage.map(x => vr(JSON.parse(x))), nps: (h.nps || []).map(x => vr(JSON.parse(x))) }); } catch (e) { console.warn(e); }
       const files = []; let n = 0;
-      const b64ToFile = (r, m) => { const bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const f = new File([u], r.name, { lastModified: m.updated || Date.now() }); f.__area = m.common ? null : m.folderId; f.__id = m.id; f.__split = m.split || null; f.__block = m.block || null; return f; };
+      const b64ToFile = (r, m) => { let u = r.u; if (!u) { const bin = atob(r.b64); u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); } const f = new File([u], r.name, { lastModified: m.updated || Date.now() }); f.__area = m.common ? null : m.folderId; f.__id = m.id; f.__split = m.split || null; f.__block = m.block || null; return f; };
       // 前に読んで変わっていないファイルは保存してある読み取り結果を使い、それ以外だけダウンロードする
       const t0 = Date.now(), need = []; let hit = 0, topN = 0;
       LOAD_IDS = ids; TOP_META = [];
@@ -8596,7 +8596,10 @@ window.__mergeOk = true;
       }
       // 4件ずつ並行して取得。ドライブのエラーは少し待って2回まで取り直し、それでもだめなファイルは飛ばして続ける
       const skipped = [];
-      const getFileRetry = async id => { for (let t = 0; ; t++) { try { return await call('getFile', id); } catch (e) { if (t >= 2) throw e; await new Promise(r => setTimeout(r, 1500 * (t + 1))); } } };
+      // サーバーで gzip 圧縮して受け取る（CSV は 1/5〜1/10 になる。古い Code.gs は圧縮せずに返す）
+      const unGz = async r => { if (!r || !r.gz) return r; const bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        return { name: r.name, u: new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) }; };
+      const getFileRetry = async id => { for (let t = 0; ; t++) { try { return await unGz(await call('getFile', id, PC_OK)); } catch (e) { if (t >= 2) throw e; await new Promise(r => setTimeout(r, 1500 * (t + 1))); } } };
       for (let i = 0; i < need.length; i += 4) {
         const part = await Promise.all(need.slice(i, i + 4).map(({ m, k }) => getFileRetry(m.id).then(r => { n++; if (!stale()) setStatus(`「${label}」を読み込み中… ${n}／${need.length}件をダウンロード（${m.name}）${hit ? `・${hit}件は保存済みを使用` : ''}`); const f = b64ToFile(r, m); f.__cacheKey = m.common && m.block === COMMON_FOLDER && m.split ? null : k; f.__pcKey = pcKey(m); f.__pcWhere = m.common ? 'common' : (DRIVE_AREAS.find(a => a.id === m.folderId) || {}).mine === false ? null : m.folderId; return f; }).catch(e => { console.warn('ダウンロードできませんでした', m.name, e); skipped.push(m.name); return null; })));
         if (stale()) return;

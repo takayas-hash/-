@@ -21,7 +21,7 @@ const HISTORY_NAME = '履歴データ';                // エリアのフォル�
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
 const FLYER_DIR_RE = /^チラシ/;                   // チラシの発注資料を入れるサブフォルダ（「チラシ」「チラシ発注」など）。100件の枠とは別に読む
 const MAX_FLYER_FILES = 600, FLYER_DAYS = 430;   // チラシのフォルダで読む件数と期間（更新日時が新しい順・14か月）
-const APP_VERSION = 'aac585b';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = '933e7d9';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -338,11 +338,12 @@ function archiveFiles(areaId, ids) {
 }
 
 /** ファイルの中身（base64）。Googleスプレッドシートは .xlsx に変換して返す */
-function getFile(id) {
+function getFile(id, gz) {
   // ドライブの「サービス エラー」は一時的なことが多いので、少し待って2回まで取り直す
-  for (let t = 0; ; t++) { try { return getFile_(id); } catch (e) { if (t >= 2) throw e; Utilities.sleep(1000 * (t + 1)); } }
+  for (let t = 0; ; t++) { try { return getFile_(id, gz); } catch (e) { if (t >= 2) throw e; Utilities.sleep(1000 * (t + 1)); } }
 }
-function getFile_(id) {
+/** gz＝true なら 1MB 以上のファイルを gzip 圧縮して返す（全店の CSV は 1/5〜1/10 になり、受け渡しが速くなる。画面側で戻す） */
+function getFile_(id, gz) {
   const f = DriveApp.getFileById(id);
   let name = f.getName(), blob;
   if (f.getMimeType() === MimeType.GOOGLE_SHEETS) {
@@ -352,7 +353,10 @@ function getFile_(id) {
   } else {
     blob = f.getBlob();
   }
-  return { name: name, b64: Utilities.base64Encode(blob.getBytes()) };
+  const bytes = blob.getBytes();
+  // xlsx はもともと圧縮されているので、CSV・テキストだけ圧縮する
+  if (gz && bytes.length >= 1e6 && /\.(csv|txt)$/i.test(name)) return { name: name, gz: true, b64: Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(bytes)).getBytes()) };
+  return { name: name, b64: Utilities.base64Encode(bytes) };
 }
 
 /* ===== 訪問資料の総評：手で直したアクションポイント（企業×月ごと。全員で共有） ===== */
