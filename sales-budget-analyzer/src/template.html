@@ -3616,7 +3616,8 @@ window.__mergeOk = true;
   /** 発注資料を店・折込日の月ごとにまとめ、出来事表のその月の欄と比べる。欄に部数がない→書く候補、部数があって発注資料の部数と合わない→確認 */
   function evOrderGroups() {
     if (!EV || !R || !R.stores) return [];
-    const codes = new Set(R.stores.map(x => x.code)), name = c => (R.stores.find(x => x.code === c) || {}).name || c, g = {};
+    // 上の「直営のみ／FCのみ」に関係なく、開いているエリアの全店（FC含む）を対象にする
+    const A = (perfR() || R).stores, codes = new Set(A.map(x => x.code)), name = c => (A.find(x => x.code === c) || {}).name || c, g = {};
     flyerOrders().filter(r => codes.has(r.code) && Date.now() - r.date < 120 * 864e5).forEach(r => { const ym = `${r.date.getFullYear()}-${String(r.date.getMonth() + 1).padStart(2, '0')}`; (g[r.code + '|' + ym] = g[r.code + '|' + ym] || []).push(r); });
     return Object.entries(g).map(([k, rows]) => { const [code, ym] = k.split('|'), cell = ((EV.storePromo || {})[code] || {})[ym] || '', fc = flyerCount(cell);
       // 発注資料の部数が、欄に書かれた部数（1つずつ・合計）のどれかと同じなら記入済み
