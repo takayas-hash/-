@@ -4990,19 +4990,23 @@ window.__mergeOk = true;
     Object.keys(o).forEach(k => { const v = o[k]; if (k === 'split' || !Array.isArray(v) || !v.length || !v.some(r => r && typeof r === 'object' && 'code' in r)) return;
       had = true; o[k] = v.filter(r => !(r && typeof r === 'object' && 'code' in r) || keep(nzCode(r.code))); if (o[k].length) left = true; });
     return had && left ? o : null; };
-  /** ブロック共通のファイル（「西一ブロック共通」に入れたブロック全体の売上集計表など）を、担当AMの店ごとに各エリアのファイルとして分ける */
+  const COMMON_FOLDER = '共通', SPLIT_KINDS = ['cur', 'prev', 'raw', 'menu', 'pays', 'inv', 'tc', 'ws', 'hourly'];
+  /** ブロック共通（「西一ブロック共通」）・一番上の「共通」に入れた全店の売上集計表などを、担当AMの店ごとに各エリアのファイルとして分ける */
   function splitBlock(got, notes) {
     const out = [], none = [], err = new Set();
     got.forEach(g => {
       if (!g.block) { out.push(g); return; }
+      // 一番上の「共通」のファイル：店ごとの月のデータ（売上集計表・営業内訳詳細表など）だけ振り分け、ほか（時給データ・マスタ・NPSなど）はそのまま
+      const top = g.block === COMMON_FOLDER;
+      if (top && !SPLIT_KINDS.some(k => Array.isArray(g[k]) && g[k].length)) { out.push({ ...g, split: null, block: null }); return; }
       if (!g.split) { err.add(`「${g.name}」`); return; }
       let n = 0;
       Object.entries(g.split).forEach(([area, codes]) => { const set = new Set(codes.map(nzCode)), x = codeG(g, c => set.has(c)); if (!x) return;
-        n++; out.push({ ...x, area, split: null, file: { name: g.name, raw: null }, name: `${g.name}（${g.block}共通→${(DRIVE_AREAS.find(a => a.id === area) || {}).name || 'エリア'}）` }); });
+        n++; out.push({ ...x, area, split: null, file: { name: g.name, raw: null }, name: `${g.name}（${top ? '' : g.block}共通→${(DRIVE_AREAS.find(a => a.id === area) || {}).name || 'エリア'}）` }); });
       if (!n) none.push(`「${g.name}」`);
     });
-    if (err.size) notes.push(`ブロック共通の${[...err].join('')}は、担当AMを決められず（出来事表のマスタを読めませんでした）使いませんでした`);
-    if (none.length) notes.push(`ブロック共通の${none.join('')}には、選んだエリアの店がありませんでした`);
+    if (err.size) notes.push(`共通の${[...err].join('')}は、担当AMを決められず（出来事表のマスタを読めませんでした）使いませんでした`);
+    if (none.length) notes.push(`共通の${none.join('')}には、選んだエリアの店がありませんでした`);
     return out;
   }
   /** 月のデータ（cur・prev・tc など { rows } と invFiles）から、見せない店の行を除く */
@@ -8466,7 +8470,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = '78c2213'; // 版（build.py が書き込む）
+  const APP_VERSION = 'f083301'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない

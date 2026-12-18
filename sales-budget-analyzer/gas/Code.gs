@@ -21,7 +21,7 @@ const HISTORY_NAME = '履歴データ';                // エリアのフォル�
 const MAX_FILES_PER_FOLDER = 100;               // 1つのフォルダで読む件数（更新日時の新しい順）。使わなくなった古いファイルは開いたときに「過去」へ移す
 const FLYER_DIR_RE = /^チラシ/;                   // チラシの発注資料を入れるサブフォルダ（「チラシ」「チラシ発注」など）。100件の枠とは別に読む
 const MAX_FLYER_FILES = 600, FLYER_DAYS = 430;   // チラシのフォルダで読む件数と期間（更新日時が新しい順・14か月）
-const APP_VERSION = '78c2213';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
+const APP_VERSION = 'f083301';                       // 版（build.py が書き込む。index.html と同じなら正しく貼り替えられている）
 const TREE_KEY = 'folder_tree';                // フォルダの一覧（ブロック・エリア・共通のID）
 
 function doGet() {
@@ -177,6 +177,9 @@ function listFiles(areaIds) {
   const folders = (areaIds || []).map(id => DriveApp.getFolderById(id));
   if (tree.common && canOpen_(tree.common)) folders.push(DriveApp.getFolderById(tree.common));
   const out = [];
+  // 一番上の「共通」に置いた全店の売上集計表などは、ブロック共通と同じく、選んだエリアの担当AMの店ごとに画面側で振り分ける（店ごとのデータでないファイルはそのまま使う）
+  let rootSplit = null;
+  const rootBase = () => { if (!rootSplit) { const sp = areaSplit_((areaIds || []).map(id => tree.areas.find(a => a.id === id)).filter(Boolean)); rootSplit = { block: COMMON_NAME, split: sp.split, splitErr: sp.err }; } return rootSplit; };
   folders.forEach(folder => {
     const files = [];
     const it = folder.getFiles();
@@ -187,7 +190,7 @@ function listFiles(areaIds) {
       files.push({ id: f.getId(), name: name, folder: folder.getName(), folderId: folder.getId(), common: folder.getId() === tree.common, updated: f.getLastUpdated().getTime(), size: f.getSize() });
     }
     files.sort((a, b) => b.updated - a.updated);
-    files.slice(0, MAX_FILES_PER_FOLDER).forEach(x => out.push(x));
+    files.slice(0, MAX_FILES_PER_FOLDER).forEach(x => out.push(x.common ? Object.assign(x, rootBase()) : x));
     flyerFiles_(folder, { folderId: folder.getId(), common: folder.getId() === tree.common }).forEach(x => out.push(x));
   });
   // ブロック共通のフォルダ（「西一ブロック共通」）：選んだエリアのブロックのもの。中のファイルは画面側で、担当AM（出来事表のマスタ）ごとに各エリアへ振り分ける
@@ -255,14 +258,17 @@ function ledgerFiles_() {
  * ブロック共通のフォルダのファイル。各ファイルに split＝{ エリアのフォルダID: [店舗コード] }（選んだエリアのうち、そのブロックのもの）をつける。
  * エリアの店＝出来事表のマスタの「担当AM」がエリア名（「金エリア」→金）と同じ店。マスタを読めないときは split: null と splitErr
  */
+/** エリアごとの店舗コード（出来事表・店舗マスタの担当AM）：{ split: {エリアのID: [店舗コード]}, err } */
+function areaSplit_(areas) {
+  try { const rows = masterStores_(), split = {}; areas.forEach(a => { const am = String(a.name).replace(/エリア$/, ''); split[a.id] = rows.filter(r => amIs_(r, am)).map(r => r.code); }); return { split: split, err: '' }; }
+  catch (e) { return { split: null, err: String(e && e.message || e) }; }
+}
 function blockFiles_(tree, areaIds) {
   const blocks = tree.blocks || {}, out = [];
   const want = {}; areaIds.forEach(id => { const a = tree.areas.find(x => x.id === id); if (a && a.block && blocks[a.block]) (want[a.block] = want[a.block] || []).push(a); });
   Object.keys(want).forEach(b => {
     let folder; try { folder = DriveApp.getFolderById(blocks[b].common); folder.getName(); } catch (e) { return; } // 見られない人は飛ばす
-    let split = {}, err = '';
-    try { const rows = masterStores_(); want[b].forEach(a => { const am = String(a.name).replace(/エリア$/, ''); split[a.id] = rows.filter(r => amIs_(r, am)).map(r => r.code); }); }
-    catch (e) { split = null; err = String(e && e.message || e); }
+    const sp = areaSplit_(want[b]), split = sp.split, err = sp.err;
     const files = [], it = folder.getFiles();
     while (it.hasNext()) {
       const f = it.next(), name = f.getName(), mime = f.getMimeType();
