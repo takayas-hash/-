@@ -846,9 +846,8 @@ function promosInMonth(EV, ym, lastDate, n) {
   return ((EV && EV.promos) || []).filter(r => { const a = promoDate(r[1]), b = promoMeasureEnd(r); return a && b && a <= lastDate && b >= s; })
     .sort((p, q) => promoDate(q[1]) - promoDate(p[1])).slice(0, n || 4);
 }
-/** PayPay を出す月か：PAYPAY_MONTHS で決めた月。なければ出来事表の PayPay の販促の期間の月だけ（実施中にポイントが戻る施策で、集客も実施中だけ）。出来事表がなければ出す */
-function payMonth(EV, ym, list) {
-  if (Array.isArray(list) && list.length) return list.includes(ym); // 出す月を決めてあるとき（スクリプト プロパティ PAYPAY_MONTHS）はその月だけ
+/** PayPay を出す月か：出来事表の PayPay の販促の期間の月だけ（実施中にポイントが戻る施策で、集客も実施中だけ）。出来事表がなければ出す */
+function payMonth(EV, ym) {
   if (!EV || !EV.promos) return true;
   const [y, m] = ym.split('-').map(Number), s = new Date(y, m - 1, 1), e = new Date(y, m, 0);
   return EV.promos.filter(isPayPromo).some(r => { const a = promoDate(r[1]), b = promoDate(r[2]); if (!a || !b) return false; return a <= e && b >= s; });

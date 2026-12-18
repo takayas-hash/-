@@ -642,7 +642,7 @@ tr.pick[aria-selected="true"] td { background: var(--accent-soft); font-weight: 
     <div id="peBox" hidden><h3>販促の効果（販促前の14日と比べて）</h3><p class="small muted" style="margin:2px 0 8px">客数前年比で比べます（季節・曜日の影響を除くため）。+2pt以上＝来店増の可能性、▲2pt以上＝来店増は見られない。CM・メディアは放送後1か月までを検証期間にします。同じ時期に複数の販促があると効果は混ざります。</p><div class="tbl"><table id="peTbl"></table></div></div>
     <div id="evWriteBox" class="small" hidden style="margin:0 0 10px"><span id="evWriteTxt"></span> <button id="evWriteBtn" type="button">出来事表に記入</button> <span id="evWriteMsg" class="muted"></span></div>
     <div id="flyerBox" hidden><h3>チラシの回収率</h3><div class="tbl"><table id="flyerTbl"></table></div><p class="small muted">配布部数＝チラシの発注資料（エリアかブロック共通のフォルダの中の「チラシ」フォルダに入れたCSV）があればその部数、なければ出来事表「【販促内容】店舗」の当店の欄に書かれた部数（全体チラシの開始月）。回収＝営業内訳詳細表の値引で名前に「チラシ」があるものの件数（開始日〜クーポン期限）。営業内訳詳細表がないときは、出来事表に書かれた回収数を使います。</p></div>
-    <div id="payBox" hidden><h3>PayPay（事業部の販促）</h3><div class="tbl"><table id="payTbl"></table></div><p class="small muted">会計数＝営業内訳詳細表のPayPayの件数。比率＝PayPayの会計数÷組数（会計数の目安）。PayPayの販促を実施している月（11月・2月・3月）だけ出します。</p></div>
+    <div id="payBox" hidden><h3>PayPay（事業部の販促）</h3><div class="tbl"><table id="payTbl"></table></div><p class="small muted">会計数＝営業内訳詳細表のPayPayの件数。比率＝PayPayの会計数÷組数（会計数の目安）。PayPayの販促を実施している月だけ出します。</p></div>
     <div id="discCatBox" hidden><h3>値引の前年比較（分類別）</h3><p class="small muted" style="margin:2px 0 8px">利用件数＝値引が使われた会計の数。客単価への影響＝1人あたり値引（税抜換算）の前年差で、値引が増えるとマイナス。</p><div class="tbl"><table id="discCatTbl"></table></div></div>
     <div id="discBox" hidden style="display:none"><h3>値引の内訳（上位10）</h3><div class="tbl"><table id="discTbl"></table></div></div>
     <div id="discLyBox" hidden><h3>値引の内訳（すべて）</h3>
@@ -1640,9 +1640,8 @@ function promosInMonth(EV, ym, lastDate, n) {
   return ((EV && EV.promos) || []).filter(r => { const a = promoDate(r[1]), b = promoMeasureEnd(r); return a && b && a <= lastDate && b >= s; })
     .sort((p, q) => promoDate(q[1]) - promoDate(p[1])).slice(0, n || 4);
 }
-/** PayPay を出す月か：PAYPAY_MONTHS で決めた月。なければ出来事表の PayPay の販促の期間の月だけ（実施中にポイントが戻る施策で、集客も実施中だけ）。出来事表がなければ出す */
-function payMonth(EV, ym, list) {
-  if (Array.isArray(list) && list.length) return list.includes(ym); // 出す月を決めてあるとき（スクリプト プロパティ PAYPAY_MONTHS）はその月だけ
+/** PayPay を出す月か：出来事表の PayPay の販促の期間の月だけ（実施中にポイントが戻る施策で、集客も実施中だけ）。出来事表がなければ出す */
+function payMonth(EV, ym) {
   if (!EV || !EV.promos) return true;
   const [y, m] = ym.split('-').map(Number), s = new Date(y, m - 1, 1), e = new Date(y, m, 0);
   return EV.promos.filter(isPayPromo).some(r => { const a = promoDate(r[1]), b = promoDate(r[2]); if (!a || !b) return false; return a <= e && b >= s; });
@@ -4795,7 +4794,7 @@ window.__mergeOk = true;
    * このブラウザの IndexedDB に置き、45日使わなかったものは消す
    */
   /* ---------- 読み取り結果の共有（共有ドライブの「読み取り結果」フォルダ）：使う項目だけを JSON にして gzip 圧縮 ---------- */
-  const PC_VER = '8491971'; // 読み取り方の版（build.py が core.js と readOneInner から作る。画面だけの変更では変わらない）
+  const PC_VER = '0551bed'; // 読み取り方の版（build.py が core.js と readOneInner から作る。画面だけの変更では変わらない）
   const PC_OK = typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined';
   // 日付・NaN などは JSON にすると壊れるので印を付けて残す
   const pcRep = function (k, v) { const raw = this[k]; if (raw instanceof Date) return { $d: isNaN(raw) ? null : raw.getTime() }; if (typeof raw === 'number' && !isFinite(raw)) return { $n: String(raw) }; if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw) || (typeof File !== 'undefined' && raw instanceof File)) return undefined; return v; };
@@ -4960,8 +4959,6 @@ window.__mergeOk = true;
   }
   let WD = null, WD_ERR = ''; // 曜日差（共有のスプレッドシート）
   let EV = null, EV_ERR = ''; // 出来事表（getEvents の結果）
-  /** PayPay を出す月（Code.gs の getConfig から。スクリプト プロパティ PAYPAY_MONTHS で変えられる） */
-  let PAY_MONTHS = ['2026-11', '2027-02', '2027-03'];
   /** チラシの発注資料の行（日付を Date に戻す。閲覧者は見られる店だけ） */
   const flyerOrders = () => ((STORE && STORE.flyers && STORE.flyers.rows) || []).map(r => ({ ...r, date: new Date(r.date) })).filter(r => !visOn() || visC(r.code));
   let NSANS = {}, NS_IDS = [], NS_LOAD = new Set(), NS_ERR = ''; // 従業員別NPS：アンケートの回答（{年月: rows | null}）、読み込んだエリア
@@ -5433,7 +5430,7 @@ window.__mergeOk = true;
     if (!PLAN && EV && S && S.k != null) { const ym = `${Math.floor(S.k / 12)}-${String(S.k % 12 + 1).padStart(2, '0')}`;
       try { R.stores.forEach(st => { st.lines = st.lines.concat(storeEventLines(EV, st.code, ym)); }); R.area.lines = R.area.lines.concat(areaEventLines(EV, ym)); } catch (e) { console.warn('出来事の表示に失敗', e); } }
     // PayPay：出来事表の PayPay の販促の期間とその翌月だけ出す（ほかの月は表とコメントから外す）
-    if (!PLAN && (EV || PAY_MONTHS.length) && S && S.k != null && !payMonth(EV, `${Math.floor(S.k / 12)}-${String(S.k % 12 + 1).padStart(2, '0')}`, PAY_MONTHS)) {
+    if (!PLAN && EV && S && S.k != null && !payMonth(EV, `${Math.floor(S.k / 12)}-${String(S.k % 12 + 1).padStart(2, '0')}`)) {
       const noPay = x => { if (!x) return; delete x.paypay; if (Array.isArray(x.lines)) x.lines = x.lines.filter(l => !/PayPay/.test(l.t || '')); };
       R.stores.forEach(noPay); noPay(R.area); (R.companies || []).forEach(noPay); noPay(R.direct); }
     // 全体販促の効果：販促前（開始前の14日）と販促中を比べる。前の月の売上集計表・営業内訳詳細表も使う
@@ -6433,7 +6430,7 @@ window.__mergeOk = true;
   function anaMonth(k, scope) {
     if (k == null) return null;
     const V = viewOf(STORE, k);
-    const payOk = PLAN || (!EV && !PAY_MONTHS.length) || payMonth(EV, `${Math.floor(k / 12)}-${String(k % 12 + 1).padStart(2, '0')}`, PAY_MONTHS), payF = rows => payOk ? rows : rows.filter(r => !r.pay); // PayPay を出さない月は PayPay の行を外す
+    const payOk = PLAN || !EV || payMonth(EV, `${Math.floor(k / 12)}-${String(k % 12 + 1).padStart(2, '0')}`), payF = rows => payOk ? rows : rows.filter(r => !r.pay); // PayPay を出さない月は PayPay の行を外す
     try { return analyze(V.cur.rows, V.prev ? V.prev.rows : [], { menu: V.menu ? V.menu.rows : [], pMenu: V.pMenu ? V.pMenu.rows : [], pays: V.pays ? payF(V.pays.rows) : [], pPays: V.pPays ? payF(V.pPays.rows) : [], inv: (V.invFiles || []).flatMap(x => x.rows), master: V.master ? V.master.rows : [], scope: scope || 'fc', area: lastEff ? lastEff.area : '' }); } catch (e) { console.warn(e); return null; }
   }
   /** 課題（followUp の項目）から、次にやることの下書き */
@@ -8414,7 +8411,6 @@ window.__mergeOk = true;
       setStatus('共有ドライブを確認しています…');
       const slow = setTimeout(() => { if (/確認しています/.test($('status').textContent)) setStatus('共有ドライブの確認に時間がかかっています。しばらく待っても進まないときは、ブラウザで複数のGoogleアカウントにログインしていないか確認し、会社のアカウントだけで開き直してください（シークレットウィンドウが確実です）。', true); }, 25000);
       const cfg = await call('getConfig').finally(() => clearTimeout(slow));
-      if (cfg && Array.isArray(cfg.payMonths)) PAY_MONTHS = cfg.payMonths;
       stdMem = cfg.stdSettings || {}; actMem = cfg.actions || {}; CHAT_AREAS = cfg.chatAreas || (cfg.perfAreas || []); // 古い Code.gs は chatAreas がないので perfAreas
       if (!cfg.areas.length) {
         // 原因がわかるように：だれとして開いているか・エリアのフォルダが何件あって何件開けたか
@@ -8461,7 +8457,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = '5a8ced2'; // 版（build.py が書き込む）
+  const APP_VERSION = 'a069f59'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
