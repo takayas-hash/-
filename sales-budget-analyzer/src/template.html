@@ -3613,17 +3613,24 @@ window.__mergeOk = true;
     renderStore();
   }
   /** 発注資料の部数のうち、出来事表の店の欄（折込日の月）にまだ部数が書かれていないもの */
-  function evWriteItems() {
+  /** 発注資料を店・折込日の月ごとにまとめ、出来事表のその月の欄と比べる。欄に部数がない→書く候補、部数があって発注資料の部数と合わない→確認 */
+  function evOrderGroups() {
     if (!EV || !R || !R.stores) return [];
     const codes = new Set(R.stores.map(x => x.code)), name = c => (R.stores.find(x => x.code === c) || {}).name || c, g = {};
     flyerOrders().filter(r => codes.has(r.code) && Date.now() - r.date < 120 * 864e5).forEach(r => { const ym = `${r.date.getFullYear()}-${String(r.date.getMonth() + 1).padStart(2, '0')}`; (g[r.code + '|' + ym] = g[r.code + '|' + ym] || []).push(r); });
-    return Object.entries(g).map(([k, rows]) => { const [code, ym] = k.split('|'), cell = ((EV.storePromo || {})[code] || {})[ym] || '';
-      return flyerCount(cell) ? null : { code, ym, name: name(code), text: flyerOrderText(rows) }; }).filter(Boolean);
+    return Object.entries(g).map(([k, rows]) => { const [code, ym] = k.split('|'), cell = ((EV.storePromo || {})[code] || {})[ym] || '', fc = flyerCount(cell);
+      // 発注資料の部数が、欄に書かれた部数（1つずつ・合計）のどれかと同じなら記入済み
+      const sum = Math.round(rows.reduce((a, r) => a + r.count, 0)), seen = n => fc && (fc.parts.includes(n) || fc.count === n);
+      const left = fc ? (seen(sum) ? [] : rows.filter(r => !seen(Math.round(r.count)))) : rows;
+      return { code, ym, name: name(code), rows, fc, left, sum }; });
   }
+  function evWriteItems() { return evOrderGroups().filter(x => !x.fc).map(x => ({ code: x.code, ym: x.ym, name: x.name, text: flyerOrderText(x.rows) })); }
   function evWriteShow() {
-    const xs = GAS ? evWriteItems() : [];
-    $('evWriteBox').hidden = !xs.length; if (!xs.length) return;
-    $('evWriteTxt').textContent = `チラシの発注資料に、出来事表へまだ部数が書かれていない店が${xs.length}件あります（${xs.slice(0, 3).map(x => x.name).join('、')}${xs.length > 3 ? ' ほか' : ''}）。`;
+    const gs = GAS ? evOrderGroups() : [], xs = gs.filter(x => !x.fc), diff = gs.filter(x => x.fc && x.left.length), n0 = v => Math.round(v).toLocaleString('ja-JP');
+    $('evWriteBox').hidden = !xs.length && !diff.length; if ($('evWriteBox').hidden) return;
+    $('evWriteBtn').hidden = !xs.length;
+    $('evWriteTxt').innerHTML = (xs.length ? esc(`チラシの発注資料に、出来事表へまだ部数が書かれていない店が${xs.length}件あります（${xs.slice(0, 3).map(x => `${x.name}${+x.ym.slice(5)}月`).join('、')}${xs.length > 3 ? ' ほか' : ''}）。`) : '')
+      + (diff.length ? `<div class="muted" style="margin:4px 0">出来事表の部数と発注資料の部数が違う店（書き込みません。確認してください）：${diff.map(x => esc(`${x.name}${+x.ym.slice(5)}月（出来事表 ${n0(x.fc.count)}部／発注資料 ${x.left.map(r => `${r.date.getMonth() + 1}/${r.date.getDate()} ${r.media} ${n0(r.count)}部`).join('・')}）`)).join('、')}</div>` : '');
   }
   $('evWriteBtn').addEventListener('click', async () => {
     const xs = evWriteItems(); if (!xs.length) return;
