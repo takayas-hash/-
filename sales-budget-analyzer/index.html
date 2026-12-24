@@ -4845,9 +4845,11 @@ window.__mergeOk = true;
     // ウェブアプリ：前に読んだことがあり変わっていないファイルは、保存しておいた読み取り結果を使う（ダウンロードもしない）
     if (f.__parsed) { const r = { ...f.__parsed, file: { name: f.name, raw: null }, area: f.__area || null, id: f.__id || null, mtime: f.lastModified || 0, split: f.__split || null, block: f.__block || null }; return r; }
     const r = await readOneInner(f);
+    // 一番上の「共通」の全店ファイル（店ごとに振り分けるもの）：全店分のまま共有・保存はしない（エリアごとに分けて置く）。元ファイルも持たない（メモリを使いすぎて画面が落ちるため）
+    const topSplit = f.__block === COMMON_FOLDER && f.__split && SPLIT_KINDS.some(k => Array.isArray(r[k]) && r[k].length);
     if (f.__cacheKey) parseCache.put(f.__cacheKey, f.name, r);
-    if (f.__pcKey && f.__pcWhere && PC_OK && GAS && !pcNoWrite.has(f.__pcWhere)) pcPut(f.__pcWhere, f.__pcKey, pcJson(r));
-    r.file = { name: f.name, raw: await f.arrayBuffer() };
+    if (!topSplit && f.__pcKey && f.__pcWhere && PC_OK && GAS && !pcNoWrite.has(f.__pcWhere)) pcPut(f.__pcWhere, f.__pcKey, pcJson(r));
+    r.file = { name: f.name, raw: topSplit ? null : await f.arrayBuffer() };
     r.area = f.__area || null; // ウェブアプリ：どのエリアのフォルダのファイルか
     r.id = f.__id || null;
     r.mtime = f.lastModified || 0; // 同じ月のファイルが重なったときに新しい方を使う
@@ -4878,7 +4880,8 @@ window.__mergeOk = true;
   // 置けなかった場所（編集権限がない）は、この画面を開いている間はもう試さない
   const pcNoWrite = new Set(), pcQueue = [];
   // done：置けた・置けなかった（編集権限がない）ときに呼ぶ（画面を閉じて途中で終わったときは呼ばれない）
-  function pcPut(where, key, json, done) { if (!GAS || !PC_OK || !where || pcNoWrite.has(where)) { if (done) done(false); return; } pcQueue.push({ where, key, json, done }); }
+  // すぐに圧縮しておく（置くのは分析のあと。元の JSON の文字列を持ち続けるとメモリを使いすぎるため）
+  function pcPut(where, key, json, done) { if (!GAS || !PC_OK || !where || pcNoWrite.has(where)) { if (done) done(false); return; } const p = pcEnc(json).catch(e => { console.warn('読み取り結果を圧縮できませんでした', key, e); return ''; }); pcQueue.push({ where, key, p, done }); }
   /** 分析が終わってから、たまった読み取り結果を置く（同じ場所のものは20件・8MBまでまとめて1回で。画面は待たせない） */
   let pcBusy = false;
   async function pcFlush() {
@@ -4886,7 +4889,8 @@ window.__mergeOk = true;
     try {
       while (pcQueue.length) {
         const where = pcQueue[0].where, batch = []; let size = 0;
-        while (pcQueue.length && pcQueue[0].where === where && batch.length < 20 && size < 8e6) { const x = pcQueue.shift(); x.b64 = pcNoWrite.has(where) ? '' : await pcEnc(x.json); x.json = null; size += x.b64.length; batch.push(x); }
+        while (pcQueue.length && pcQueue[0].where === where && batch.length < 20 && size < 8e6) { const x = pcQueue.shift(); x.b64 = await x.p; x.p = null; if (pcNoWrite.has(where)) x.b64 = ''; size += x.b64.length; if (x.b64 || pcNoWrite.has(where)) batch.push(x); }
+        if (!batch.length) continue;
         let ok = false;
         if (!pcNoWrite.has(where)) { try { await call('putParsedMany', where, batch.map(x => ({ key: x.key, b64: x.b64 }))); ok = true; } catch (e) { pcNoWrite.add(where); console.warn('読み取り結果を置けませんでした（編集権限がない場合）', where, e); } }
         batch.forEach(x => { if (x.done) try { x.done(ok); } catch (e) { console.warn(e); } });
@@ -5387,9 +5391,14 @@ window.__mergeOk = true;
     setStatus(opt.label || `${files.map(f => `「${f.name}」`).join('')}を読み込み中…`);
     await new Promise(r => setTimeout(r, 30));
     try {
-      let got = [];
-      for (const f of files) got.push(await readOne(f));
-      const notes0 = [];
+      let got = []; const notes0 = [];
+      for (let i = 0; i < files.length; i++) { const f = files[i]; files[i] = null;
+        const r = await readOne(f);
+        // 一番上の「共通」の全店ファイル：読んだらすぐエリアごとに分け、全店分は手放す（何か月分もの全店分を同時に持つと画面が落ちる）
+        const k = r.block === COMMON_FOLDER && r.split && r.id ? MERGE_KINDS.find(x => Array.isArray(r[x]) && r[x].length) : null;
+        if (k && SPLIT_KINDS.some(x => Array.isArray(r[x]) && r[x].length)) { TOP_META.push({ id: r.id, mtime: r.mtime || 0, kind: k, mk: mKey(r[k]), codes: [...new Set(r[k].map(x => nzCode(x.code)))] }); got.push(...splitBlock([r], notes0).map(x => ({ ...x, block: null }))); }
+        else got.push(r);
+        await new Promise(res => setTimeout(res, 0)); }
       commonOld = commonSuperseded(got); // 一番上の「共通」の古いファイル（共通にある新しいファイルで置き換わったもの。あとで「共通/過去」へ移す）
       got = splitBlock(got, notes0); // ブロック共通のファイルは、エリアごとに分ける
       got = got.map(visG).filter(Boolean); // 閲覧者として開いたエリアは、共有するFC企業の店だけ
@@ -8707,7 +8716,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = '3c075f3'; // 版（build.py が書き込む）
+  const APP_VERSION = 'bd6ba37'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
