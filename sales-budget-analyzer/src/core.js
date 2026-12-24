@@ -2973,7 +2973,7 @@ function analyze(curRows, prevRows, extra) {
     { const pc = new Set(ss.filter(s => s.paypay).map(s => s.code)); if (pc.size) { c.paypay = payAgg(pays.filter(p => p.pay && pc.has(p.code)), cur.filter(r => pc.has(r.code)), pPays.filter(p => p.pay && pc.has(p.code)), prev.filter(r => pc.has(r.code)), lastDate); c.paypay.n = pc.size; } }
     c.gapRate = c.buyRate != null && c.costRate != null ? c.buyRate - c.costRate : null;
     const wi = ss.filter(s => s.inv);
-    if (wi.length) { const T = f => sum(wi, s => f(s.inv)); const pre = T(i => i.preSales), cost = T(i => i.cost), th = T(i => i.theory * i.preSales); c.inv = { preRate: cost / pre, theory: th / pre, gap: (cost - th) / pre, lossPre: T(i => i.loss) / pre, n: wi.length }; }
+    if (wi.length) { const T = f => sum(wi, s => f(s.inv)); const pre = T(i => i.preSales), cost = T(i => i.cost), th = T(i => i.theory * i.preSales); c.inv = { preRate: cost / pre, theory: th / pre, gap: (cost - th) / pre, lossPre: T(i => i.loss) / pre, gapExLoss: (cost - th - T(i => i.loss)) / pre, n: wi.length }; }
     c.lines = companyLines(c, isFullMonth);
     return c;
   };
@@ -2990,7 +2990,7 @@ function analyze(curRows, prevRows, extra) {
   // ブロック（営業部が複数）のとき：営業部（エリア）ごとの集計。店舗別の表の小計と、エリアごとの推移・前年比に使う
   let areaGroups = null;
   if (multiArea) { const by = {}; stores.forEach(s => { const k = s.area || '（営業部なし）'; (by[k] = by[k] || []).push(s); });
-    areaGroups = Object.entries(by).map(([name, ss]) => { const g = mkGroup(name, ss, 'エリア'); g.lines = null; g.discBudget = (xs => xs.length ? sum(xs, s => s.discBudgetAmt) / sum(xs, s => s.discBudgetSales) : null)(ss.filter(s => s.discBudget != null)); return g; })
+    areaGroups = Object.entries(by).map(([name, ss]) => { const g = mkGroup(name, ss, 'エリア'); g.lines = null; { const wp = ss.filter(s => s.plc && s.plc.mode !== 'none' && s.plc.sales); g.plc = wp.length ? plSum(wp.map(s => s.plc)) : null; g.plcN = wp.length; } g.discBudget = (xs => xs.length ? sum(xs, s => s.discBudgetAmt) / sum(xs, s => s.discBudgetSales) : null)(ss.filter(s => s.discBudget != null)); return g; })
       .sort((a, b) => (a.rate || 0) - (b.rate || 0)); }
 
   stores.forEach(s => { s.lines = storeComment(s, ctx); s.costLines = costComment(s, ctx); });
