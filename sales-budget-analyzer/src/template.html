@@ -4213,10 +4213,18 @@ window.__mergeOk = true;
     // ブロック（営業部が複数）：「個店ごと」と「エリアごと」（ブロック全体＋エリアの行。売上集計表の原価・廃棄・仕入から出せる項目まで）
     const gsC = R.multiArea && R.areaGroups && R.areaGroups.length > 1 ? R.areaGroups : null, byArea = !!(gsC && tblGrp);
     $('tblGrpSeg').hidden = !gsC; $('tblGrpOff').setAttribute('aria-pressed', !byArea); $('tblGrpOn').setAttribute('aria-pressed', byArea);
+    // エリアごとのとき：理論原価率・ロス率の直近3か月の推移（前の月は保存してある月を同じ対象で集計）
+    const msC = byArea ? trendMonths() : [], hasTr = msC.length > 1;
+    const trCell = key => { if (!hasTr) return '';
+      const xs = msC.map(m => grpPick(m.R, key)), ln = (lab, f, fmt, step) => { const vs = xs.map(x => x ? f(x) : null); if (vs.every(v => v == null)) return '';
+        const a = vs[vs.length - 2], b = vs[vs.length - 1], d = a != null && b != null ? b - a : null, c = d == null || Math.abs(d) < step ? 'muted' : d > 0 ? 'neg' : 'pos';
+        return `<div style="white-space:nowrap"><span class="small muted">${lab}</span> ${vs.map((v, i) => i === vs.length - 1 ? `<b>${v == null ? '－' : fmt(v)}</b>` : `<span class="muted">${v == null ? '－' : fmt(v)}</span>`).join(' → ')}${d != null ? ` <span class="small ${c}">（${Math.abs(d) < step ? '±0' : (d >= 0 ? '+' : '▲') + Math.abs(d * 100).toFixed(step < 0.0001 ? 2 : 1)}pt）</span>` : ''}</div>`; };
+      return `<td>${ln('原価', x => x.costRate, v => (v * 100).toFixed(1) + '%', 0.0005)}${ln('ロス', x => x.lossRate, v => (v * 100).toFixed(2) + '%', 0.00005)}</td>`; };
+    const trHead = hasTr ? `<th>直近${msC.length}か月の推移<br><span class="small" style="font-weight:400">${msC.map(m => m.label).join(' → ')}（赤＝前月より悪化）</span></th>` : '';
     const gRow = (g, label, tot) => { const ppd = g.plc && g.plc.rate != null ? g.plc.rate - g.plc.bRate : null, I = g.inv;
       const pl = !hasPL ? '' : ppd == null ? '<td class="n muted" colspan="5">損益なし</td>' : `<td class="n"><b>${pct2(g.plc.rate)}</b></td><td class="n muted">${pct2(g.plc.bRate)}</td><td class="n ${ppd > 0 ? 'neg' : 'pos'}"><b>${cpt(ppd)}</b></td><td class="n">${cman(g.plc.diff)}</td><td class="n ${g.plc.rateEff > 0 ? 'neg' : 'pos'}">${cman(g.plc.rateEff)}</td>`;
       const gap = hasInv ? (I ? `<td class="n">${pct2(I.preRate)}</td><td class="n">${pt2(I.gap)}</td><td class="n"><b>${I.gapExLoss != null ? pt2(I.gapExLoss) : '－'}</b></td><td class="n muted">${I.n < g.stores.length ? `${I.n}店分` : '－'}</td>` : '<td class="n muted" colspan="4">原価管理表なし</td>') : `<td class="n">${pct(g.buyRate)}</td><td class="n">${ptx(g.gapRate)}</td>`;
-      return `<tr class="grp${tot ? ' tot' : ''}"><td>${esc(label)}</td>${R.multiArea ? `<td class="muted">${tot ? '合計' : 'エリア'}</td>` : ''}${pl}<td class="n">${pct(g.costRate)}</td><td class="n">${g.pCostRate != null ? ptx(g.costRate - g.pCostRate) : '－'}</td>${gap}<td class="n">${p2(g.lossRate)}</td><td class="n">${g.lossRate != null ? yen(g.loss) : '－'}</td><td class="n muted">－</td><td class="n muted">－</td></tr>`; };
+      return `<tr class="grp${tot ? ' tot' : ''}"><td>${esc(label)}</td>${R.multiArea ? `<td class="muted">${tot ? '合計' : 'エリア'}</td>` : ''}${pl}<td class="n">${pct(g.costRate)}</td><td class="n">${g.pCostRate != null ? ptx(g.costRate - g.pCostRate) : '－'}</td>${gap}<td class="n">${p2(g.lossRate)}</td><td class="n">${g.lossRate != null ? yen(g.loss) : '－'}</td>${byArea ? trCell(tot ? 'ALL' : g.name) : '<td class="n muted">－</td><td class="n muted">－</td>'}</tr>`; };
     const pick = s => `<tr class="pick" tabindex="0" data-code="${esc(s.code)}" aria-selected="${s.code === cur}"><td>${esc(s.name)}</td>${R.multiArea ? `<td class="muted">${esc(s.area)}</td>` : ''}
         ${plCells(s)}<td class="n">${pct(s.costRate)}</td><td class="n">${s.pCostRate != null ? ptx(s.costRate - s.pCostRate) : '－'}</td>
         ${gapCells(s)}<td class="n">${p2(s.lossRate)}</td><td class="n">${s.lossRate != null ? yen(s.loss) : s.inv && s.inv.loss != null ? yen(s.inv.loss) : '－'}</td>
@@ -4224,7 +4232,7 @@ window.__mergeOk = true;
     const gOrd = g => hasPL ? -((g.plc && g.plc.rate != null ? g.plc.rate - g.plc.bRate : -9)) : -(g.costRate || 0);
     const bodyC = byArea ? gRow(a, `${R.titleLabel}計（${R.stores.length}店）`, true) + [...gsC].sort((x, y) => gOrd(x) - gOrd(y)).map(g => gRow(g, `${g.name}（${g.stores.length}店）`)).join('')
       : (gsC ? gRow(a, `${R.titleLabel}計（${R.stores.length}店）`, true) : '') + rows.map(pick).join('');
-    $('storeTbl').innerHTML = `<thead><tr><th>店舗</th>${R.multiArea ? '<th>営業部</th>' : ''}${plCols}<th class="n">理論原価率</th><th class="n">前年差</th>${gapCols}<th class="n">ロス率</th><th class="n">ロス額</th><th class="n">1人あたり原価</th><th class="n">フード皿/人</th></tr></thead><tbody>` + bodyC + '</tbody>';
+    $('storeTbl').innerHTML = `<thead><tr><th>店舗</th>${R.multiArea ? '<th>営業部</th>' : ''}${plCols}<th class="n">理論原価率</th><th class="n">前年差</th>${gapCols}<th class="n">ロス率</th><th class="n">ロス額</th>${byArea ? trHead : '<th class="n">1人あたり原価</th><th class="n">フード皿/人</th>'}</tr></thead><tbody>` + bodyC + '</tbody>';
     $('storeTbl').querySelectorAll('tr.pick').forEach(tr => {
       const go = () => { cur = tr.dataset.code; render(); $('storeCard').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); };
       tr.addEventListener('click', go); tr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
