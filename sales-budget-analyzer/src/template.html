@@ -961,6 +961,7 @@ window.__mergeOk = true;
   const parseCache = {
     key: m => `pc:${PC_VER}:${m.id}@${m.updated || 0}`,
     async get(k) { const v = await store.getK(k); if (v && v.g) this.touch(k); return v && v.g ? v.g : null; },
+    async getMany(ks) { const r = await store.getMany(ks), out = {}; ks.forEach(k => { const v = r[k]; if (v && v.g) { this.touch(k); out[k] = v.g; } }); return out; },
     put(k, name, g) { const { file, ...rest } = g; store.putK(k, { name, g: rest, at: Date.now() }, 30000).then(() => this.touch(k)).catch(() => {}); },
     used: {},
     touch(k) { this.used[k] = Date.now(); },
@@ -1053,6 +1054,18 @@ window.__mergeOk = true;
     },
     get() { return this.tx('readonly', s => s.get('data')).catch(() => null); },
     getK(k) { return this.tx('readonly', s => s.get(k)).catch(() => null); },
+    // 何件もまとめて1回のやり取りで読む（1件ずつ順に読むと、件数が多いとき非常に遅い）。読めなかったものは null
+    async getMany(keys, ms) {
+      const out = {}; if (!keys.length) return out;
+      try {
+        const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms || 120000));
+        const db = await Promise.race([this.open(), timeout]);
+        await Promise.race([timeout, new Promise((res, rej) => { const x = db.transaction('kv', 'readonly'), st = x.objectStore('kv');
+          keys.forEach(k => { const r = st.get(k); r.onsuccess = () => { out[k] = r.result == null ? null : r.result; }; });
+          x.oncomplete = () => res(); x.onerror = () => rej(x.error); })]);
+      } catch (e) { console.warn('保存した読み取り結果をまとめて読めませんでした', e); }
+      return out;
+    },
     putK(k, v, ms) { return this.tx('readwrite', s => s.put(v, k), ms); },
     delK(k) { return this.tx('readwrite', s => s.delete(k)).catch(() => null); },
     put(v) { return this.tx('readwrite', s => s.put(v, 'data')); },
@@ -1551,7 +1564,7 @@ window.__mergeOk = true;
       runSaved();
       let saved = true;
       if (opt.nosave) saved = null; else try { await store.put(STORE); } catch (e) { saved = false; }
-      setStatus(`${files.length}ファイルを読み込みました（${R.stores.length}店舗）。` + (saved === null ? (opt.done || '') : saved ? 'このブラウザに保存したので、次回はファイルなしで表示されます。' : '※この環境ではブラウザに保存できませんでした。') + (notes.length ? '　' + notes.join('。') + '。' : ''));
+      setStatus(`${files.length}ファイルを読み込みました（${R.stores.length}店舗）。` + (saved === null ? ((typeof opt.done === 'function' ? opt.done() : opt.done) || '') : saved ? 'このブラウザに保存したので、次回はファイルなしで表示されます。' : '※この環境ではブラウザに保存できませんでした。') + (notes.length ? '　' + notes.join('。') + '。' : ''));
     } catch (e) { console.error(e); if (opt.fail) opt.fail(e); else setStatus('読み込めませんでした：' + e.message, true); return false; }
     return true;
   }
@@ -4796,7 +4809,7 @@ window.__mergeOk = true;
     $('driveLoad').disabled = true;
     try {
       setStatus(`「${label}」のファイルを探しています…`);
-      const list = await call('listFiles', ids);
+      const tL = Date.now(), list = await call('listFiles', ids), tList = Date.now() - tL;
       if (stale()) return;
       if (!list.length) throw new Error('フォルダにファイルがありません');
       // 出来事表（スプレッドシート）：ファイルのダウンロードと並行して読む。読めなくても分析は続ける
@@ -4823,6 +4836,7 @@ window.__mergeOk = true;
       const b64ToFile = (r, m) => { let u = r.u; if (!u) { const bin = atob(r.b64); u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); } const f = new File([u], r.name, { lastModified: m.updated || Date.now() }); f.__area = m.common ? null : m.folderId; f.__id = m.id; f.__split = m.split || null; f.__block = m.block || null; return f; };
       // 前に読んで変わっていないファイルは保存してある読み取り結果を使い、それ以外だけダウンロードする
       const t0 = Date.now(), need = []; let hit = 0, topN = 0;
+      const tm = { cache: 0, shared: 0, dl: 0 }, tCache = Date.now(); // かかった時間の内訳（読み込みの最後に表示）
       LOAD_IDS = ids; TOP_META = [];
       // 一番上の「共通」の全店ファイル：開いたエリアの分だけの読み取り結果（端末 → 共通の「読み取り結果」）がそろえば、全店分は受け取らない
       const tops = list.filter(m => m.common && m.block === COMMON_FOLDER && m.split), topDone = new Set();
@@ -4833,12 +4847,17 @@ window.__mergeOk = true;
           Object.entries(parts).forEach(([a, g]) => files.push({ name: `${m.name}（共通→${areaNm(a)}）`, lastModified: m.updated || 0, __area: a, __id: m.id, __parsed: g, __split: null, __block: null })); };
         const ready = meta => meta && ids.every(a => (meta.areas || {})[a] != null);
         const miss = [];
+        // 端末に保存した分は、目録 → エリアの分の順に、それぞれまとめて読み出す
+        const metas = await parseCache.getMany(tops.map(m => lk(m, 'meta')));
+        const pk = []; tops.forEach(m => { const meta = metas[lk(m, 'meta')]; if (ready(meta)) ids.forEach(a => { if (meta.areas[a]) pk.push(lk(m, a)); }); });
+        const pg = await parseCache.getMany(pk);
         for (const m of tops) {
-          const meta = await parseCache.get(lk(m, 'meta')); let parts = ready(meta) ? {} : null;
-          if (parts) for (const a of ids) { if (!meta.areas[a]) continue; const g = await parseCache.get(lk(m, a)); if (!g) { parts = null; break; } parts[a] = g; }
+          const meta = metas[lk(m, 'meta')]; let parts = ready(meta) ? {} : null;
+          if (parts) for (const a of ids) { if (!meta.areas[a]) continue; const g = pg[lk(m, a)]; if (!g) { parts = null; break; } parts[a] = g; }
           if (parts) use(m, meta, parts); else miss.push(m);
         }
-        if (miss.length && PC_OK) {
+        tm.cache = Date.now() - tCache;
+        if (miss.length && PC_OK) { const tS = Date.now();
           if (!stale()) setStatus(`「${label}」の読み取り結果（エリアごと）を受け取っています…`);
           const metas = await pcGet(['common'], miss.map(m => rk(m, 'meta'))), want = [];
           miss.forEach(m => { const meta = metas[rk(m, 'meta')]; if (ready(meta)) ids.forEach(a => { if (meta.areas[a]) want.push(rk(m, a)); }); });
@@ -4847,22 +4866,24 @@ window.__mergeOk = true;
           miss.forEach(m => { const meta = metas[rk(m, 'meta')]; if (!ready(meta)) return; const parts = {};
             for (const a of ids) { if (!meta.areas[a]) continue; const g = got[rk(m, a)]; if (!g) return; parts[a] = g; }
             parseCache.put(lk(m, 'meta'), m.name, meta); Object.entries(parts).forEach(([a, g]) => parseCache.put(lk(m, a), m.name, g)); use(m, meta, parts); });
+          tm.shared += Date.now() - tS;
         }
       }
-      for (const m of list) {
-        if (topDone.has(m.id)) continue;
-        const k = parseCache.key(m), g = await parseCache.get(k);
+      { const tC = Date.now(), rest = list.filter(m => !topDone.has(m.id)), got0 = await parseCache.getMany(rest.map(m => parseCache.key(m))); tm.cache += Date.now() - tC;
+      for (const m of rest) {
+        const k = parseCache.key(m), g = got0[k];
         if (g) { hit++; files.push({ name: m.name, lastModified: m.updated || 0, __area: m.common ? null : m.folderId, __id: m.id, __parsed: g, __split: m.split || null, __block: m.block || null }); }
         else need.push({ m, k });
-      }
+      } }
       // 端末にないものは、共有ドライブの「読み取り結果」（だれかが前に読んだもの）を受け取る
       let shared = 0;
-      if (need.length && PC_OK) {
+      if (need.length && PC_OK) { const tS = Date.now();
         if (!stale()) setStatus(`「${label}」の読み取り結果を受け取っています…`);
         const wheres = [...new Set(need.map(({ m }) => m.common ? 'common' : m.folderId))], got = await pcGet(wheres, need.map(({ m }) => pcKey(m)));
         if (stale()) return;
         for (let i = need.length - 1; i >= 0; i--) { const { m, k } = need[i], g = got[pcKey(m)]; if (!g) continue;
           shared++; parseCache.put(k, m.name, g); files.push({ name: m.name, lastModified: m.updated || 0, __area: m.common ? null : m.folderId, __id: m.id, __parsed: g, __split: m.split || null, __block: m.block || null }); need.splice(i, 1); }
+        tm.shared += Date.now() - tS;
       }
       // 4件ずつ並行して取得。ドライブのエラーは少し待って2回まで取り直し、それでもだめなファイルは飛ばして続ける
       const skipped = [];
@@ -4870,16 +4891,19 @@ window.__mergeOk = true;
       const unGz = async r => { if (!r || !r.gz) return r; const bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
         return { name: r.name, u: new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) }; };
       const getFileRetry = async id => { for (let t = 0; ; t++) { try { return await unGz(await call('getFile', id, PC_OK)); } catch (e) { if (t >= 2) throw e; await new Promise(r => setTimeout(r, 1500 * (t + 1))); } } };
+      const tD = Date.now();
       for (let i = 0; i < need.length; i += 4) {
         const part = await Promise.all(need.slice(i, i + 4).map(({ m, k }) => getFileRetry(m.id).then(r => { n++; if (!stale()) setStatus(`「${label}」を読み込み中… ${n}／${need.length}件をダウンロード（${m.name}）${hit ? `・${hit}件は保存済みを使用` : ''}`); const f = b64ToFile(r, m); f.__cacheKey = m.common && m.block === COMMON_FOLDER && m.split ? null : k; f.__pcKey = pcKey(m); f.__pcWhere = m.common ? 'common' : (DRIVE_AREAS.find(a => a.id === m.folderId) || {}).mine === false ? null : m.folderId; return f; }).catch(e => { console.warn('ダウンロードできませんでした', m.name, e); skipped.push(m.name); return null; })));
         if (stale()) return;
         files.push(...part.filter(Boolean));
       }
+      tm.dl = Date.now() - tD;
       const took = Math.round((Date.now() - t0) / 1000);
       if (stale()) return;
       HIST = hist;
       await evP; await shP; await wdP;
-      const ok = await handleFiles(files, { fresh: true, nosave: true, label: `${files.length}件のファイルを分析しています…`, done: `共有ドライブ「${label}」の最新ファイルで分析しています（${files.length}件中${hit}件はこの端末に保存済み・${shared}件は共有の読み取り結果・${need.length}件をダウンロード${topN ? `・共通の全店ファイル${topN}件はエリアの分だけ使用` : ''}、${took}秒）。${skipped.length ? `ドライブのエラーで読めなかったファイル：${skipped.join('・')}（あとで「最新のデータを読み込む」を押し直すと読めることがあります）` : ''}`, fail: e => { throw e; } });
+      const sec = ms => `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)}秒`, tA = Date.now();
+      const ok = await handleFiles(files, { fresh: true, nosave: true, label: `${files.length}件のファイルを分析しています…`, done: () => `共有ドライブ「${label}」の最新ファイルで分析しています（${files.length}件中${hit}件はこの端末に保存済み・${shared}件は共有の読み取り結果・${need.length}件をダウンロード${topN ? `・共通の全店ファイル${topN}件はエリアの分だけ使用` : ''}、${took}秒。内訳：ファイル一覧${sec(tList)}・端末の保存分${sec(tm.cache)}・共有の読み取り結果${sec(tm.shared)}・ダウンロード${sec(tm.dl)}・分析${sec(Date.now() - tA)}）。${skipped.length ? `ドライブのエラーで読めなかったファイル：${skipped.join('・')}（あとで「最新のデータを読み込む」を押し直すと読めることがあります）` : ''}`, fail: e => { throw e; } });
       if (ok) {
         shownLabel = label; setTimeout(() => parseCache.prune().catch(() => {}), 5000);
         if (fc) setTab(R && R.hasMaster ? 'company' : 'sales');
