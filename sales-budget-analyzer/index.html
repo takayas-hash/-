@@ -6216,7 +6216,7 @@ window.__mergeOk = true;
         const base = opt.ref != null ? ys(opt.ref) : ys(lo), top = ys(v), y = Math.min(base, top), h = Math.max(1, Math.abs(base - top));
         const col = typeof x.color === 'function' ? x.color(v) : x.color;
         g += `<rect x="${(x0 + si * bw + 2).toFixed(1)}" y="${y.toFixed(1)}" width="${(bw - 4).toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${col}"/>`;
-        if (!opt.noVal && !(series.length > 1 && cats.length > 4 && si > 0)) g += `<text x="${(x0 + si * bw + bw / 2).toFixed(1)}" y="${(opt.ref != null && v < opt.ref ? top + 17 : top - 5).toFixed(1)}" text-anchor="middle" font-size="${cats.length > 4 ? 14 : 16}" font-weight="700" fill="${RPC.ink}">${fmt(v)}</text>`;
+        if (!opt.noVal && !x.noVal && !(series.length > 1 && cats.length > 4 && si > 0)) g += `<text x="${(x0 + si * bw + bw / 2).toFixed(1)}" y="${(opt.ref != null && v < opt.ref ? top + 17 : top - 5).toFixed(1)}" text-anchor="middle" font-size="${cats.length > 4 ? 14 : 16}" font-weight="700" fill="${RPC.ink}">${fmt(v)}</text>`;
       });
       const cx = (L + ci * gw + gw / 2).toFixed(1);
       if (String(c).length * 16 > gw * 0.95 && String(c).length > 3) { const k = Math.ceil(String(c).length / 2); // 名前が長くて隣と重なるときは2行に
@@ -6418,10 +6418,16 @@ window.__mergeOk = true;
       L.push({ c: pc != null && m.costPP > pc ? 'ng' : 'info', t: `1人あたり原価 <b>${yen(m.costPP)}</b>${pc != null ? `（前年 ${yen(pc)}）` : ''}${many ? `（平均 ${yen(a.costPP)}）` : ''}${many && top && top.d > 5 ? `／平均より多いのは<b>${esc(top.cat)}</b>（${syen(top.d)}）` : ''}` }); }
     return L.slice(0, 3);
   }
-  /** 曜日区分別の売上予算比（＋前年比）の縦棒 */
+  /** 曜日区分別の縦棒：前年があれば前年比（1日あたり。上の切り替えで選んだ方を主に、もう一方を並べる）。予算は自動の按分なので出さない。前年がなければ売上予算比 */
   function rpTypeChart(s, yc) {
-    const ty = s.byType.filter(t => t.days);
-    return rpBars(ty.map(t => t.key), [{ name: '売上予算比', color: v => v >= 1 ? RPC.pos : RPC.neg, vals: ty.map(t => t.rate) }].concat(s.hasPrev ? [yc ? { name: '客数前年比（1日あたり）', color: RPC.cmp, vals: ty.map(t => t.custYoyDay) } : { name: '売上前年比（1日あたり）', color: RPC.cmp, vals: ty.map(t => t.pAvg ? t.avg / t.pAvg : null) }] : []), v => Math.round(v * 100) + '%', { ref: 1, label: '曜日区分別' });
+    const ty = s.byType.filter(t => t.days), fmt = v => Math.round(v * 100) + '%', fmt1 = v => (v * 100).toFixed(1) + '%';
+    const sy = ty.map(t => t.yoyDay != null ? t.yoyDay : t.pAvg ? t.avg / t.pAvg : null), cy = ty.map(t => t.custYoyDay);
+    if (s.hasPrev && sy.some(v => v != null)) {
+      const mainS = { name: yc ? '客数前年比' : '売上前年比', color: v => v >= 1 ? RPC.pos : RPC.neg, vals: yc ? cy : sy };
+      const sub = (yc ? sy : cy).some(v => v != null) ? [{ name: yc ? '売上前年比' : '客数前年比', color: RPC.cmp, vals: yc ? sy : cy, noVal: true }] : [];
+      return rpBars(ty.map(t => t.key), [mainS].concat(sub), v => v === 1 ? '100%' : fmt1(v), { ref: 1, label: '曜日区分別の前年比（1日あたり）' });
+    }
+    return rpBars(ty.map(t => t.key), [{ name: '売上予算比', color: v => v >= 1 ? RPC.pos : RPC.neg, vals: ty.map(t => t.rate) }], fmt, { ref: 1, label: '曜日区分別' });
   }
   /** 原価ページの数字（KPI）とグラフ。訪問資料と詳細版で共通 */
   function rpCostParts(s, S2) {
@@ -6460,7 +6466,7 @@ window.__mergeOk = true;
     const grid = ps => { ps = ps.filter(Boolean); return ps.length ? `<div class="rp-g n${ps.length}">${ps.join('')}</div>` : ''; };
     const NP = S && S.nps ? S.nps.data : null, np = NP && NP.stores[s.code], npA = np && NP.brands[np.brand];
     const mt = rpMantaku(s);
-    const p1 = concl(salesConcl(s)) + `<div class="kpis">${k1}</div>` + grid([mt ? panel('満卓率（土日祝17〜21時）', mt.html, mt.note) : panel('曜日区分別の売上', typeChart),
+    const p1 = concl(salesConcl(s)) + `<div class="kpis">${k1}</div>` + grid([mt ? panel('満卓率（土日祝17〜21時）', mt.html, mt.note) : panel(s.hasPrev ? '曜日区分別の前年比' : '曜日区分別の売上予算比', typeChart, s.hasPrev ? '1日あたり・青＝前年超え・赤＝前年割れ' : ''),
       panel(`時間帯別の${yc ? '客数' : '売上'}前年比（1日あたり）`, rpHeat(s, yc), '青＝前年超え・赤＝前年割れ'),
       np ? (() => { const ser = npsSeries(HIST, s.code, 6, NP.ym); return panel('NPS（お客様の推奨度）', rpNps(np, npA, ser), `${esc(NP.period.replace(/（.）/g, ''))}・回答${np.n}件`); })() : '', np ? panel('QSCsの評価（100点満点）', rpQsc(np, npA), 'オレンジの線＝業態平均') : '']);
     // 2ページ目：原価
@@ -8768,7 +8774,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = '12f9a6a'; // 版（build.py が書き込む）
+  const APP_VERSION = 'a893cf2'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない
