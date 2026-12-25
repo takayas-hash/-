@@ -1890,8 +1890,9 @@ function analyzeStore(cur, prev, monthDays, prevAll) {
   const byWd = WEEKDAYS.map(w => {
     const ds = act.filter(d => d.wd === w);
     const s = sum(ds, d => d.sales), b = sum(ds, d => d.budget), ps = hasPos ? ds.filter(d => d.pCustPos > 0) : prev.filter(d => d.wd === w), c = sum(ds, d => d.cust), pc = sum(ps, d => hasPos ? d.pCustPos : d.cust);
-    return { key: w, days: ds.length, sales: s, budget: b, diff: s - b, rate: b ? s / b : null, cust: c, pDays: ps.length, pCust: pc,
-      custYoyDay: ds.length && ps.length && pc ? (c / ds.length) / (pc / ps.length) : null };
+    const pS = sum(ps, d => hasPos ? d.pSalesPos : d.sales);
+    return { key: w, days: ds.length, sales: s, budget: b, diff: s - b, rate: b ? s / b : null, cust: c, pDays: ps.length, pCust: pc, pSales: pS,
+      custYoyDay: ds.length && ps.length && pc ? (c / ds.length) / (pc / ps.length) : null, yoyDay: ds.length && ps.length && pS ? (s / ds.length) / (pS / ps.length) : null };
   });
 
   // 時間帯別：予算を前年構成比で配分 → 区分×時間帯の予算差
@@ -3131,8 +3132,19 @@ function storeComment(s, ctx) {
   for (const x of payLines(s)) L.push(x);
   { const ds = discSimple(s); if (ds) L.push({ t: ds, d: false, s: true }); }
 
-  // 2) 曜日区分
-  const types = s.byType.filter(t => t.days > 0 && t.budget > 0);
+  // 2) 曜日区分：前年があれば前年比（1日あたりの売上。予算は自動の按分なので前年を重視）、なければ予算比
+  const tY = s.hasPrev ? s.byType.filter(t => t.days > 0 && t.yoyDay != null) : [];
+  if (tY.length) {
+    const dd = t => t.avg - t.pAvg, yTxt = t => `${t.key}（${t.days}日）${pct(t.yoyDay)}（1日${sman(dd(t))}）`;
+    const lo = tY.filter(t => t.yoyDay < 1).sort((a, b) => a.yoyDay - b.yoyDay), hi = tY.filter(t => t.yoyDay >= 1).sort((a, b) => b.yoyDay - a.yoyDay);
+    let line = `・曜日区分（売上前年比・1日あたり）：`;
+    if (lo.length) { line += `${lo.slice(0, 2).map(yTxt).join('、')}が前年割れ`; if (hi.length) line += `。一方${hi.map(t => `${t.key}は${pct(t.yoyDay)}`).join('、')}と前年超え`; }
+    else line += `${hi.slice(0, 2).map(yTxt).join('、')}が前年超えを牽引${hi.length > 2 ? `（${hi.slice(2).map(t => `${t.key}${pct(t.yoyDay)}`).join('、')}）` : ''}`;
+    L.push(line + '。');
+    const wy = s.byWd.filter(w => w.days && w.yoyDay != null).sort((a, b) => a.yoyDay - b.yoyDay);
+    if (wy.length >= 3) L.d(`　曜日別（1日あたり売上前年比）では${wy[0].key}曜が最も低く${pct(wy[0].yoyDay)}、最も高いのは${wy[wy.length - 1].key}曜${pct(wy[wy.length - 1].yoyDay)}。`);
+  }
+  const types = tY.length ? [] : s.byType.filter(t => t.days > 0 && t.budget > 0);
   const neg = types.filter(t => t.diff < 0).sort((a, b) => a.diff - b.diff);
   const pos = types.filter(t => t.diff >= 0).sort((a, b) => b.diff - a.diff);
   const tTxt = t => `${t.key}（${t.days}日）${pct(t.rate)}・${sman(t.diff)}`;
@@ -3148,7 +3160,7 @@ function storeComment(s, ctx) {
     L.push(line + '。');
   }
   // 曜日（最も弱い曜日）
-  const wds = s.byWd.filter(w => w.budget > 0).sort((a, b) => (a.rate ?? 9) - (b.rate ?? 9));
+  const wds = tY.length ? [] : s.byWd.filter(w => w.budget > 0).sort((a, b) => (a.rate ?? 9) - (b.rate ?? 9));
   if (wds.length >= 3) L.d(`　曜日別では${wds[0].key}曜が最も低く${pct(wds[0].rate)}、最も高いのは${wds[wds.length - 1].key}曜${pct(wds[wds.length - 1].rate)}。`);
 
   // カレンダー差（前年比較）
@@ -3405,10 +3417,12 @@ function areaComment(a, stores, ctx) {
   const best = [...stores].sort((x, y) => y.diff - x.diff).filter(s => s.diff > 0).slice(0, 3);
   if (worst.length) L.push(`・未達額上位：${worst.map(s => `${s.name}${sman(s.diff)}（${pct(s.rate)}）`).join('、')}。`);
   if (best.length) L.push(`・達成額上位：${best.map(s => `${s.name}${sman(s.diff)}（${pct(s.rate)}）`).join('、')}。`);
-  const t = a.byType.filter(x => x.budget > 0).sort((x, y) => x.diff - y.diff);
-  if (t.length) L.push(`・曜日区分：${t.map(x => `${x.key}${pct(x.rate)}`).join('、')}。`);
   // 前年と比べる分析は既存店だけで（新店は前年の実績が少なく、前年比を押し上げて見せるため）
   const E = a.ex && a.ex.hasPrev ? a.ex : null, ay = E || a, exLab = E ? `既存店（新店${E.newN}店を除く）の` : '', exLab2 = E ? '・既存店' : '';
+  // 曜日区分：前年があれば1日あたりの売上前年比（予算は自動の按分なので前年を重視）、なければ予算比
+  const tY = ay.hasPrev ? ay.byType.filter(x => x.days && x.yoyDay != null).sort((x, y) => x.yoyDay - y.yoyDay) : [];
+  if (tY.length) L.push(`・曜日区分（売上前年比・1日あたり${exLab2}）：${tY.map(x => `${x.key}${pct(x.yoyDay)}`).join('、')}。`);
+  else { const t = a.byType.filter(x => x.budget > 0).sort((x, y) => x.diff - y.diff); if (t.length) L.push(`・曜日区分：${t.map(x => `${x.key}${pct(x.rate)}`).join('、')}。`); }
   for (const x of custYoyLines(ay, E ? stores.filter(s => !s.isNew) : stores, `${exLab}客数前年比`)) L.push(x);
   if (ay.hasPrev && ay.byBand.some(x => x.pSales > 0)) {
     const b = ay.byBand.filter(x => x.pSales > ay.pSales * 0.02).sort((x, y) => x.pDiff - y.pDiff);

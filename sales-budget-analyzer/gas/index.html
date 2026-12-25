@@ -2627,8 +2627,9 @@ function analyzeStore(cur, prev, monthDays, prevAll) {
   const byWd = WEEKDAYS.map(w => {
     const ds = act.filter(d => d.wd === w);
     const s = sum(ds, d => d.sales), b = sum(ds, d => d.budget), ps = hasPos ? ds.filter(d => d.pCustPos > 0) : prev.filter(d => d.wd === w), c = sum(ds, d => d.cust), pc = sum(ps, d => hasPos ? d.pCustPos : d.cust);
-    return { key: w, days: ds.length, sales: s, budget: b, diff: s - b, rate: b ? s / b : null, cust: c, pDays: ps.length, pCust: pc,
-      custYoyDay: ds.length && ps.length && pc ? (c / ds.length) / (pc / ps.length) : null };
+    const pS = sum(ps, d => hasPos ? d.pSalesPos : d.sales);
+    return { key: w, days: ds.length, sales: s, budget: b, diff: s - b, rate: b ? s / b : null, cust: c, pDays: ps.length, pCust: pc, pSales: pS,
+      custYoyDay: ds.length && ps.length && pc ? (c / ds.length) / (pc / ps.length) : null, yoyDay: ds.length && ps.length && pS ? (s / ds.length) / (pS / ps.length) : null };
   });
 
   // 時間帯別：予算を前年構成比で配分 → 区分×時間帯の予算差
@@ -3868,8 +3869,19 @@ function storeComment(s, ctx) {
   for (const x of payLines(s)) L.push(x);
   { const ds = discSimple(s); if (ds) L.push({ t: ds, d: false, s: true }); }
 
-  // 2) 曜日区分
-  const types = s.byType.filter(t => t.days > 0 && t.budget > 0);
+  // 2) 曜日区分：前年があれば前年比（1日あたりの売上。予算は自動の按分なので前年を重視）、なければ予算比
+  const tY = s.hasPrev ? s.byType.filter(t => t.days > 0 && t.yoyDay != null) : [];
+  if (tY.length) {
+    const dd = t => t.avg - t.pAvg, yTxt = t => `${t.key}（${t.days}日）${pct(t.yoyDay)}（1日${sman(dd(t))}）`;
+    const lo = tY.filter(t => t.yoyDay < 1).sort((a, b) => a.yoyDay - b.yoyDay), hi = tY.filter(t => t.yoyDay >= 1).sort((a, b) => b.yoyDay - a.yoyDay);
+    let line = `・曜日区分（売上前年比・1日あたり）：`;
+    if (lo.length) { line += `${lo.slice(0, 2).map(yTxt).join('、')}が前年割れ`; if (hi.length) line += `。一方${hi.map(t => `${t.key}は${pct(t.yoyDay)}`).join('、')}と前年超え`; }
+    else line += `${hi.slice(0, 2).map(yTxt).join('、')}が前年超えを牽引${hi.length > 2 ? `（${hi.slice(2).map(t => `${t.key}${pct(t.yoyDay)}`).join('、')}）` : ''}`;
+    L.push(line + '。');
+    const wy = s.byWd.filter(w => w.days && w.yoyDay != null).sort((a, b) => a.yoyDay - b.yoyDay);
+    if (wy.length >= 3) L.d(`　曜日別（1日あたり売上前年比）では${wy[0].key}曜が最も低く${pct(wy[0].yoyDay)}、最も高いのは${wy[wy.length - 1].key}曜${pct(wy[wy.length - 1].yoyDay)}。`);
+  }
+  const types = tY.length ? [] : s.byType.filter(t => t.days > 0 && t.budget > 0);
   const neg = types.filter(t => t.diff < 0).sort((a, b) => a.diff - b.diff);
   const pos = types.filter(t => t.diff >= 0).sort((a, b) => b.diff - a.diff);
   const tTxt = t => `${t.key}（${t.days}日）${pct(t.rate)}・${sman(t.diff)}`;
@@ -3885,7 +3897,7 @@ function storeComment(s, ctx) {
     L.push(line + '。');
   }
   // 曜日（最も弱い曜日）
-  const wds = s.byWd.filter(w => w.budget > 0).sort((a, b) => (a.rate ?? 9) - (b.rate ?? 9));
+  const wds = tY.length ? [] : s.byWd.filter(w => w.budget > 0).sort((a, b) => (a.rate ?? 9) - (b.rate ?? 9));
   if (wds.length >= 3) L.d(`　曜日別では${wds[0].key}曜が最も低く${pct(wds[0].rate)}、最も高いのは${wds[wds.length - 1].key}曜${pct(wds[wds.length - 1].rate)}。`);
 
   // カレンダー差（前年比較）
@@ -4142,10 +4154,12 @@ function areaComment(a, stores, ctx) {
   const best = [...stores].sort((x, y) => y.diff - x.diff).filter(s => s.diff > 0).slice(0, 3);
   if (worst.length) L.push(`・未達額上位：${worst.map(s => `${s.name}${sman(s.diff)}（${pct(s.rate)}）`).join('、')}。`);
   if (best.length) L.push(`・達成額上位：${best.map(s => `${s.name}${sman(s.diff)}（${pct(s.rate)}）`).join('、')}。`);
-  const t = a.byType.filter(x => x.budget > 0).sort((x, y) => x.diff - y.diff);
-  if (t.length) L.push(`・曜日区分：${t.map(x => `${x.key}${pct(x.rate)}`).join('、')}。`);
   // 前年と比べる分析は既存店だけで（新店は前年の実績が少なく、前年比を押し上げて見せるため）
   const E = a.ex && a.ex.hasPrev ? a.ex : null, ay = E || a, exLab = E ? `既存店（新店${E.newN}店を除く）の` : '', exLab2 = E ? '・既存店' : '';
+  // 曜日区分：前年があれば1日あたりの売上前年比（予算は自動の按分なので前年を重視）、なければ予算比
+  const tY = ay.hasPrev ? ay.byType.filter(x => x.days && x.yoyDay != null).sort((x, y) => x.yoyDay - y.yoyDay) : [];
+  if (tY.length) L.push(`・曜日区分（売上前年比・1日あたり${exLab2}）：${tY.map(x => `${x.key}${pct(x.yoyDay)}`).join('、')}。`);
+  else { const t = a.byType.filter(x => x.budget > 0).sort((x, y) => x.diff - y.diff); if (t.length) L.push(`・曜日区分：${t.map(x => `${x.key}${pct(x.rate)}`).join('、')}。`); }
   for (const x of custYoyLines(ay, E ? stores.filter(s => !s.isNew) : stores, `${exLab}客数前年比`)) L.push(x);
   if (ay.hasPrev && ay.byBand.some(x => x.pSales > 0)) {
     const b = ay.byBand.filter(x => x.pSales > ay.pSales * 0.02).sort((x, y) => x.pDiff - y.pDiff);
@@ -4861,7 +4875,7 @@ window.__mergeOk = true;
    * このブラウザの IndexedDB に置き、45日使わなかったものは消す
    */
   /* ---------- 読み取り結果の共有（共有ドライブの「読み取り結果」フォルダ）：使う項目だけを JSON にして gzip 圧縮 ---------- */
-  const PC_VER = 'a8485c3'; // 読み取り方の版（build.py が core.js と readOneInner から作る。画面だけの変更では変わらない）
+  const PC_VER = 'f3dc0a8'; // 読み取り方の版（build.py が core.js と readOneInner から作る。画面だけの変更では変わらない）
   const PC_OK = typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined';
   // 日付・NaN などは JSON にすると壊れるので印を付けて残す
   const pcRep = function (k, v) { const raw = this[k]; if (raw instanceof Date) return { $d: isNaN(raw) ? null : raw.getTime() }; if (typeof raw === 'number' && !isFinite(raw)) return { $n: String(raw) }; if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw) || (typeof File !== 'undefined' && raw instanceof File)) return undefined; return v; };
@@ -6069,7 +6083,12 @@ window.__mergeOk = true;
 
     // 表
     const pc = s.hasPrev && s.pCust, ycl = v => v == null ? '' : v >= 1 ? 'pos' : 'neg';
-    $('typeTbl').innerHTML = `<thead><tr><th>区分</th><th class="n">日数</th><th class="n">売上</th><th class="n">予算比</th><th class="n">予算差</th><th class="n">平均日販</th><th class="n">前年平均日販</th>${pc ? '<th class="n">平均客数</th><th class="n">前年平均客数</th><th class="n">客数前年比</th>' : ''}</tr></thead><tbody>`
+    // 前年があれば前年比を先に（予算は自動の按分なので、予算比・予算差は後ろに小さく）
+    const py0 = s.hasPrev && s.byType.some(t => t.yoyDay != null);
+    $('typeTbl').innerHTML = py0
+      ? `<thead><tr><th>区分</th><th class="n">日数</th><th class="n">売上</th><th class="n">平均日販</th><th class="n">前年平均日販</th><th class="n">売上前年比<br><span class="small" style="font-weight:400">1日あたり</span></th><th class="n">前年差<br><span class="small" style="font-weight:400">1日あたり</span></th>${pc ? '<th class="n">平均客数</th><th class="n">前年平均客数</th><th class="n">客数前年比</th>' : ''}<th class="n">予算比</th><th class="n">予算差</th></tr></thead><tbody>`
+        + s.byType.filter(t => t.days).map(t => `<tr><td>${t.key}</td><td class="n">${t.days}<span class="muted small">（前年${t.pDays}）</span></td><td class="n">${man(t.sales)}</td><td class="n">${man(t.avg)}</td><td class="n muted">${t.pAvg ? man(t.pAvg) : '－'}</td><td class="n ${ycl(t.yoyDay)}"><b>${pct(t.yoyDay)}</b></td><td class="n ${t.pAvg ? cls(t.avg - t.pAvg) : ''}">${t.pAvg ? sman(t.avg - t.pAvg) : '－'}</td>${pc ? `<td class="n">${Math.round(t.custAvg).toLocaleString('ja-JP')}人</td><td class="n muted">${t.pCustAvg ? Math.round(t.pCustAvg).toLocaleString('ja-JP') + '人' : '－'}</td><td class="n ${ycl(t.custYoyDay)}"><b>${pct(t.custYoyDay)}</b></td>` : ''}<td class="n muted">${pct(t.rate)}</td><td class="n muted">${sman(t.diff)}</td></tr>`).join('') + '</tbody>'
+      : `<thead><tr><th>区分</th><th class="n">日数</th><th class="n">売上</th><th class="n">予算比</th><th class="n">予算差</th><th class="n">平均日販</th><th class="n">前年平均日販</th>${pc ? '<th class="n">平均客数</th><th class="n">前年平均客数</th><th class="n">客数前年比</th>' : ''}</tr></thead><tbody>`
       + s.byType.filter(t => t.days).map(t => `<tr><td>${t.key}</td><td class="n">${t.days}${s.hasPrev ? `<span class="muted small">（前年${t.pDays}）</span>` : ''}</td><td class="n">${man(t.sales)}</td><td class="n ${cls(t.diff)}">${pct(t.rate)}</td><td class="n ${cls(t.diff)}">${sman(t.diff)}</td><td class="n">${man(t.avg)}</td><td class="n">${t.pAvg ? man(t.pAvg) : '－'}</td>${pc ? `<td class="n">${Math.round(t.custAvg).toLocaleString('ja-JP')}人</td><td class="n muted">${t.pCustAvg ? Math.round(t.pCustAvg).toLocaleString('ja-JP') + '人' : '－'}</td><td class="n ${ycl(t.custYoyDay)}"><b>${pct(t.custYoyDay)}</b></td>` : ''}</tr>`).join('') + '</tbody>';
     if (py) $('bandTbl').innerHTML = `<thead><tr><th>時間帯</th><th class="n">売上</th><th class="n">前年</th><th class="n">売上前年比</th><th class="n">前年差</th><th class="n">客数</th><th class="n">前年客数</th><th class="n">客数前年比</th></tr></thead><tbody>`
       + s.byBand.map(b => `<tr><td>${b.name} <span class="muted small">${b.label}</span></td><td class="n">${man(b.sales)}</td><td class="n muted">${man(b.pSales)}</td><td class="n ${cls(b.pDiff)}">${pct(b.yoy)}</td><td class="n ${cls(b.pDiff)}">${sman(b.pDiff)}</td><td class="n">${Math.round(b.cust).toLocaleString('ja-JP')}</td><td class="n muted">${b.pCust ? Math.round(b.pCust).toLocaleString('ja-JP') : '－'}</td><td class="n ${ycl(b.custYoy)}"><b>${pct(b.custYoy)}</b></td></tr>`).join('') + '</tbody>';
@@ -6077,9 +6096,10 @@ window.__mergeOk = true;
       + s.byBand.map((b, bi) => `<tr><td>${b.name} <span class="muted small">${b.label}</span></td><td class="n">${man(b.sales)}</td><td class="n ${cls(b.diff)}">${pct(b.rate)}</td><td class="n ${cls(b.diff)}">${sman(b.diff)}</td><td class="n">${Math.round(b.cust).toLocaleString('ja-JP')}</td><td class="n">${pct(b.yoy)}</td></tr>`).join('') + '</tbody>';
     $('wdTbl').innerHTML = `<thead><tr><th></th>${s.byWd.map(w => `<th class="n">${w.key}</th>`).join('')}</tr></thead><tbody>`
       + `<tr><td>日数</td>${s.byWd.map(w => `<td class="n">${w.days}</td>`).join('')}</tr>`
-      + `<tr><td>予算比</td>${s.byWd.map(w => `<td class="n ${cls(w.diff)}">${pct(w.rate)}</td>`).join('')}</tr>`
-      + `<tr><td>予算差</td>${s.byWd.map(w => `<td class="n ${cls(w.diff)}">${w.days ? sman(w.diff) : '－'}</td>`).join('')}</tr>`
-      + (pc ? `<tr><td>客数前年比<span class="muted small">（1日あたり）</span></td>${s.byWd.map(w => `<td class="n ${ycl(w.custYoyDay)}">${pct(w.custYoyDay)}</td>`).join('')}</tr>` : '')
+      + (s.hasPrev && s.byWd.some(w => w.yoyDay != null) ? `<tr><td><b>売上前年比</b><span class="muted small">（1日あたり）</span></td>${s.byWd.map(w => `<td class="n ${ycl(w.yoyDay)}"><b>${pct(w.yoyDay)}</b></td>`).join('')}</tr>` : '')
+      + (pc ? `<tr><td><b>客数前年比</b><span class="muted small">（1日あたり）</span></td>${s.byWd.map(w => `<td class="n ${ycl(w.custYoyDay)}"><b>${pct(w.custYoyDay)}</b></td>`).join('')}</tr>` : '')
+      + `<tr><td class="muted">予算比</td>${s.byWd.map(w => `<td class="n muted">${pct(w.rate)}</td>`).join('')}</tr>`
+      + `<tr><td class="muted">予算差</td>${s.byWd.map(w => `<td class="n muted">${w.days ? sman(w.diff) : '－'}</td>`).join('')}</tr>`
       + '</tbody>';
   }
 
@@ -8748,7 +8768,7 @@ window.__mergeOk = true;
     } catch (e) { console.error(e); $('driveArea').innerHTML = '<option value="">読み込めません</option>';
       setStatus('共有ドライブを読めませんでした：' + (e.message || e) + '。ブラウザで複数のGoogleアカウントにログインしているとこうなることがあります。会社のアカウントだけで開き直してください（シークレットウィンドウで会社のアカウントにログインして開くと確実です）。', true); }
   }
-  const APP_VERSION = 'a291b4d'; // 版（build.py が書き込む）
+  const APP_VERSION = '12f9a6a'; // 版（build.py が書き込む）
   let DRIVE_AREAS = []; // 見られるエリア {id, name, block}
   let shownLabel = ''; // いま画面に出しているエリア
   let driveSeq = 0; // 読み込み中にエリアを変えたら、前の読み込みの結果は使わない

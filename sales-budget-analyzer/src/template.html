@@ -2111,7 +2111,12 @@ window.__mergeOk = true;
 
     // 表
     const pc = s.hasPrev && s.pCust, ycl = v => v == null ? '' : v >= 1 ? 'pos' : 'neg';
-    $('typeTbl').innerHTML = `<thead><tr><th>区分</th><th class="n">日数</th><th class="n">売上</th><th class="n">予算比</th><th class="n">予算差</th><th class="n">平均日販</th><th class="n">前年平均日販</th>${pc ? '<th class="n">平均客数</th><th class="n">前年平均客数</th><th class="n">客数前年比</th>' : ''}</tr></thead><tbody>`
+    // 前年があれば前年比を先に（予算は自動の按分なので、予算比・予算差は後ろに小さく）
+    const py0 = s.hasPrev && s.byType.some(t => t.yoyDay != null);
+    $('typeTbl').innerHTML = py0
+      ? `<thead><tr><th>区分</th><th class="n">日数</th><th class="n">売上</th><th class="n">平均日販</th><th class="n">前年平均日販</th><th class="n">売上前年比<br><span class="small" style="font-weight:400">1日あたり</span></th><th class="n">前年差<br><span class="small" style="font-weight:400">1日あたり</span></th>${pc ? '<th class="n">平均客数</th><th class="n">前年平均客数</th><th class="n">客数前年比</th>' : ''}<th class="n">予算比</th><th class="n">予算差</th></tr></thead><tbody>`
+        + s.byType.filter(t => t.days).map(t => `<tr><td>${t.key}</td><td class="n">${t.days}<span class="muted small">（前年${t.pDays}）</span></td><td class="n">${man(t.sales)}</td><td class="n">${man(t.avg)}</td><td class="n muted">${t.pAvg ? man(t.pAvg) : '－'}</td><td class="n ${ycl(t.yoyDay)}"><b>${pct(t.yoyDay)}</b></td><td class="n ${t.pAvg ? cls(t.avg - t.pAvg) : ''}">${t.pAvg ? sman(t.avg - t.pAvg) : '－'}</td>${pc ? `<td class="n">${Math.round(t.custAvg).toLocaleString('ja-JP')}人</td><td class="n muted">${t.pCustAvg ? Math.round(t.pCustAvg).toLocaleString('ja-JP') + '人' : '－'}</td><td class="n ${ycl(t.custYoyDay)}"><b>${pct(t.custYoyDay)}</b></td>` : ''}<td class="n muted">${pct(t.rate)}</td><td class="n muted">${sman(t.diff)}</td></tr>`).join('') + '</tbody>'
+      : `<thead><tr><th>区分</th><th class="n">日数</th><th class="n">売上</th><th class="n">予算比</th><th class="n">予算差</th><th class="n">平均日販</th><th class="n">前年平均日販</th>${pc ? '<th class="n">平均客数</th><th class="n">前年平均客数</th><th class="n">客数前年比</th>' : ''}</tr></thead><tbody>`
       + s.byType.filter(t => t.days).map(t => `<tr><td>${t.key}</td><td class="n">${t.days}${s.hasPrev ? `<span class="muted small">（前年${t.pDays}）</span>` : ''}</td><td class="n">${man(t.sales)}</td><td class="n ${cls(t.diff)}">${pct(t.rate)}</td><td class="n ${cls(t.diff)}">${sman(t.diff)}</td><td class="n">${man(t.avg)}</td><td class="n">${t.pAvg ? man(t.pAvg) : '－'}</td>${pc ? `<td class="n">${Math.round(t.custAvg).toLocaleString('ja-JP')}人</td><td class="n muted">${t.pCustAvg ? Math.round(t.pCustAvg).toLocaleString('ja-JP') + '人' : '－'}</td><td class="n ${ycl(t.custYoyDay)}"><b>${pct(t.custYoyDay)}</b></td>` : ''}</tr>`).join('') + '</tbody>';
     if (py) $('bandTbl').innerHTML = `<thead><tr><th>時間帯</th><th class="n">売上</th><th class="n">前年</th><th class="n">売上前年比</th><th class="n">前年差</th><th class="n">客数</th><th class="n">前年客数</th><th class="n">客数前年比</th></tr></thead><tbody>`
       + s.byBand.map(b => `<tr><td>${b.name} <span class="muted small">${b.label}</span></td><td class="n">${man(b.sales)}</td><td class="n muted">${man(b.pSales)}</td><td class="n ${cls(b.pDiff)}">${pct(b.yoy)}</td><td class="n ${cls(b.pDiff)}">${sman(b.pDiff)}</td><td class="n">${Math.round(b.cust).toLocaleString('ja-JP')}</td><td class="n muted">${b.pCust ? Math.round(b.pCust).toLocaleString('ja-JP') : '－'}</td><td class="n ${ycl(b.custYoy)}"><b>${pct(b.custYoy)}</b></td></tr>`).join('') + '</tbody>';
@@ -2119,9 +2124,10 @@ window.__mergeOk = true;
       + s.byBand.map((b, bi) => `<tr><td>${b.name} <span class="muted small">${b.label}</span></td><td class="n">${man(b.sales)}</td><td class="n ${cls(b.diff)}">${pct(b.rate)}</td><td class="n ${cls(b.diff)}">${sman(b.diff)}</td><td class="n">${Math.round(b.cust).toLocaleString('ja-JP')}</td><td class="n">${pct(b.yoy)}</td></tr>`).join('') + '</tbody>';
     $('wdTbl').innerHTML = `<thead><tr><th></th>${s.byWd.map(w => `<th class="n">${w.key}</th>`).join('')}</tr></thead><tbody>`
       + `<tr><td>日数</td>${s.byWd.map(w => `<td class="n">${w.days}</td>`).join('')}</tr>`
-      + `<tr><td>予算比</td>${s.byWd.map(w => `<td class="n ${cls(w.diff)}">${pct(w.rate)}</td>`).join('')}</tr>`
-      + `<tr><td>予算差</td>${s.byWd.map(w => `<td class="n ${cls(w.diff)}">${w.days ? sman(w.diff) : '－'}</td>`).join('')}</tr>`
-      + (pc ? `<tr><td>客数前年比<span class="muted small">（1日あたり）</span></td>${s.byWd.map(w => `<td class="n ${ycl(w.custYoyDay)}">${pct(w.custYoyDay)}</td>`).join('')}</tr>` : '')
+      + (s.hasPrev && s.byWd.some(w => w.yoyDay != null) ? `<tr><td><b>売上前年比</b><span class="muted small">（1日あたり）</span></td>${s.byWd.map(w => `<td class="n ${ycl(w.yoyDay)}"><b>${pct(w.yoyDay)}</b></td>`).join('')}</tr>` : '')
+      + (pc ? `<tr><td><b>客数前年比</b><span class="muted small">（1日あたり）</span></td>${s.byWd.map(w => `<td class="n ${ycl(w.custYoyDay)}"><b>${pct(w.custYoyDay)}</b></td>`).join('')}</tr>` : '')
+      + `<tr><td class="muted">予算比</td>${s.byWd.map(w => `<td class="n muted">${pct(w.rate)}</td>`).join('')}</tr>`
+      + `<tr><td class="muted">予算差</td>${s.byWd.map(w => `<td class="n muted">${w.days ? sman(w.diff) : '－'}</td>`).join('')}</tr>`
       + '</tbody>';
   }
 
